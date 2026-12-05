@@ -5,7 +5,8 @@ import { z } from 'zod';
 export const envSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   CURSOR_SECRET: z.string().min(32, 'must be at least 32 characters'),
-  PLACES_DATA_FILE: z.string().min(1).default('data/places.sample.json'),
+  // The folder of the shared dataset, relative to apps/api: data/ at the root of the repository.
+  DATA_DIR: z.string().min(1).default('../../data'),
 });
 
 export type Config = z.infer<typeof envSchema>;

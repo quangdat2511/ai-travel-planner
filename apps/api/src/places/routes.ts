@@ -180,7 +180,7 @@ function matches(place: PlaceRecord, query: PlacesQuery, openAtMs: number | null
   if (query.types !== null && !query.types.includes(place.type)) return false;
   if (query.districts !== null && !query.districts.includes(place.district)) return false;
   if (query.priceLevels !== null && !query.priceLevels.includes(place.priceLevel)) return false;
-  if (query.q !== null && !foldText(place.name).includes(query.q)) return false;
+  if (query.q !== null && !matchesText(place, query.q)) return false;
   if (
     openAtMs !== null &&
     (place.openingHours === null || !isOpenAt(place.openingHours, openAtMs))
@@ -188,6 +188,14 @@ function matches(place: PlaceRecord, query: PlacesQuery, openAtMs: number | null
     return false;
   }
   return true;
+}
+
+/** `q` matches the Vietnamese or the English name (contract 4.5). `folded` is already folded. */
+function matchesText(place: PlaceRecord, folded: string): boolean {
+  return (
+    foldText(place.name).includes(folded) ||
+    (place.nameEn !== null && foldText(place.nameEn).includes(folded))
+  );
 }
 
 function compareRanked(a: Ranked, b: Ranked): number {
@@ -233,17 +241,25 @@ async function toViews(
     const view: PlaceView = {
       id: place.id,
       name: place.name,
+      nameEn: place.nameEn,
       type: place.type,
+      typeName: place.typeName,
       district: place.district,
+      districtName: place.districtName,
       address: place.address,
       location: place.location,
+      description: place.description,
       setting: place.setting,
       priceLevel: place.priceLevel,
       ticketPriceVnd: place.ticketPriceVnd,
+      typicalDurationMin: place.typicalDurationMin,
       openingHours: place.openingHours,
+      openingHoursNote: place.openingHoursNote,
+      interests: place.interests,
       status: placeStatus(place),
       photo: place.photo,
-      source: place.source,
+      sources: place.sources,
+      checkedOn: place.checkedOn,
     };
     if (mine !== null) {
       const [wantToGo, visited] = mine;
