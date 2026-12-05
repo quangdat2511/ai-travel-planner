@@ -7,7 +7,7 @@ import {
   type ReferenceIssue,
   type StopCost,
 } from './cost.js';
-import type { Forecast } from './forecast.js';
+import { RAIN_LIMIT_PERCENT, type Forecast } from './forecast.js';
 import type { Plan, PlanStop } from './schedule.js';
 import { stopPath } from './schedule.js';
 import {
@@ -18,6 +18,7 @@ import {
   type SpendingLimits,
 } from './spending.js';
 import {
+  dateAndHourOf,
   intervalSpan,
   MINUTES_PER_DAY,
   stopEndMinute,
@@ -89,14 +90,15 @@ interface TimedStop {
 }
 
 /**
- * Runs V1 to V4. An empty `violations` list means that the plan may be saved. The function is
- * pure: it reads no clock and no file, and it never reads money from the plan.
+ * Runs V1 to V5. An empty `violations` list means that the plan may be saved. The function is pure:
+ * it reads no clock and no file, and it never reads money from the plan.
  */
 export function validatePlan(plan: Plan, context: ValidationContext): ValidationResult {
   const limits = readSpendingLimits(context.spending);
   const members = memberIdsOf(limits);
+  const memberSet = new Set(members);
 
-  const referenceIssues = checkReferences(plan, context.catalog, new Set(members));
+  const referenceIssues = checkReferences(plan, context.catalog, memberSet);
   if (referenceIssues.length > 0) {
     return { ok: false, violations: referenceIssues.map(referenceViolation) };
   }
@@ -120,11 +122,11 @@ export function validatePlan(plan: Plan, context: ValidationContext): Validation
     });
   });
 
-  const violations = [
-    ...openingHoursViolations(timed),
-    ...travelTimeViolations(timed, context.catalog),
-    ...spendingViolations(plan, context.catalog, limits),
-  ];
+  const violations: Violation[] = [];
+  violations.push(...openingHoursViolations(timed));
+  violations.push(...travelTimeViolations(timed, context.catalog));
+  violations.push(...spendingViolations(plan, context.catalog, limits));
+  violations.push(...rainViolations(timed, context.forecast));
   return { ok: violations.length === 0, violations };
 }
 
@@ -320,6 +322,37 @@ function spendingViolations(
       path: `${stopPath(stop.dayIndex, stop.stopIndex)}.items`,
       ...related(stop),
     });
+  }
+  return violations;
+}
+
+/**
+ * V5: no outdoor stop in an hour with a chance of rain above 60%. The check reads every hour that
+ * the stop touches, including an hour on the next day for a stop after midnight. An hour outside
+ * the forecast is not a violation: the validator cannot say anything about it.
+ */
+function rainViolations(stops: readonly TimedStop[], forecast: Forecast | null): Violation[] {
+  if (forecast === null) return [];
+  const violations: Violation[] = [];
+  for (const stop of stops) {
+    if (stop.place.setting !== 'outdoor') continue;
+    const firstHour = Math.floor(stop.start / 60);
+    const lastHour = Math.floor((stop.end - 1) / 60);
+    for (let hour = firstHour; hour <= lastHour; hour++) {
+      const probability = forecast.rainPercentByHour.get(hour);
+      if (typeof probability !== 'number' || probability <= RAIN_LIMIT_PERCENT) continue;
+      const at = dateAndHourOf(hour);
+      violations.push({
+        rule: 'V5',
+        code: 'rain-risk',
+        message: `${stop.place.name} (${stop.place.id}) is outdoors, and ${probability}% rain is forecast at ${String(at.hour).padStart(2, '0')}:00 on ${at.date} (${stopPath(stop.dayIndex, stop.stopIndex)}).`,
+        path: `${stopPath(stop.dayIndex, stop.stopIndex)}.arrive`,
+        dayIndex: stop.dayIndex,
+        stopIndex: stop.stopIndex,
+        placeId: stop.place.id,
+      });
+      break;
+    }
   }
   return violations;
 }

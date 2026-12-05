@@ -1,0 +1,13 @@
+{
+  "hours": [
+    { "date": "2026-12-07", "hour": 7, "probabilityPercent": 20 },
+    { "date": "2026-12-07", "hour": 8, "probabilityPercent": 60 },
+    { "date": "2026-12-07", "hour": 9, "probabilityPercent": 61 },
+    { "date": "2026-12-07", "hour": 10, "probabilityPercent": 100 },
+    { "date": "2026-12-07", "hour": 11, "probabilityPercent": 0 },
+    { "date": "2026-12-07", "hour": 23, "probabilityPercent": 80 },
+    { "date": "2026-12-08", "hour": 0, "probabilityPercent": 85 },
+    { "date": "2026-12-08", "hour": 1, "probabilityPercent": 20 },
+    { "date": "2026-12-13", "hour": 12, "probabilityPercent": 75 }
+  ]
+}
