@@ -77,7 +77,7 @@ interface TimedStop {
 }
 
 /**
- * Runs V1 and V2. An empty `violations` list means that the plan may be saved. The function is
+ * Runs V1 to V3. An empty `violations` list means that the plan may be saved. The function is
  * pure: it reads no clock and no file, and it never reads money from the plan.
  */
 export function validatePlan(plan: Plan, context: ValidationContext): ValidationResult {
@@ -108,7 +108,10 @@ export function validatePlan(plan: Plan, context: ValidationContext): Validation
     });
   });
 
-  const violations = openingHoursViolations(timed);
+  const violations = [
+    ...openingHoursViolations(timed),
+    ...travelTimeViolations(timed, context.catalog),
+  ];
   return { ok: violations.length === 0, violations };
 }
 
@@ -163,6 +166,49 @@ function openingHoursViolations(stops: readonly TimedStop[]): Violation[] {
       stopIndex: stop.stopIndex,
       placeId: stop.place.id,
     });
+  }
+  return violations;
+}
+
+/** V3: the gap between two stops in time order fits the motorbike time of the matrix. */
+function travelTimeViolations(stops: readonly TimedStop[], catalog: PlanCatalog): Violation[] {
+  const ordered = [...stops].sort(
+    (left, right) =>
+      left.start - right.start ||
+      left.dayIndex - right.dayIndex ||
+      left.stopIndex - right.stopIndex,
+  );
+  const violations: Violation[] = [];
+  for (let index = 1; index < ordered.length; index++) {
+    const previous = ordered[index - 1];
+    const next = ordered[index];
+    if (previous === undefined || next === undefined) continue;
+    const gap = next.start - previous.end;
+    const travel = catalog.travelTime(previous.place.id, next.place.id);
+    const path = `${stopPath(next.dayIndex, next.stopIndex)}.arrive`;
+    if (travel === null) {
+      violations.push({
+        rule: 'V3',
+        code: 'travel-time-unknown',
+        message: `The travel time from ${previous.place.id} to ${next.place.id} is not in the matrix (${path}).`,
+        path,
+        dayIndex: next.dayIndex,
+        stopIndex: next.stopIndex,
+        placeId: next.place.id,
+      });
+      continue;
+    }
+    if (gap < travel.minutes) {
+      violations.push({
+        rule: 'V3',
+        code: 'travel-time-too-short',
+        message: `The trip from ${previous.place.name} to ${next.place.name} needs ${travel.minutes} minutes by motorbike, but the gap is ${gap} minutes (${path}).`,
+        path,
+        dayIndex: next.dayIndex,
+        stopIndex: next.stopIndex,
+        placeId: next.place.id,
+      });
+    }
   }
   return violations;
 }
