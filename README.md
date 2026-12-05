@@ -24,8 +24,27 @@ npm run check
 `npm run check` runs every check below, in the same order as CI. It must end green.
 
 To run the API on your machine, copy `.env.example` to `.env` and set `CURSOR_SECRET`. Then run
-`npm run dev` and open `http://localhost:3000/v1/places`. The API serves the sample places in
-`apps/api/data/places.sample.json`. They are fictional and not checked.
+`npm run dev` and open `http://localhost:3000/v1/places`. The API serves the 150 places of the
+shared dataset in `data/`.
+
+## Data
+
+The `data/` folder holds the shared dataset of the product owners of the class, export
+`atp-data-export`. The product owners looked up each place on the web on 24 Nov 2026. The files are
+byte for byte the same as the published copy. Prettier and git do not change them (`.prettierignore`
+and `.gitattributes`). The export has no `dataset.json`.
+
+| File                      | Content                                    | SHA-256 (first 16 characters) |
+| ------------------------- | ------------------------------------------ | ----------------------------- |
+| `places.json`             | 150 places, `p001` to `p150`               | `b2ef9a68dfea5e76`            |
+| `menu_items.json`         | 602 menu items and tickets, prices in dong | `39614f40b9ee016c`            |
+| `travel_time_matrix.json` | motorbike minutes and metres, 150 by 150   | `9a00dd2ccc3e06c3`            |
+| `README.md`               | the rules of the dataset, in Vietnamese    | `cae5ae329e0ab99f`            |
+
+A unit test (`apps/api/test/unit/dataset.test.ts`) holds the full hashes. When a byte changes, the
+test fails. The API reads the three JSON files at start, in `apps/api/src/data/dataset.ts`. If a row
+breaks a rule of the contract, the server stops and names the file and the place. `DATA_DIR` moves
+the folder.
 
 ## Checks
 
@@ -94,6 +113,13 @@ These rules match command prefixes, so they are a guard, not a sandbox. The neve
 
 ## Credits
 
-The place data comes from the shared class dataset. It credits OpenStreetMap (map data, ODbL),
-Wikimedia Commons (photos, each with its own licence) and Open-Meteo (weather, CC BY 4.0). The
-product shows these credits next to the data.
+The place data comes from the shared class dataset. Each place lists the web pages that its hours
+and prices come from, in `sources`. No data comes from Google Maps or Google Places.
+
+- Map data and routes: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors,
+  under the ODbL.
+- Travel times: [OSRM](https://project-osrm.org/) on OpenStreetMap roads, converted to motorbike
+  minutes by the product owners.
+- Weather for the `get_weather` tool: [Open-Meteo](https://open-meteo.com/), CC BY 4.0.
+
+The product shows these credits next to the data.
