@@ -12,3 +12,5 @@ coverage/
 # Personal assistant settings. The shared ones are in .claude/settings.json.
 .claude/settings.local.json
 .claude/launch.json
+# Checkouts of other Claude Code sessions, for example a pull request under review.
+.claude/worktrees/

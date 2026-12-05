@@ -12,7 +12,8 @@ const MODEL_SDKS = [
 ];
 
 export default defineConfig(
-  { ignores: ['**/node_modules/**', '**/dist/**', '**/coverage/**'] },
+  // .claude/worktrees holds the checkouts of other Claude Code sessions, such as a PR under review.
+  { ignores: ['**/node_modules/**', '**/dist/**', '**/coverage/**', '.claude/worktrees/**'] },
   js.configs.recommended,
   tseslint.configs.strictTypeChecked,
   tseslint.configs.stylisticTypeChecked,
