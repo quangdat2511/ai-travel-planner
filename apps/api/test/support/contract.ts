@@ -18,6 +18,8 @@ export const PROBLEM_TABLE = {
   // docs/contract/auth.md, section 2.
   'invalid-credentials': { status: 401, title: 'Wrong email or password' },
   'email-taken': { status: 409, title: 'Email already used' },
+  // docs/contract/groups.md, section 2.
+  'invite-not-found': { status: 404, title: 'Invite not found' },
 } as const;
 
 export type Slug = keyof typeof PROBLEM_TABLE;
