@@ -23,9 +23,9 @@ npm run check
 
 `npm run check` runs every check below, in the same order as CI. It must end green.
 
-To run the API on your machine, copy `.env.example` to `.env` and set `CURSOR_SECRET`. Then run
-`npm run dev` and open `http://localhost:3000/v1/places`. The API serves the 150 places of the
-shared dataset in `data/`.
+To run the API and web app on your machine, copy `.env.example` to `.env` and set `CURSOR_SECRET`.
+Then run `npm run dev` and open `http://localhost:5173` (or `http://localhost:3000/v1/places` for the
+API directly). The API serves the 150 places of the shared dataset in `data/`.
 
 ## Data
 
