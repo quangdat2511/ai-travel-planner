@@ -1,9 +1,17 @@
+import type { PlaceRecord, WeeklyHours } from '../places/place.js';
 import type { PlanCatalog } from './catalog.js';
-import { checkReferences, type ReferenceIssue } from './cost.js';
+import { checkReferences, PlanCostError, type ReferenceIssue } from './cost.js';
 import type { Forecast } from './forecast.js';
-import type { Plan } from './schedule.js';
+import type { Plan, PlanStop } from './schedule.js';
 import { stopPath } from './schedule.js';
 import { memberIdsOf, readSpendingLimits, type SpendingLimits } from './spending.js';
+import {
+  intervalSpan,
+  MINUTES_PER_DAY,
+  stopEndMinute,
+  stopStartMinute,
+  weekdayOfDayNumber,
+} from './time.js';
 
 // The five checks of section 3 of the brief, on a schedule that the user may have edited by hand.
 // The backend runs this at Save, after the schema check, and the agent runs it through the
@@ -58,9 +66,19 @@ export interface ValidationResult {
   violations: readonly Violation[];
 }
 
+interface TimedStop {
+  dayIndex: number;
+  stopIndex: number;
+  date: string;
+  place: PlaceRecord;
+  stop: PlanStop;
+  start: number;
+  end: number;
+}
+
 /**
- * Runs V1. An empty `violations` list means that the plan may be saved. The function is pure: it
- * reads no clock and no file, and it never reads money from the plan.
+ * Runs V1 and V2. An empty `violations` list means that the plan may be saved. The function is
+ * pure: it reads no clock and no file, and it never reads money from the plan.
  */
 export function validatePlan(plan: Plan, context: ValidationContext): ValidationResult {
   const limits = readSpendingLimits(context.spending);
@@ -70,7 +88,83 @@ export function validatePlan(plan: Plan, context: ValidationContext): Validation
   if (referenceIssues.length > 0) {
     return { ok: false, violations: referenceIssues.map(referenceViolation) };
   }
-  return { ok: true, violations: [] };
+
+  const timed: TimedStop[] = [];
+  plan.days.forEach((day, dayIndex) => {
+    day.stops.forEach((stop, stopIndex) => {
+      const place = context.catalog.place(stop.placeId);
+      if (place === undefined) {
+        throw new PlanCostError(`place ${stop.placeId} passed V1 but is missing`);
+      }
+      timed.push({
+        dayIndex,
+        stopIndex,
+        date: day.date,
+        place,
+        stop,
+        start: stopStartMinute(day.date, stop.arrive),
+        end: stopEndMinute(day.date, stop.arrive, stop.leave),
+      });
+    });
+  });
+
+  const violations = openingHoursViolations(timed);
+  return { ok: violations.length === 0, violations };
+}
+
+/**
+ * V2: every minute of a stop is inside the opening hours of its place. The hours of one day can
+ * have several intervals, such as a museum that closes for lunch, and an interval can run past
+ * midnight (`17:00` to `02:00`). Contiguous intervals of neighbouring days join, so a place that
+ * is open `00:00` to `24:00` every day accepts a stop from `23:30` to `00:30`, while a gap between
+ * Monday's close and Tuesday's open still refuses it. `end <= close` is allowed: a visitor may
+ * leave at closing time. `hours === null` means that nobody checked the hours, so no stop can be
+ * inside them.
+ */
+export function isInsideOpeningHours(
+  hours: WeeklyHours | null,
+  start: number,
+  end: number,
+): boolean {
+  if (hours === null || end <= start) return false;
+  const firstDay = Math.floor(start / MINUTES_PER_DAY) - 1;
+  const lastDay = Math.floor((end - 1) / MINUTES_PER_DAY);
+  const spans: { open: number; close: number }[] = [];
+  for (let day = firstDay; day <= lastDay; day++) {
+    for (const interval of hours[weekdayOfDayNumber(day)]) {
+      spans.push(intervalSpan(day, interval));
+    }
+  }
+  spans.sort((left, right) => left.open - right.open);
+  let coveredUntil = start;
+  for (const span of spans) {
+    if (span.close <= coveredUntil) continue;
+    if (span.open > coveredUntil) return false;
+    coveredUntil = span.close;
+    if (coveredUntil >= end) return true;
+  }
+  return false;
+}
+
+function openingHoursViolations(stops: readonly TimedStop[]): Violation[] {
+  const violations: Violation[] = [];
+  for (const stop of stops) {
+    if (isInsideOpeningHours(stop.place.openingHours, stop.start, stop.end)) continue;
+    const hours =
+      stop.place.openingHours === null
+        ? 'has no opening hours'
+        : `is not open from ${stop.stop.arrive} to ${stop.stop.leave}`;
+    violations.push({
+      rule: 'V2',
+      code: 'outside-opening-hours',
+      message: `${stop.place.name} (${stop.place.id}) ${hours} on ${stop.date} at ${stopPath(stop.dayIndex, stop.stopIndex)}.`,
+      path: `${stopPath(stop.dayIndex, stop.stopIndex)}.arrive`,
+      dayIndex: stop.dayIndex,
+      stopIndex: stop.stopIndex,
+      placeId: stop.place.id,
+    });
+  }
+  return violations;
 }
 
 function referenceViolation(issue: ReferenceIssue): Violation {
