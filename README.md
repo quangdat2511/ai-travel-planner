@@ -46,6 +46,24 @@ test fails. The API reads the three JSON files at start, in `apps/api/src/data/d
 breaks a rule of the contract, the server stops and names the file and the place. `DATA_DIR` moves
 the folder.
 
+## Database
+
+The API keeps accounts, sessions, groups, spending caps and check-ins in Postgres.
+[Decision 0001](docs/decisions/0001-database.md) gives the reasons and the rules of the schema.
+
+1. Set `DATABASE_URL` in `.env` to a Postgres database, for example
+   `postgres://user:password@localhost:5432/atp`.
+2. Run `npm run migrate`. It applies every migration in `apps/api/migrations/` that the database
+   does not have.
+3. Run `npm run dev`. The log ends with `data in Postgres`.
+
+If a migration is missing, the server does not start. It names the migration and tells you to run
+`npm run migrate`. `npm run migrate:down` reverts the last migration and deletes its data.
+
+If `DATABASE_URL` is empty, the API keeps its data in memory, and a restart loses the data. The
+tests never need a database server. The unit tests of the SQL run on PGlite, which is Postgres
+inside the test process, and the contract tests use the in-memory repositories.
+
 ## Checks
 
 Each check is one command. CI runs the same commands, one job each, in
