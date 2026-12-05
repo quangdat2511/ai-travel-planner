@@ -1,6 +1,8 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
+import { InMemoryAccountRepository, PostgresAccountRepository } from './auth/accounts.js';
+import { scryptHasher } from './auth/passwords.js';
 import { InMemorySessionStore, PostgresSessionStore } from './auth/sessions.js';
 import { loadConfig } from './config.js';
 import { loadDataset } from './data/dataset.js';
@@ -21,7 +23,6 @@ const dataset = await loadDataset(resolve(apiDir, config.DATA_DIR));
 const db = config.DATABASE_URL === undefined ? null : connectPostgres(config.DATABASE_URL);
 if (db !== null) await assertMigrated(db, await readMigrations());
 
-// No sign-in yet (#10): every caller is anonymous.
 const app = createApp({
   places: new InMemoryPlaceRepository(dataset.places),
   ...(db === null
@@ -29,12 +30,15 @@ const app = createApp({
         groups: new InMemoryGroupRepository(),
         userPlaces: new InMemoryUserPlaceRepository(),
         sessions: new InMemorySessionStore(),
+        accounts: new InMemoryAccountRepository(),
       }
     : {
         groups: new PostgresGroupRepository(db),
         userPlaces: new PostgresUserPlaceRepository(db),
         sessions: new PostgresSessionStore(db),
+        accounts: new PostgresAccountRepository(db),
       }),
+  passwords: scryptHasher(),
   cursorSecret: config.CURSOR_SECRET,
 });
 

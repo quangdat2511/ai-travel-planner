@@ -1,6 +1,7 @@
 import type { Response } from 'express';
 
-// Problem details (RFC 9457). The table is section 2 of docs/contract/get-places.md.
+// Problem details (RFC 9457). The table is section 2 of docs/contract/get-places.md and of
+// docs/contract/auth.md.
 export const PROBLEM_TYPE_BASE = 'https://ai-travel-planner.example/problems/';
 
 export const PROBLEMS = {
@@ -12,6 +13,8 @@ export const PROBLEMS = {
   'not-found': { status: 404, title: 'Not found' },
   'method-not-allowed': { status: 405, title: 'Method not allowed' },
   internal: { status: 500, title: 'Internal error' },
+  'invalid-credentials': { status: 401, title: 'Wrong email or password' },
+  'email-taken': { status: 409, title: 'Email already used' },
 } as const;
 
 export type ProblemSlug = keyof typeof PROBLEMS;
@@ -46,6 +49,6 @@ export function sendProblem(
 ): void {
   const body = problem(slug, detail, errors);
   res.status(body.status).type('application/problem+json').set('Cache-Control', 'no-store');
-  if (slug === 'unauthenticated') res.set('WWW-Authenticate', 'Bearer');
+  if (body.status === 401) res.set('WWW-Authenticate', 'Bearer');
   res.json(body);
 }
