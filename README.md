@@ -160,5 +160,8 @@ and prices come from, in `sources`. No data comes from Google Maps or Google Pla
 - Travel times: [OSRM](https://project-osrm.org/) on OpenStreetMap roads, converted to motorbike
   minutes by the product owners.
 - Weather for the `get_weather` tool: [Open-Meteo](https://open-meteo.com/), CC BY 4.0.
+- Photos: [Wikimedia Commons](https://commons.wikimedia.org/). Each photo keeps the author and the
+  license of its Commons page. The dataset of 24 Nov 2026 has no photo yet (`photo` is `null`).
 
-The product shows these credits next to the data.
+The brief asks for the credits of OpenStreetMap, Wikimedia and Open-Meteo in the product. The
+product shows these credits next to the data.
