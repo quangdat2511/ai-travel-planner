@@ -15,6 +15,9 @@ export const PROBLEM_TABLE = {
   'not-found': { status: 404, title: 'Not found' },
   'method-not-allowed': { status: 405, title: 'Method not allowed' },
   internal: { status: 500, title: 'Internal error' },
+  // docs/contract/auth.md, section 2.
+  'invalid-credentials': { status: 401, title: 'Wrong email or password' },
+  'email-taken': { status: 409, title: 'Email already used' },
 } as const;
 
 export type Slug = keyof typeof PROBLEM_TABLE;
