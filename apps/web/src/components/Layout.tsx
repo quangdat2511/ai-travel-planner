@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
-import { useAuth } from '../auth/useAuth';
-import { Footer } from './Footer';
+import { useAuth } from '../auth/useAuth.js';
+import { Footer } from './Footer.js';
 
 export interface LayoutProps {
   children: ReactNode;

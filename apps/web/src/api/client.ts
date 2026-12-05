@@ -1,4 +1,4 @@
-import { ApiProblemError, ApiTransportError, isProblemDetails } from './problem';
+import { ApiProblemError, ApiTransportError, isProblemDetails } from './problem.js';
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
@@ -83,10 +83,11 @@ export async function apiRequest<T = unknown>(
     );
   }
 
-  if (response.status === 204 || parsedBody === undefined) {
-    return undefined as T;
+  if (parsedBody === undefined && rawBody.trim() !== '') {
+    throw new ApiTransportError(response.status, 'Response body is not JSON.');
   }
 
+  // When `parse` is provided, empty bodies (such as 204) must still pass through `parse`.
   return options.parse !== undefined ? options.parse(parsedBody) : (parsedBody as T);
 }
 

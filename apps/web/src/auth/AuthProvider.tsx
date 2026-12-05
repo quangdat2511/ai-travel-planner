@@ -1,17 +1,21 @@
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
-import { type AuthSession, fetchCurrentSession, logoutSession } from '../api/auth';
-import { setUnauthenticatedHandler } from '../api/client';
-import { AuthContext, type AuthStatus } from './auth-context';
+import { type AuthSession, fetchCurrentSession, logoutSession } from '../api/auth.js';
+import { setUnauthenticatedHandler } from '../api/client.js';
+import { AuthContext, type AuthStatus } from './auth-context.js';
+
+export type SessionLoader = (signal?: AbortSignal) => Promise<AuthSession | null>;
 
 export interface AuthProviderProps {
   children: ReactNode;
+  loadSession?: SessionLoader;
 }
 
 async function resolveSession(
+  loader: SessionLoader,
   signal?: AbortSignal,
 ): Promise<{ session: AuthSession | null; aborted: boolean }> {
   try {
-    const current = await fetchCurrentSession(signal);
+    const current = await loader(signal);
     return { session: current, aborted: signal?.aborted ?? false };
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') {
@@ -21,7 +25,7 @@ async function resolveSession(
   }
 }
 
-export function AuthProvider({ children }: AuthProviderProps) {
+export function AuthProvider({ children, loadSession = fetchCurrentSession }: AuthProviderProps) {
   const [status, setStatus] = useState<AuthStatus>('loading');
   const [session, setSession] = useState<AuthSession | null>(null);
 
@@ -37,7 +41,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
   useEffect(() => {
     const controller = new AbortController();
-    void resolveSession(controller.signal).then((result) => {
+    void resolveSession(loadSession, controller.signal).then((result) => {
       if (result.aborted) return;
       setSession(result.session);
       setStatus(result.session === null ? 'anonymous' : 'authenticated');
@@ -45,18 +49,20 @@ export function AuthProvider({ children }: AuthProviderProps) {
     return () => {
       controller.abort();
     };
-  }, []);
+  }, [loadSession]);
 
   const refreshSession = useCallback(async () => {
     setStatus('loading');
-    const result = await resolveSession();
+    const result = await resolveSession(loadSession);
     setSession(result.session);
     setStatus(result.session === null ? 'anonymous' : 'authenticated');
-  }, []);
+  }, [loadSession]);
 
   const signOut = useCallback(async () => {
     try {
       await logoutSession();
+    } catch {
+      // Phiên ở máy khách vẫn bị xóa. Lỗi mạng không được thành unhandled rejection.
     } finally {
       setSession(null);
       setStatus('anonymous');

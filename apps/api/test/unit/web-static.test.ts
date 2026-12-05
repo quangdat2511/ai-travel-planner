@@ -4,17 +4,21 @@ import path from 'node:path';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../src/app.js';
+import { InMemoryAccountRepository } from '../../src/auth/accounts.js';
+import { scryptHasher } from '../../src/auth/passwords.js';
 import { InMemorySessionStore } from '../../src/auth/sessions.js';
 import { InMemoryGroupRepository } from '../../src/groups/repository.js';
 import { InMemoryPlaceRepository } from '../../src/places/repository.js';
 import { InMemoryUserPlaceRepository } from '../../src/users/user-places.js';
 
-function createTempDist(): string {
-  const dir = mkdtempSync(path.join(tmpdir(), 'atp-web-dist-'));
+function createTempDist(): { parent: string; dir: string } {
+  // Dot-prefixed parent ensures `sendFile` works inside `.claude/worktrees/...` and similar paths.
+  const parent = mkdtempSync(path.join(tmpdir(), '.atp-web-'));
+  const dir = path.join(parent, 'dist');
   mkdirSync(path.join(dir, 'assets'), { recursive: true });
   writeFileSync(path.join(dir, 'index.html'), '<!doctype html><html><body>ATP</body></html>');
   writeFileSync(path.join(dir, 'assets', 'app-123.js'), 'console.log("ok");');
-  return dir;
+  return { parent, dir };
 }
 
 function makeAppWithWebDist(webDistDir?: string) {
@@ -23,24 +27,26 @@ function makeAppWithWebDist(webDistDir?: string) {
     groups: new InMemoryGroupRepository(),
     userPlaces: new InMemoryUserPlaceRepository(),
     sessions: new InMemorySessionStore(),
+    accounts: new InMemoryAccountRepository(),
+    passwords: scryptHasher({ N: 1024, r: 8, p: 1 }),
     cursorSecret: 'unit-test-cursor-secret-0123456789abcdef',
     ...(webDistDir === undefined ? {} : { webDistDir }),
   });
 }
 
 describe('web static serving', () => {
-  const tempDirs: string[] = [];
+  const tempParents: string[] = [];
 
   afterEach(() => {
-    for (const dir of tempDirs.splice(0)) {
-      rmSync(dir, { recursive: true, force: true });
+    for (const parent of tempParents.splice(0)) {
+      rmSync(parent, { recursive: true, force: true });
     }
   });
 
-  it('serves index.html on / and SPA routes while keeping /v1 404s as problem details', async () => {
-    const dist = createTempDist();
-    tempDirs.push(dist);
-    const app = makeAppWithWebDist(dist);
+  it('serves index.html on / and SPA routes even under a dot-prefixed parent directory', async () => {
+    const { parent, dir } = createTempDist();
+    tempParents.push(parent);
+    const app = makeAppWithWebDist(dir);
 
     const rootRes = await request(app).get('/');
     expect(rootRes.status).toBe(200);

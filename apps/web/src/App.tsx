@@ -1,6 +1,6 @@
-import { AuthProvider } from './auth/AuthProvider';
-import { Layout } from './components/Layout';
-import { HomePage } from './pages/HomePage';
+import { AuthProvider } from './auth/AuthProvider.js';
+import { Layout } from './components/Layout.js';
+import { HomePage } from './pages/HomePage.js';
 
 export function App() {
   return (

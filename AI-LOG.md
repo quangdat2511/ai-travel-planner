@@ -92,5 +92,13 @@ a real event of this session.
   `apps/web/src/api/client.ts` (enforced by ESLint `no-restricted-globals` /
   `no-restricted-properties` on `fetch`). Problem Details (`application/problem+json`) are
   classified strictly by `type` URI in `apps/web/src/api/problem.ts`, never by `title` or `detail`.
-  All `VITE_*` variables are restricted to public values only; `process.env` is forbidden in browser
-  code.
+  Non-JSON 2xx responses throw `ApiTransportError`, and `parse` handlers still validate empty
+  responses. All `VITE_*` variables are restricted to public values only; `process.env` is
+  forbidden in browser code.
+- D3. Auth alignment with #10 (`docs/contract/auth.md`) and static serving under dot directories:
+  `docs/contract/auth.md` currently uses `Authorization: Bearer <token>` without `httpOnly`
+  cookies, so `apps/web/src/api/auth.ts` aligns its `AuthSession` type and endpoints (`GET /v1/me`,
+  `POST /v1/auth/sign-out`) with that contract while keeping `fetchCurrentSession` anonymous until a
+  dedicated contract+API PR adds `httpOnly` cookie transport. Express serves `index.html` with
+  `{ root: resolvedDist }` so checkouts under dot-prefixed folders (such as `.claude/worktrees`)
+  do not trigger `send`'s dotfile rejection.

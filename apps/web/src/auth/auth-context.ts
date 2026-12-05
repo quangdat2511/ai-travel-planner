@@ -1,5 +1,5 @@
 import { createContext } from 'react';
-import type { AuthSession } from '../api/auth';
+import type { AuthSession } from '../api/auth.js';
 
 export type AuthStatus = 'loading' | 'authenticated' | 'anonymous';
 

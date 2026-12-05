@@ -102,6 +102,6 @@ function mountWebAssets(app: Express, webDistDir: string | undefined): void {
       return;
     }
     res.set('Cache-Control', 'no-cache');
-    res.sendFile(indexHtml);
+    res.sendFile('index.html', { root: resolvedDist });
   });
 }

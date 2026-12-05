@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { apiRequest, apiRequestVoid, setUnauthenticatedHandler } from '../src/api/client';
+import { apiRequest, apiRequestVoid, setUnauthenticatedHandler } from '../src/api/client.js';
 import {
   ApiProblemError,
   ApiTransportError,
   PROBLEM_TYPES,
   type ProblemDetails,
-} from '../src/api/problem';
+} from '../src/api/problem.js';
 
 function jsonResponse(body: unknown, status: number, contentType = 'application/json'): Response {
   return new Response(JSON.stringify(body), {
@@ -120,9 +120,33 @@ describe('apiRequest', () => {
     await expect(apiRequest('/v1/places')).rejects.toBeInstanceOf(ApiTransportError);
   });
 
-  it('resolves cleanly for 204 No Content responses', async () => {
+  it('throws ApiTransportError when a 2xx response body is not JSON', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response('<html><body>Not API JSON</body></html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html' },
+        }),
+      ),
+    );
+
+    await expect(apiRequest('/v1/me')).rejects.toBeInstanceOf(ApiTransportError);
+  });
+
+  it('runs `parse` even when a 2xx response has an empty body such as 204', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
+    const parse = vi.fn(() => {
+      throw new Error('Expected JSON body');
+    });
+
+    await expect(apiRequest('/v1/me', { parse })).rejects.toThrow('Expected JSON body');
+    expect(parse).toHaveBeenCalledWith(undefined);
+  });
+
+  it('resolves cleanly for 204 No Content responses without a parser', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
 
-    await expect(apiRequestVoid('/v1/auth/logout', { method: 'POST' })).resolves.toBeUndefined();
+    await expect(apiRequestVoid('/v1/auth/sign-out', { method: 'POST' })).resolves.toBeUndefined();
   });
 });

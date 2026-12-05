@@ -93,7 +93,7 @@ export default defineConfig(
   },
   {
     // Tests never reach a model or the network (CLAUDE.md, Never).
-    files: ['**/test/**/*.ts'],
+    files: ['**/test/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-imports': [
         'error',
