@@ -102,3 +102,49 @@ a real event of this session.
   dedicated contract+API PR adds `httpOnly` cookie transport. Express serves `index.html` with
   `{ root: resolvedDist }` so checkouts under dot-prefixed folders (such as `.claude/worktrees`)
   do not trigger `send`'s dotfile rejection.
+- D4. The validator is a pure module in `apps/api/src/plans/`, with no model, network or clock. The
+  tool and Save call `validatePlan(plan, { catalog, spending, forecast })`, which runs V1 to V5,
+  and `computeCost`, which sums the selected menu items only. A violation carries its `rule`, a
+  `path`, `dayIndex`, `stopIndex` and `placeId`, so the Save response can name the rule and the
+  stop that broke it. The plan schema is strict: an unknown field is refused, and a plan never
+  holds money.
+- D5. The plan shape is provisional until `travel-eval/README.md` is published on 7 Dec 2026. It
+  is `days[].date` and `days[].stops[].{placeId, arrive, leave, items[{memberId, itemId}]}`. The
+  CLI/eval adapter (#17) will map a `plans.jsonl` record to it. A selected item that appears twice
+  costs twice, because the internal schema has no quantity field yet.
+- D6. V2 checks every minute of a stop, and joins contiguous opening intervals across
+  neighbouring days. That accepts a 24/7 place and an overnight interval (`17:00` to `02:00`), but
+  still refuses a lunch break or a closed night. A place whose `openingHours` is `null` cannot be
+  checked, so V2 refuses it, as `docs/contract/get-places.md` says for the `openAt` filter.
+- D7. V4 applies the lowest numeric cap of the group to every member, including a member who set
+  no cap (`null`), and checks the group total separately. A group that has not set a total yet
+  (`budgetVnd: null` in `docs/contract/groups.md`) has no total limit, so only the member caps
+  apply. A solo traveler uses their one budget. Spending exactly at a limit passes; only a larger
+  amount violates.
+- D8. V5 checks every hour that an outdoor stop overlaps, including the hour after midnight. A
+  probability above 60% refuses the stop, 60% or less passes, and an indoor stop is exempt. An
+  hour outside the supplied forecast, or a `null` probability, is unknown: the validator does not
+  invent a value for it. The tests use `apps/api/test/fixtures/weather-rain.json`, never the
+  network.
+
+## Changed
+
+- C7. `tsc` refused `items = []` in the V1 test helper, because TypeScript widened it to
+  `never[]`. The helper now takes `PlanItem[]`. No rule or test changed.
+- C8. The first V2 draft read one interval of the day only, which rejected a valid 24/7 place
+  across midnight. We merged contiguous spans of neighbouring days and kept a regression test.
+  The rule is not looser: every minute of the stop must still be covered.
+- C9. The local Prettier check flagged the three root brief and rubric files. They are reference
+  documents that the teacher supplied, not project sources, and they are not in the repository.
+  We left them unchanged and keep them out of the format check.
+
+## Rejected
+
+- R7. Treating a missing weather hour as 0% rain. That would pass a stop that V5 cannot check.
+  The validator ignores an unknown hour instead, so it neither invents a pass nor refuses a plan
+  that the forecast does not cover.
+- R8. Adding `ticket_price_vnd` on top of the selected menu items. `data/README.md` says the
+  ticket is already one of the menu items; the p001 test holds the cost at 60,000 dong, not
+  120,000.
+- R9. Treating `openingHours: null` as open. The contract says such a place never matches
+  `openAt`, and `data/README.md` excludes it from an itinerary, so V2 refuses it.

@@ -4,3 +4,7 @@ coverage/
 package-lock.json
 # The shared dataset stays byte for byte the same as the published copy.
 data/
+# Teacher-supplied briefs and rubrics: reference documents, not project sources.
+AI-Travel-Planner-final-project-brief.md
+Final project — milestones, features and rubrics (23KTPM1).md
+PA#3 rubric — LLM prototype (23KTPM1).md
