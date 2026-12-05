@@ -8,7 +8,12 @@ coverage/
 .env
 .env.*
 !.env.example
+# A seed file with real passwords (npm run seed:accounts). The example file is committed.
+apps/api/seed/*
+!apps/api/seed/accounts.example.json
 
 # Personal assistant settings. The shared ones are in .claude/settings.json.
 .claude/settings.local.json
 .claude/launch.json
+# Checkouts of other Claude Code sessions, for example a pull request under review.
+.claude/worktrees/

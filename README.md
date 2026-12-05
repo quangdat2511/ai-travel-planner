@@ -25,8 +25,65 @@ npm run check
 
 To run the API and web app on your machine, copy `.env.example` to `.env` and set `CURSOR_SECRET`.
 Then run `npm run dev` and open `http://localhost:5173` (or `http://localhost:3000/v1/places` for the
-API directly). The API serves the sample places in `apps/api/data/places.sample.json`. They are
-fictional and not checked.
+API directly). The API serves the 150 places of the shared dataset in `data/`.
+
+## Data
+
+The `data/` folder holds the shared dataset of the product owners of the class, export
+`atp-data-export`. The product owners looked up each place on the web on 24 Nov 2026. The files are
+byte for byte the same as the published copy. Prettier and git do not change them (`.prettierignore`
+and `.gitattributes`). The export has no `dataset.json`.
+
+| File                      | Content                                    | SHA-256 (first 16 characters) |
+| ------------------------- | ------------------------------------------ | ----------------------------- |
+| `places.json`             | 150 places, `p001` to `p150`               | `b2ef9a68dfea5e76`            |
+| `menu_items.json`         | 602 menu items and tickets, prices in dong | `39614f40b9ee016c`            |
+| `travel_time_matrix.json` | motorbike minutes and metres, 150 by 150   | `9a00dd2ccc3e06c3`            |
+| `README.md`               | the rules of the dataset, in Vietnamese    | `cae5ae329e0ab99f`            |
+
+A unit test (`apps/api/test/unit/dataset.test.ts`) holds the full hashes. When a byte changes, the
+test fails. The API reads the three JSON files at start, in `apps/api/src/data/dataset.ts`. If a row
+breaks a rule of the contract, the server stops and names the file and the place. `DATA_DIR` moves
+the folder.
+
+## Database
+
+The API keeps accounts, sessions, groups, spending caps and check-ins in Postgres.
+[Decision 0001](docs/decisions/0001-database.md) gives the reasons and the rules of the schema.
+
+1. Set `DATABASE_URL` in `.env` to a Postgres database, for example
+   `postgres://user:password@localhost:5432/atp`.
+2. Run `npm run migrate`. It applies every migration in `apps/api/migrations/` that the database
+   does not have.
+3. Run `npm run dev`. The log ends with `data in Postgres`.
+
+If a migration is missing, the server does not start. It names the migration and tells you to run
+`npm run migrate`. `npm run migrate:down` reverts the last migration and deletes its data.
+
+If `DATABASE_URL` is empty, the API keeps its data in memory, and a restart loses the data. The
+tests never need a database server. The unit tests of the SQL run on PGlite, which is Postgres
+inside the test process, and the contract tests use the in-memory repositories.
+
+## Accounts
+
+[`docs/contract/auth.md`](docs/contract/auth.md) specifies sign-up, sign-in, sign-out, `GET /v1/me`
+and `PUT /v1/me/interests`. A session token lasts 7 days. The server stores only its SHA-256. A
+password is stored as a scrypt hash.
+
+The session is the only source of the user id. No endpoint takes a user id from the client. The
+agent sends a model only the interests and the visited places of a member
+(`apps/api/src/users/profile.ts`), never a name or an email.
+
+To make the test accounts, write a seed file like `apps/api/seed/accounts.example.json` in
+`apps/api/seed/`. Git ignores every other file in that folder. Then run this command, with the path
+of the file relative to `apps/api`:
+
+```sh
+npm run seed:accounts -- seed/accounts.json
+```
+
+The command makes each account, or updates the account that has the same email. It needs
+`DATABASE_URL`, and it never prints a password.
 
 ## Checks
 
@@ -95,6 +152,16 @@ These rules match command prefixes, so they are a guard, not a sandbox. The neve
 
 ## Credits
 
-The place data comes from the shared class dataset. It credits OpenStreetMap (map data, ODbL),
-Wikimedia Commons (photos, each with its own licence) and Open-Meteo (weather, CC BY 4.0). The
+The place data comes from the shared class dataset. Each place lists the web pages that its hours
+and prices come from, in `sources`. No data comes from Google Maps or Google Places.
+
+- Map data and routes: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors,
+  under the ODbL.
+- Travel times: [OSRM](https://project-osrm.org/) on OpenStreetMap roads, converted to motorbike
+  minutes by the product owners.
+- Weather for the `get_weather` tool: [Open-Meteo](https://open-meteo.com/), CC BY 4.0.
+- Photos: [Wikimedia Commons](https://commons.wikimedia.org/). Each photo keeps the author and the
+  license of its Commons page. The dataset of 24 Nov 2026 has no photo yet (`photo` is `null`).
+
+The brief asks for the credits of OpenStreetMap, Wikimedia and Open-Meteo in the product. The
 product shows these credits next to the data.

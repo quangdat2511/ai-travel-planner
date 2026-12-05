@@ -43,16 +43,36 @@ Run them from the repository root. CI runs exactly these commands.
   value.
 - Change files with the editor tool, then `npm run format`. A Python script on Windows wrote CRLF
   line endings, and `format:check` failed (`AI-LOG.md`, C4).
-- Work on a branch and open a pull request. main is protected. Use Conventional Commits (`feat:`,
-  `fix:`, `test:`, `docs:`, `ci:`, `chore:`).
+- Work on a branch and open a pull request. main is protected by six required checks, and it takes
+  merge commits only (ruleset `CI-rule`). Use Conventional Commits (`feat:`, `fix:`, `test:`,
+  `docs:`, `ci:`, `chore:`).
+- Give each part its own pull request, and keep each commit to one part. The parts are search,
+  groups, one tool, the agent loop, one of the two approval steps, and the validator.
+- Commit a test before the code that it tests, or in the same commit. The PA#3 rubric, criterion 6,
+  reads this order in the history of main.
+- Merge with a merge commit. Do not squash, and do not rebase a branch after you push it. The rubric
+  does not count a history that was split or rebuilt after the work.
 - Your permissions are in `.claude/settings.json`: allow, ask, deny.
 
 ## Never
 
-- Never put a model API key or any other secret in browser code, in a commit, or in a log line.
+- Never put a model API key or any other secret in browser code, in a `NEXT_PUBLIC_*` or `VITE_*`
+  variable, in a commit, or in a log line. The teachers search the deployed JavaScript.
 - Never call a real model or the network in a unit test or a contract test. Inject a fake.
 - Never edit a test, the eval data, the contract or a validator rule to make a check pass. Fix the
-  code, or stop and ask.
+  code, or stop and ask. The teachers read `git log -p` on the validator and its tests.
+- Never change `eval.mjs` or a file of the shared dataset. They stay byte for byte the same as the
+  published copy, and the teachers score with their own copy anyway.
+- Never use a total or a per-person cost from the model's output. Money comes only from
+  `compute_cost`.
+- Never read a user id, member id or group id from the arguments that the model gives a tool. Take
+  them from the session. Otherwise, text in a request can make a tool read another member's data.
+- Never let a red warning replace a block. Past a limit, the agent returns its best draft with the
+  warning, and the draft stays private. Only the user's Save shares a plan with the group.
+- Never run the agent without its three limits: 2 repair rounds, 12 tool calls, 90 seconds. Without
+  them, or with a plan in the group before Save, criteria 2, 3 and 4 of PA#3 score 0.
+- Never write `toolCalls` or `seconds` in `plans.jsonl` by hand or from an estimate. The values must
+  match `tool-log.jsonl`, or `eval.mjs` reports `TOOL_COUNT_MISMATCH`.
 - Never send a user's name or email address to a model. Send places and interests only.
 - Never make a check unable to fail: no `continue-on-error`, `--passWithNoTests`, `|| true`, and
   no `--if-present` on a check script.

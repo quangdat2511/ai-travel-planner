@@ -1,0 +1,286 @@
+import { randomUUID } from 'node:crypto';
+import express, { type Request, type RequestHandler, type Response, type Router } from 'express';
+import { z } from 'zod';
+import {
+  characters,
+  jsonBody,
+  objectBody,
+  onBodyError,
+  requiredString,
+  sendInvalidBody,
+  sendNotAnObject,
+  unknownFields,
+} from '../http/body.js';
+import { type ParameterError, sendProblem } from '../http/problem.js';
+import { cityInstant } from '../http/time.js';
+import { type Interest, INTERESTS } from '../places/catalog.js';
+import type { Account, AccountRepository } from './accounts.js';
+import type { PasswordHasher } from './passwords.js';
+import {
+  authenticate,
+  type Caller,
+  newSessionToken,
+  SESSION_LIFETIME_MS,
+  type SessionStore,
+} from './sessions.js';
+
+// docs/contract/auth.md: /v1/auth/sign-up, /v1/auth/sign-in, /v1/auth/sign-out, /v1/me and
+// /v1/me/interests.
+
+export interface AuthRouteDeps {
+  accounts: AccountRepository;
+  sessions: SessionStore;
+  passwords: PasswordHasher;
+  now: () => Date;
+  newId?: () => string;
+}
+
+const EMAIL = z.email();
+const KNOWN_INTERESTS: ReadonlySet<string> = new Set(INTERESTS);
+
+/** Mounted at /v1/auth. */
+export function authRouter(deps: AuthRouteDeps): Router {
+  const router = express.Router();
+  router.use(noStore);
+  // A sign-in with an unknown email still checks a password, so that it takes as long as a
+  // sign-in with a wrong password. The hash has the cost of the real hashes.
+  const dummyHash = deps.passwords.hash(newSessionToken());
+  router
+    .route('/sign-up')
+    .post(jsonBody, (req, res) => signUp(deps, req, res))
+    .all(notAllowed('POST'));
+  router
+    .route('/sign-in')
+    .post(jsonBody, (req, res) => signIn(deps, req, res, dummyHash))
+    .all(notAllowed('POST'));
+  router
+    .route('/sign-out')
+    .post((req, res) => signOut(deps, req, res))
+    .all(notAllowed('POST'));
+  router.use(onBodyError);
+  return router;
+}
+
+/** Mounted at /v1/me. */
+export function meRouter(deps: AuthRouteDeps): Router {
+  const router = express.Router();
+  router.use(noStore);
+  router
+    .route('/')
+    .get((req, res) => getMe(deps, req, res))
+    .all(notAllowed('GET, HEAD'));
+  router
+    .route('/interests')
+    .put(jsonBody, (req, res) => putInterests(deps, req, res))
+    .all(notAllowed('PUT'));
+  router.use(onBodyError);
+  return router;
+}
+
+const noStore: RequestHandler = (_req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  next();
+};
+
+function notAllowed(allow: string): RequestHandler {
+  return (req, res) => {
+    res.set('Allow', allow);
+    sendProblem(res, 'method-not-allowed', `Use ${allow} on ${req.baseUrl}${req.path}.`);
+  };
+}
+
+async function signUp(deps: AuthRouteDeps, req: Request, res: Response): Promise<void> {
+  const body = objectBody(req.body);
+  if (body === null) {
+    sendNotAnObject(res);
+    return;
+  }
+  const errors: ParameterError[] = [];
+  unknownFields(body, ['email', 'password', 'displayName'], errors);
+  const email = readEmail(body, errors, true);
+  const password = requiredString(body, 'password', errors);
+  if (password !== null && (characters(password) < 8 || characters(password) > 128)) {
+    errors.push({ parameter: 'password', detail: 'Use 8 to 128 characters.' });
+  }
+  const rawName = requiredString(body, 'displayName', errors);
+  const displayName = rawName?.trim() ?? null;
+  if (displayName !== null && (characters(displayName) < 1 || characters(displayName) > 60)) {
+    errors.push({ parameter: 'displayName', detail: 'Use 1 to 60 characters, not only spaces.' });
+  }
+  if (errors.length > 0 || email === null || password === null || displayName === null) {
+    sendInvalidBody(res, errors);
+    return;
+  }
+
+  const now = deps.now();
+  const created = await deps.accounts.create({
+    id: (deps.newId ?? randomUUID)(),
+    email,
+    displayName,
+    passwordHash: await deps.passwords.hash(password),
+    role: 'traveler',
+    createdAt: now,
+  });
+  if (created === 'email-taken') {
+    sendProblem(res, 'email-taken', 'Another account uses this email. Sign in instead.');
+    return;
+  }
+  await startSession(deps, res, created, now, 201);
+}
+
+async function signIn(
+  deps: AuthRouteDeps,
+  req: Request,
+  res: Response,
+  dummyHash: Promise<string>,
+): Promise<void> {
+  const body = objectBody(req.body);
+  if (body === null) {
+    sendNotAnObject(res);
+    return;
+  }
+  const errors: ParameterError[] = [];
+  unknownFields(body, ['email', 'password'], errors);
+  const email = readEmail(body, errors, false);
+  const password = requiredString(body, 'password', errors);
+  if (errors.length > 0 || email === null || password === null) {
+    sendInvalidBody(res, errors);
+    return;
+  }
+
+  const found = await deps.accounts.findForSignIn(email);
+  const matches = await deps.passwords.verify(password, found?.passwordHash ?? (await dummyHash));
+  if (found === null || !matches) {
+    sendProblem(res, 'invalid-credentials', 'The email or the password is wrong.');
+    return;
+  }
+  await startSession(deps, res, found.account, deps.now(), 200);
+}
+
+async function signOut(deps: AuthRouteDeps, req: Request, res: Response): Promise<void> {
+  const caller = await requireCaller(deps, req, res);
+  if (caller === null) return;
+  await deps.sessions.delete(caller.token);
+  res.status(204).end();
+}
+
+async function getMe(deps: AuthRouteDeps, req: Request, res: Response): Promise<void> {
+  const caller = await requireCaller(deps, req, res);
+  if (caller === null) return;
+  const account = await deps.accounts.findById(caller.session.userId);
+  if (account === null) {
+    sendProblem(res, 'unauthenticated', 'The account of this session no longer exists.');
+    return;
+  }
+  res.json(accountView(account));
+}
+
+async function putInterests(deps: AuthRouteDeps, req: Request, res: Response): Promise<void> {
+  const caller = await requireCaller(deps, req, res);
+  if (caller === null) return;
+  const body = objectBody(req.body);
+  if (body === null) {
+    sendNotAnObject(res);
+    return;
+  }
+  const errors: ParameterError[] = [];
+  unknownFields(body, ['interests'], errors);
+  const interests = readInterests(body.interests, errors);
+  if (errors.length > 0 || interests === null) {
+    sendInvalidBody(res, errors);
+    return;
+  }
+
+  // The user id comes from the session, never from the request.
+  const account = await deps.accounts.setInterests(caller.session.userId, interests);
+  if (account === null) {
+    sendProblem(res, 'unauthenticated', 'The account of this session no longer exists.');
+    return;
+  }
+  res.json(accountView(account));
+}
+
+/** The caller of a route that needs a session, or null after a 401 response. */
+async function requireCaller(
+  deps: AuthRouteDeps,
+  req: Request,
+  res: Response,
+): Promise<Caller | null> {
+  const caller = await authenticate(req.get('Authorization'), deps.sessions, deps.now().getTime());
+  if (caller === null) {
+    sendProblem(res, 'unauthenticated', 'Sign in, then send the token as a Bearer token.');
+    return null;
+  }
+  if (caller === 'invalid') {
+    sendProblem(res, 'unauthenticated', 'The session token is not valid, or it has expired.');
+    return null;
+  }
+  return caller;
+}
+
+async function startSession(
+  deps: AuthRouteDeps,
+  res: Response,
+  account: Account,
+  now: Date,
+  status: 200 | 201,
+): Promise<void> {
+  const token = newSessionToken();
+  const expiresAt = new Date(now.getTime() + SESSION_LIFETIME_MS);
+  await deps.sessions.create(token, { userId: account.id, role: account.role, expiresAt });
+  res
+    .status(status)
+    .json({ token, expiresAt: cityInstant(expiresAt), account: accountView(account) });
+}
+
+/** Names every field, so that a stored field that the contract does not list never leaks. */
+function accountView(account: Account): Record<string, unknown> {
+  return {
+    id: account.id,
+    email: account.email,
+    displayName: account.displayName,
+    role: account.role,
+    interests: [...account.interests],
+    createdAt: cityInstant(account.createdAt),
+  };
+}
+
+/** The email without spaces around it, in lowercase. A sign-up also needs a valid address. */
+function readEmail(
+  body: Record<string, unknown>,
+  errors: ParameterError[],
+  strict: boolean,
+): string | null {
+  const raw = requiredString(body, 'email', errors);
+  if (raw === null) return null;
+  const email = raw.trim().toLowerCase();
+  if (strict && (email.length > 254 || !EMAIL.safeParse(email).success)) {
+    errors.push({ parameter: 'email', detail: 'Use an email address of 254 characters at most.' });
+    return null;
+  }
+  return email;
+}
+
+function readInterests(value: unknown, errors: ParameterError[]): Interest[] | null {
+  if (!Array.isArray(value)) {
+    errors.push({
+      parameter: 'interests',
+      detail: value === undefined ? 'This field is required.' : 'Send an array of interests.',
+    });
+    return null;
+  }
+  const seen = new Set<string>();
+  const interests: Interest[] = [];
+  value.forEach((item: unknown, index) => {
+    const parameter = `interests[${String(index)}]`;
+    if (typeof item !== 'string' || !KNOWN_INTERESTS.has(item)) {
+      errors.push({ parameter, detail: 'This value is not in the interest list.' });
+    } else if (seen.has(item)) {
+      errors.push({ parameter, detail: 'This value is already in the list.' });
+    } else {
+      seen.add(item);
+      interests.push(item as Interest);
+    }
+  });
+  return interests;
+}

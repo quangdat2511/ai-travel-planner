@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { envSchema, loadConfig } from '../../src/config.js';
+import { envSchema, loadConfig, loadMigrateConfig } from '../../src/config.js';
 
 const exampleFile = readFileSync(new URL('../../../../.env.example', import.meta.url), 'utf8');
 const exampleLines = exampleFile
@@ -25,16 +25,33 @@ describe('loadConfig', () => {
   const secret = 'x'.repeat(32);
 
   it('applies defaults for empty values', () => {
-    const config = loadConfig({ CURSOR_SECRET: secret, PORT: '', PLACES_DATA_FILE: '' });
-    expect(config).toEqual({
-      CURSOR_SECRET: secret,
-      PORT: 3000,
-      PLACES_DATA_FILE: 'data/places.sample.json',
-    });
+    const config = loadConfig({ CURSOR_SECRET: secret, PORT: '', DATA_DIR: '' });
+    expect(config).toEqual({ CURSOR_SECRET: secret, PORT: 3000, DATA_DIR: '../../data' });
   });
 
   it('refuses a short cursor secret and does not print it', () => {
     expect(() => loadConfig({ CURSOR_SECRET: 'short-secret' })).toThrow(/CURSOR_SECRET/);
     expect(() => loadConfig({ CURSOR_SECRET: 'short-secret' })).not.toThrow(/short-secret/);
+  });
+
+  it('accepts a Postgres URL in DATABASE_URL, and leaves it out when empty', () => {
+    const url = 'postgresql://localhost:5432/atp';
+    expect(loadConfig({ CURSOR_SECRET: secret, DATABASE_URL: url }).DATABASE_URL).toBe(url);
+    expect(loadConfig({ CURSOR_SECRET: secret, DATABASE_URL: '' }).DATABASE_URL).toBeUndefined();
+  });
+
+  it('refuses another kind of URL in DATABASE_URL and does not print it', () => {
+    const env = { CURSOR_SECRET: secret, DATABASE_URL: 'mysql://do-not-print.example/atp' };
+    expect(() => loadConfig(env)).toThrow(/DATABASE_URL/);
+    expect(() => loadConfig(env)).not.toThrow(/do-not-print/);
+  });
+});
+
+describe('loadMigrateConfig', () => {
+  it('needs DATABASE_URL and nothing else', () => {
+    const url = 'postgres://localhost/atp';
+    expect(loadMigrateConfig({ DATABASE_URL: url })).toEqual({ DATABASE_URL: url });
+    expect(() => loadMigrateConfig({})).toThrow(/DATABASE_URL/);
+    expect(() => loadMigrateConfig({ DATABASE_URL: '' })).toThrow(/DATABASE_URL/);
   });
 });

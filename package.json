@@ -20,7 +20,10 @@
     "test:contract": "npm run test:contract -w @atp/api",
     "check": "npm run lint && npm run format:check && npm run typecheck && npm run test && npm run test:contract",
     "build": "npm run build -w @atp/web",
-    "dev": "concurrently --kill-others-on-fail -n api,web -c cyan,green \"npm run dev -w @atp/api\" \"npm run dev -w @atp/web\""
+    "dev": "concurrently --kill-others-on-fail -n api,web -c cyan,green \"npm run dev -w @atp/api\" \"npm run dev -w @atp/web\"",
+    "migrate": "npm run migrate -w @atp/api",
+    "migrate:down": "npm run migrate:down -w @atp/api",
+    "seed:accounts": "npm run seed:accounts -w @atp/api --"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

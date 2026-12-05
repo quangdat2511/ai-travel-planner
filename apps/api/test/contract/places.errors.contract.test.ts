@@ -3,7 +3,7 @@ import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import type { PlaceRepository } from '../../src/places/repository.js';
 import { getPlaces, makeTestApp } from '../support/app.js';
-import { expectPage, expectProblem } from '../support/contract.js';
+import { DISTRICTS, TYPES, expectPage, expectProblem } from '../support/contract.js';
 import { TOKENS } from '../support/fixtures.js';
 
 const HOUR = 3_600_000;
@@ -19,16 +19,18 @@ async function firstCursor(query: string, token?: string) {
 describe('400 validation: a filter that the server cannot read (4.3)', () => {
   it.each([
     ['an unknown parameter', 'distrct=quan-1', 'distrct'],
-    ['a parameter name in another case', 'Type=food', 'Type'],
-    ['bracket syntax', 'type[]=food', 'type[]'],
+    ['a parameter name in another case', 'Type=cafe', 'Type'],
+    ['bracket syntax', 'type[]=cafe', 'type[]'],
     ['a parameter that names another user', 'userId=u-an', 'userId'],
-    ['a repeated parameter', 'type=food&type=cafe', 'type'],
+    ['a repeated parameter', 'type=restaurant&type=cafe', 'type'],
     ['an empty value', 'type=', 'type'],
     ['a parameter without a value', 'excludeVisited', 'excludeVisited'],
-    ['an empty item in a list', 'type=food,,cafe', 'type'],
-    ['a repeated value in a list', 'type=food,food', 'type'],
+    ['an empty item in a list', 'type=restaurant,,cafe', 'type'],
+    ['a repeated value in a list', 'type=cafe,cafe', 'type'],
     ['a type that is not in the list', 'type=spa', 'type'],
+    ['a type of the PA#2 list that the dataset does not use', 'type=food', 'type'],
     ['a district that is not in the list', 'district=quan-2', 'district'],
+    ['a district name instead of its slug', `district=${encodeURIComponent('Quận 1')}`, 'district'],
     ['price level 0', 'priceLevel=0', 'priceLevel'],
     ['price level 5', 'priceLevel=5', 'priceLevel'],
     ['q with spaces only', 'q=%20%20%20', 'q'],
@@ -63,8 +65,8 @@ describe('400 validation: a filter that the server cannot read (4.3)', () => {
   it('accepts every value at the edge of its rule', async () => {
     const { app } = makeTestApp();
     const query = [
-      'type=food,cafe,bar,market,museum,landmark,park,entertainment,shopping',
-      'district=quan-1,can-gio',
+      `type=${TYPES.join(',')}`,
+      `district=${DISTRICTS.join(',')}`,
       'priceLevel=1,2,3,4',
       `q=${'a'.repeat(100)}`,
       'openAt=2026-11-28T14:00:00.000%2B07:00',
@@ -164,9 +166,9 @@ describe('400 invalid-cursor (4.6)', () => {
   });
 
   it.each([
-    ['another type', 'type=food&limit=1', 'type=cafe&limit=1'],
-    ['one more type', 'type=food&limit=1', 'type=food,cafe&limit=1'],
-    ['a filter left out', 'type=food&limit=1', 'limit=1'],
+    ['another type', 'type=restaurant&limit=1', 'type=cafe&limit=1'],
+    ['one more type', 'type=restaurant&limit=1', 'type=restaurant,cafe&limit=1'],
+    ['a filter left out', 'type=restaurant&limit=1', 'limit=1'],
     ['another q', 'q=a&limit=1', 'q=b&limit=1'],
     [
       'openAt=now and the same instant written out',
@@ -179,7 +181,11 @@ describe('400 invalid-cursor (4.6)', () => {
   });
 
   it.each([
-    ['the list values in another order', 'type=food,cafe&limit=1', 'type=cafe,food&limit=1'],
+    [
+      'the list values in another order',
+      'type=restaurant,cafe&limit=1',
+      'type=cafe,restaurant&limit=1',
+    ],
     [
       'q in other case, accents and outer spaces',
       `q=pho&limit=1`,

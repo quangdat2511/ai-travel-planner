@@ -1,6 +1,8 @@
 import type { Express } from 'express';
 import request from 'supertest';
 import { createApp, type Logger } from '../../src/app.js';
+import { InMemoryAccountRepository } from '../../src/auth/accounts.js';
+import { scryptHasher } from '../../src/auth/passwords.js';
 import { InMemorySessionStore } from '../../src/auth/sessions.js';
 import { InMemoryGroupRepository } from '../../src/groups/repository.js';
 import { InMemoryPlaceRepository, type PlaceRepository } from '../../src/places/repository.js';
@@ -18,6 +20,7 @@ export interface TestApp {
   clock: Clock;
   places: InMemoryPlaceRepository;
   userPlaces: InMemoryUserPlaceRepository;
+  accounts: InMemoryAccountRepository;
   logged: unknown[];
 }
 
@@ -45,6 +48,10 @@ export function makeTestApp(options: TestAppOptions = {}): TestApp {
   for (const [userId, placeId] of CHECK_INS) userPlaces.checkIn(userId, placeId);
   for (const [userId, placeId] of WANT_TO_GO) userPlaces.addWantToGo(userId, placeId);
 
+  // A low scrypt cost keeps the tests fast. Production uses the cost of src/auth/passwords.ts.
+  const accounts = new InMemoryAccountRepository();
+  const passwords = scryptHasher({ N: 1024, r: 8, p: 1 });
+
   const logged: unknown[] = [];
   const logger: Logger = {
     error: (_message, error) => {
@@ -57,11 +64,13 @@ export function makeTestApp(options: TestAppOptions = {}): TestApp {
     groups: new InMemoryGroupRepository(GROUPS),
     userPlaces,
     sessions: new InMemorySessionStore(SESSIONS),
+    accounts,
+    passwords,
     cursorSecret: 'contract-test-cursor-secret-0123456789abcdef',
     now: clock.now,
     logger,
   });
-  return { app, clock, places, userPlaces, logged };
+  return { app, clock, places, userPlaces, accounts, logged };
 }
 
 /** GET /v1/places with a raw query string, as a stranger's client would send it. */

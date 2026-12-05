@@ -8,15 +8,21 @@
     "dev": "tsx watch --env-file-if-exists=../../.env src/server.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --project unit",
-    "test:contract": "vitest run --project contract"
+    "test:contract": "vitest run --project contract",
+    "migrate": "tsx --env-file-if-exists=../../.env src/db/migrate-cli.ts up",
+    "migrate:down": "tsx --env-file-if-exists=../../.env src/db/migrate-cli.ts down",
+    "seed:accounts": "tsx --env-file-if-exists=../../.env src/auth/seed-cli.ts"
   },
   "dependencies": {
     "express": "^5.3.0",
+    "pg": "^8.23.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
     "@types/express": "^5.0.6",
     "@types/node": "^22.20.5",
+    "@types/pg": "^8.23.1",
     "@types/supertest": "^7.2.1",
     "supertest": "^7.3.2",
     "tsx": "^4.23.15",

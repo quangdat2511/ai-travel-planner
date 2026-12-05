@@ -1,5 +1,5 @@
 import express, { type Request, type Response, type Router } from 'express';
-import type { Session, SessionStore } from '../auth/sessions.js';
+import { authenticate, type Session, type SessionStore } from '../auth/sessions.js';
 import type { GroupRepository } from '../groups/repository.js';
 import { sendProblem } from '../http/problem.js';
 import type { UserPlaceRepository } from '../users/user-places.js';
@@ -22,7 +22,6 @@ export interface PlacesRouteDeps {
 }
 
 const CURSOR_LIFETIME_MS = 24 * 3_600_000;
-const BEARER = /^Bearer ([A-Za-z0-9\-._~+/]+=*)$/;
 
 type PlaceView = Omit<PlaceRecord, 'menuItemCount'> & {
   status: PlaceStatus;
@@ -51,7 +50,8 @@ async function listPlaces(deps: PlacesRouteDeps, req: Request, res: Response): P
   const now = deps.now().getTime();
 
   // Step 2: a token that is present must be valid.
-  const caller = await authenticate(req.get('Authorization'), deps.sessions, now);
+  const result = await authenticate(req.get('Authorization'), deps.sessions, now);
+  const caller = result === null || result === 'invalid' ? result : result.session;
   if (caller === 'invalid') {
     sendProblem(res, 'unauthenticated', 'The session token is not valid, or it has expired.');
     return;
@@ -161,26 +161,13 @@ async function listPlaces(deps: PlacesRouteDeps, req: Request, res: Response): P
   res.json({ items, nextCursor });
 }
 
-async function authenticate(
-  header: string | undefined,
-  sessions: SessionStore,
-  now: number,
-): Promise<Session | null | 'invalid'> {
-  if (header === undefined) return null;
-  const token = BEARER.exec(header)?.[1];
-  if (token === undefined) return 'invalid';
-  const session = await sessions.find(token);
-  if (session === null || session.expiresAt.getTime() <= now) return 'invalid';
-  return session;
-}
-
 function matches(place: PlaceRecord, query: PlacesQuery, openAtMs: number | null): boolean {
   const status = placeStatus(place);
   if (query.status !== 'all' && status !== query.status) return false;
   if (query.types !== null && !query.types.includes(place.type)) return false;
   if (query.districts !== null && !query.districts.includes(place.district)) return false;
   if (query.priceLevels !== null && !query.priceLevels.includes(place.priceLevel)) return false;
-  if (query.q !== null && !foldText(place.name).includes(query.q)) return false;
+  if (query.q !== null && !matchesText(place, query.q)) return false;
   if (
     openAtMs !== null &&
     (place.openingHours === null || !isOpenAt(place.openingHours, openAtMs))
@@ -188,6 +175,14 @@ function matches(place: PlaceRecord, query: PlacesQuery, openAtMs: number | null
     return false;
   }
   return true;
+}
+
+/** `q` matches the Vietnamese or the English name (contract 4.5). `folded` is already folded. */
+function matchesText(place: PlaceRecord, folded: string): boolean {
+  return (
+    foldText(place.name).includes(folded) ||
+    (place.nameEn !== null && foldText(place.nameEn).includes(folded))
+  );
 }
 
 function compareRanked(a: Ranked, b: Ranked): number {
@@ -233,17 +228,25 @@ async function toViews(
     const view: PlaceView = {
       id: place.id,
       name: place.name,
+      nameEn: place.nameEn,
       type: place.type,
+      typeName: place.typeName,
       district: place.district,
+      districtName: place.districtName,
       address: place.address,
       location: place.location,
+      description: place.description,
       setting: place.setting,
       priceLevel: place.priceLevel,
       ticketPriceVnd: place.ticketPriceVnd,
+      typicalDurationMin: place.typicalDurationMin,
       openingHours: place.openingHours,
+      openingHoursNote: place.openingHoursNote,
+      interests: place.interests,
       status: placeStatus(place),
       photo: place.photo,
-      source: place.source,
+      sources: place.sources,
+      checkedOn: place.checkedOn,
     };
     if (mine !== null) {
       const [wantToGo, visited] = mine;

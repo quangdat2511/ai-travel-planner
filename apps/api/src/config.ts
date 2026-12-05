@@ -5,17 +5,41 @@ import { z } from 'zod';
 export const envSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   CURSOR_SECRET: z.string().min(32, 'must be at least 32 characters'),
-  PLACES_DATA_FILE: z.string().min(1).default('data/places.sample.json'),
+  // The folder of the shared dataset, relative to apps/api: data/ at the root of the repository.
+  DATA_DIR: z.string().min(1).default('../../data'),
+  // Postgres (docs/decisions/0001-database.md). Without it, the data is in memory only.
+  DATABASE_URL: z
+    .string()
+    .regex(/^postgres(ql)?:\/\/\S+$/, 'must be a postgres:// or postgresql:// URL')
+    .optional(),
 });
 
 export type Config = z.infer<typeof envSchema>;
 
+// npm run migrate needs the database only.
+const migrateSchema = z.object({ DATABASE_URL: envSchema.shape.DATABASE_URL.unwrap() });
+
+export type MigrateConfig = z.infer<typeof migrateSchema>;
+
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
+  return parseEnv(envSchema, env);
+}
+
+export function loadMigrateConfig(
+  env: Record<string, string | undefined> = process.env,
+): MigrateConfig {
+  return parseEnv(migrateSchema, env);
+}
+
+function parseEnv<Schema extends z.ZodObject>(
+  schema: Schema,
+  env: Record<string, string | undefined>,
+): z.output<Schema> {
   // An empty value in .env means "not set", so the default applies.
   const present = Object.fromEntries(
-    Object.keys(envSchema.shape).map((key) => [key, env[key] === '' ? undefined : env[key]]),
+    Object.keys(schema.shape).map((key) => [key, env[key] === '' ? undefined : env[key]]),
   );
-  const result = envSchema.safeParse(present);
+  const result = schema.safeParse(present);
   if (!result.success) {
     // Name the variables, never print their values.
     const problems = result.error.issues.map(
