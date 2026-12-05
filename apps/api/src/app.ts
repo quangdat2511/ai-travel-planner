@@ -1,4 +1,7 @@
 import express, { type ErrorRequestHandler, type Express } from 'express';
+import type { AccountRepository } from './auth/accounts.js';
+import type { PasswordHasher } from './auth/passwords.js';
+import { authRouter, meRouter } from './auth/routes.js';
 import type { SessionStore } from './auth/sessions.js';
 import type { GroupRepository } from './groups/repository.js';
 import { INTERNAL_DETAIL, sendProblem } from './http/problem.js';
@@ -15,6 +18,8 @@ export interface AppDeps {
   groups: GroupRepository;
   userPlaces: UserPlaceRepository;
   sessions: SessionStore;
+  accounts: AccountRepository;
+  passwords: PasswordHasher;
   /** Signs paging cursors. At least 32 characters. */
   cursorSecret: string;
   now?: () => Date;
@@ -29,7 +34,17 @@ export function createApp(deps: AppDeps): Express {
   // `type[]=x` or `a[b]=c` never turns into an array or an object.
   app.set('query parser', false);
 
+  const now = deps.now ?? (() => new Date());
+  const auth = {
+    accounts: deps.accounts,
+    sessions: deps.sessions,
+    passwords: deps.passwords,
+    now,
+  };
+
   const v1 = express.Router();
+  v1.use('/auth', authRouter(auth));
+  v1.use('/me', meRouter(auth));
   v1.use(
     placesRouter({
       places: deps.places,
@@ -37,7 +52,7 @@ export function createApp(deps: AppDeps): Express {
       userPlaces: deps.userPlaces,
       sessions: deps.sessions,
       cursorSecret: deps.cursorSecret,
-      now: deps.now ?? (() => new Date()),
+      now,
     }),
   );
   app.use('/v1', v1);

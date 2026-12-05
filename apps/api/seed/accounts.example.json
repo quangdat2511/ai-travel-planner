@@ -1,0 +1,16 @@
+[
+  {
+    "email": "traveler@example.test",
+    "displayName": "Test traveler",
+    "password": "change this pass phrase",
+    "role": "traveler",
+    "interests": ["street_food", "history"]
+  },
+  {
+    "email": "admin@example.test",
+    "displayName": "Test admin",
+    "password": "change this pass phrase too",
+    "role": "admin",
+    "interests": []
+  }
+]

@@ -1,5 +1,5 @@
 import express, { type Request, type Response, type Router } from 'express';
-import type { Session, SessionStore } from '../auth/sessions.js';
+import { authenticate, type Session, type SessionStore } from '../auth/sessions.js';
 import type { GroupRepository } from '../groups/repository.js';
 import { sendProblem } from '../http/problem.js';
 import type { UserPlaceRepository } from '../users/user-places.js';
@@ -22,7 +22,6 @@ export interface PlacesRouteDeps {
 }
 
 const CURSOR_LIFETIME_MS = 24 * 3_600_000;
-const BEARER = /^Bearer ([A-Za-z0-9\-._~+/]+=*)$/;
 
 type PlaceView = Omit<PlaceRecord, 'menuItemCount'> & {
   status: PlaceStatus;
@@ -51,7 +50,8 @@ async function listPlaces(deps: PlacesRouteDeps, req: Request, res: Response): P
   const now = deps.now().getTime();
 
   // Step 2: a token that is present must be valid.
-  const caller = await authenticate(req.get('Authorization'), deps.sessions, now);
+  const result = await authenticate(req.get('Authorization'), deps.sessions, now);
+  const caller = result === null || result === 'invalid' ? result : result.session;
   if (caller === 'invalid') {
     sendProblem(res, 'unauthenticated', 'The session token is not valid, or it has expired.');
     return;
@@ -159,19 +159,6 @@ async function listPlaces(deps: PlacesRouteDeps, req: Request, res: Response): P
   res.set('Cache-Control', caller === null ? 'public, max-age=60' : 'private, no-store');
   res.set('Vary', 'Authorization');
   res.json({ items, nextCursor });
-}
-
-async function authenticate(
-  header: string | undefined,
-  sessions: SessionStore,
-  now: number,
-): Promise<Session | null | 'invalid'> {
-  if (header === undefined) return null;
-  const token = BEARER.exec(header)?.[1];
-  if (token === undefined) return 'invalid';
-  const session = await sessions.find(token);
-  if (session === null || session.expiresAt.getTime() <= now) return 'invalid';
-  return session;
 }
 
 function matches(place: PlaceRecord, query: PlacesQuery, openAtMs: number | null): boolean {

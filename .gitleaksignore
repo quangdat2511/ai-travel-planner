@@ -1,0 +1,6 @@
+# Findings of the secrets job (gitleaks) that are not secrets. Each line is the fingerprint of one
+# finding in one commit. Never add a real secret here: revoke it instead.
+#
+# The example session token of docs/contract/auth.md in commit 39db4f7. The value was made up for
+# the example and was never a token of any server. Commit cc696a3 replaced it with "xxx…".
+39db4f77dac559ef405663d401cd4f1a731b3d1a:docs/contract/auth.md:generic-api-key:84
