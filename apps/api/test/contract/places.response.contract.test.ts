@@ -20,13 +20,18 @@ describe('the page and the Place (3, 4.6)', () => {
       {
         id: 'bao-tang-mau',
         name: 'Bảo Tàng Mẫu',
+        nameEn: 'Sample Museum',
         type: 'museum',
+        typeName: 'Bảo tàng',
         district: 'quan-3',
+        districtName: 'Quận 3',
         address: '1 Đường Thử, Bảo Tàng Mẫu',
-        location: { lat: 10.7769, lng: 106.7009 },
+        location: { lat: 10.7769, lng: 106.7009, precision: 'poi' },
+        description: 'Một địa điểm thử cho contract test: Bảo Tàng Mẫu.',
         setting: 'indoor',
         priceLevel: 1,
         ticketPriceVnd: 40000,
+        typicalDurationMin: 90,
         openingHours: {
           mon: [],
           tue: [{ open: '08:00', close: '17:00' }],
@@ -36,16 +41,15 @@ describe('the page and the Place (3, 4.6)', () => {
           sat: [{ open: '08:00', close: '17:00' }],
           sun: [{ open: '08:00', close: '17:00' }],
         },
+        openingHoursNote: 'Thứ Hai đóng cửa.',
+        interests: ['history', 'culture'],
         status: 'checked',
         photo: {
           url: 'https://upload.wikimedia.org/wikipedia/commons/0/00/Test.jpg',
           credit: 'Photo: Test Author, CC BY-SA 4.0, via Wikimedia Commons',
         },
-        source: {
-          name: 'Museum website',
-          url: 'https://example.org/bao-tang-mau',
-          checkedOn: '2026-11-19',
-        },
+        sources: [{ url: 'https://example.org/bao-tang-mau', covers: ['hours', 'prices', 'menu'] }],
+        checkedOn: '2026-11-19',
       },
     ]);
   });
@@ -60,14 +64,14 @@ describe('the page and the Place (3, 4.6)', () => {
 describe('list filters: type, district, priceLevel (4.5)', () => {
   it('matches any value of a list', async () => {
     const { app } = makeTestApp();
-    const page = expectPage(await getPlaces(app, 'type=cafe,bar'));
+    const page = expectPage(await getPlaces(app, 'type=cafe,nightlife'));
     expect(ids(page)).toEqual(['ca-phe-den', 'ca-phe-den-2', 'quan-bar-dem']);
   });
 
   it('combines different parameters with AND', async () => {
     const { app } = makeTestApp();
     const page = expectPage(
-      await getPlaces(app, 'type=food&district=quan-3,quan-1&priceLevel=2,4'),
+      await getPlaces(app, 'type=restaurant&district=quan-3,quan-1&priceLevel=2,4'),
     );
     expect(ids(page)).toEqual(['nha-hang-sang', 'pho-hoa-test']);
   });
@@ -81,6 +85,8 @@ describe('q (4.5)', () => {
     ['dem', ['cho-dem-vi-du', 'quan-bar-dem']],
     ['cho   dem', ['cho-dem-vi-du']],
     ['  ca phe  ', ['ca-phe-den', 'ca-phe-den-2']],
+    ['museum', ['bao-tang-mau']],
+    ['SAMPLE   museum', ['bao-tang-mau']],
     ['zzz', []],
   ])('q=%j finds %j', async (q, expected) => {
     const { app } = makeTestApp();
@@ -117,7 +123,7 @@ describe('openAt (4.5)', () => {
     const { app } = makeTestApp();
     // Sunday 01:30: the market's Saturday interval ended at 01:00, the bar's runs to 02:00.
     const page = expectPage(
-      await getPlaces(app, 'openAt=2026-11-29T01:30:00%2B07:00&type=market,bar'),
+      await getPlaces(app, 'openAt=2026-11-29T01:30:00%2B07:00&type=market,nightlife'),
     );
     expect(ids(page)).toEqual(['quan-bar-dem']);
   });

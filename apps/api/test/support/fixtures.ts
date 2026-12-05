@@ -1,8 +1,10 @@
 import type { Session } from '../../src/auth/sessions.js';
 import type { PlaceRecord, WeeklyHours } from '../../src/places/place.js';
+import { DISTRICT_NAMES, TYPE_NAMES } from './contract.js';
 
 // A small, fictional world for the contract tests. Names carry Vietnamese accents
-// on purpose: `q` and the order must ignore them.
+// on purpose: `q` and the order must ignore them. The tests on the shared dataset
+// itself are in places.dataset.contract.test.ts.
 
 export function sameEveryDay(day: WeeklyHours['mon']): WeeklyHours {
   return { mon: day, tue: day, wed: day, thu: day, fri: day, sat: day, sun: day };
@@ -13,46 +15,57 @@ export function everyDay(open: string, close: string): WeeklyHours {
 }
 
 export function place(id: string, name: string, overrides: Partial<PlaceRecord> = {}): PlaceRecord {
+  const type = overrides.type ?? 'restaurant';
+  const district = overrides.district ?? 'quan-1';
   return {
     id,
     name,
-    type: 'food',
-    district: 'quan-1',
+    nameEn: null,
+    type,
+    typeName: TYPE_NAMES[type],
+    district,
+    districtName: DISTRICT_NAMES[district],
     address: `1 Đường Thử, ${name}`,
-    location: { lat: 10.7769, lng: 106.7009 },
+    location: { lat: 10.7769, lng: 106.7009, precision: 'poi' },
+    description: `Một địa điểm thử cho contract test: ${name}.`,
     setting: 'indoor',
     priceLevel: 1,
     ticketPriceVnd: 0,
+    typicalDurationMin: 60,
     openingHours: everyDay('08:00', '20:00'),
+    openingHoursNote: null,
+    interests: ['food'],
     menuItemCount: 4,
     photo: null,
-    source: { name: 'Contract test fixture', url: null, checkedOn: '2026-11-20' },
+    sources: [{ url: 'https://example.org/contract-fixture', covers: ['hours', 'prices'] }],
+    checkedOn: '2026-11-20',
     ...overrides,
   };
 }
 
 export const PLACES: PlaceRecord[] = [
   place('trung-tam-mua-sam', 'Trung Tâm Mua Sắm', {
-    type: 'shopping',
+    type: 'shopping_mall',
     district: 'quan-7',
     priceLevel: 3,
     openingHours: everyDay('10:00', '22:00'),
   }),
   place('banh-mi-anh', 'Bánh Mì Ánh', { openingHours: everyDay('06:00', '21:00') }),
   place('bao-tang-mau', 'Bảo Tàng Mẫu', {
+    nameEn: 'Sample Museum',
     type: 'museum',
     district: 'quan-3',
     ticketPriceVnd: 40000,
+    typicalDurationMin: 90,
     openingHours: { ...everyDay('08:00', '17:00'), mon: [] },
+    openingHoursNote: 'Thứ Hai đóng cửa.',
+    interests: ['history', 'culture'],
     photo: {
       url: 'https://upload.wikimedia.org/wikipedia/commons/0/00/Test.jpg',
       credit: 'Photo: Test Author, CC BY-SA 4.0, via Wikimedia Commons',
     },
-    source: {
-      name: 'Museum website',
-      url: 'https://example.org/bao-tang-mau',
-      checkedOn: '2026-11-19',
-    },
+    sources: [{ url: 'https://example.org/bao-tang-mau', covers: ['hours', 'prices', 'menu'] }],
+    checkedOn: '2026-11-19',
   }),
   place('ca-phe-den-2', 'Cà Phê Đen', {
     type: 'cafe',
@@ -78,7 +91,7 @@ export const PLACES: PlaceRecord[] = [
     },
   }),
   place('cong-vien-xanh', 'Công Viên Xanh', {
-    type: 'park',
+    type: 'park_nature',
     district: 'quan-3',
     setting: 'outdoor',
     openingHours: everyDay('05:00', '22:00'),
@@ -101,7 +114,7 @@ export const PLACES: PlaceRecord[] = [
     openingHours: everyDay('06:00', '14:00'),
   }),
   place('quan-bar-dem', 'Quán Bar Đêm', {
-    type: 'bar',
+    type: 'nightlife',
     district: 'binh-thanh',
     priceLevel: 3,
     openingHours: everyDay('19:00', '02:00'),
