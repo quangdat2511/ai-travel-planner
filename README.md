@@ -48,7 +48,7 @@ the folder.
 
 ## Database
 
-The API keeps accounts, sessions, groups, spending caps and check-ins in Postgres.
+The API keeps accounts, sessions, groups, invite links, spending caps and check-ins in Postgres.
 [Decision 0001](docs/decisions/0001-database.md) gives the reasons and the rules of the schema.
 
 1. Set `DATABASE_URL` in `.env` to a Postgres database, for example
@@ -84,6 +84,22 @@ npm run seed:accounts -- seed/accounts.json
 
 The command makes each account, or updates the account that has the same email. It needs
 `DATABASE_URL`, and it never prints a password.
+
+## Groups
+
+[`docs/contract/groups.md`](docs/contract/groups.md) specifies groups, the group total and invite
+links. [`docs/contract/put-spending-cap.md`](docs/contract/put-spending-cap.md) specifies the
+spending cap of one member.
+
+- The user who makes a group is its owner. Only the owner changes the name and the total
+  (`budgetVnd`).
+- Any member can make an invite link. The link lasts 7 days, and the server stores only the
+  SHA-256 of its token. A signed-in user who accepts the link joins the group once.
+- Each member sets only their own spending cap. The owner cannot set the cap of another member.
+- For a user outside the group, the group does not exist: every group path answers 404.
+
+Section 6 of the spending-cap contract holds the team rule for a saved plan above a new cap. This
+rule waits for the answer of the product owners.
 
 ## Checks
 

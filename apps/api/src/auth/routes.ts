@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import express, { type Request, type RequestHandler, type Response, type Router } from 'express';
+import express, { type Request, type Response, type Router } from 'express';
 import { z } from 'zod';
 import {
   characters,
@@ -12,17 +12,12 @@ import {
   unknownFields,
 } from '../http/body.js';
 import { type ParameterError, sendProblem } from '../http/problem.js';
+import { noStore, notAllowed, requireCaller } from '../http/routing.js';
 import { cityInstant } from '../http/time.js';
 import { type Interest, INTERESTS } from '../places/catalog.js';
 import type { Account, AccountRepository } from './accounts.js';
 import type { PasswordHasher } from './passwords.js';
-import {
-  authenticate,
-  type Caller,
-  newSessionToken,
-  SESSION_LIFETIME_MS,
-  type SessionStore,
-} from './sessions.js';
+import { newSessionToken, SESSION_LIFETIME_MS, type SessionStore } from './sessions.js';
 
 // docs/contract/auth.md: /v1/auth/sign-up, /v1/auth/sign-in, /v1/auth/sign-out, /v1/me and
 // /v1/me/interests.
@@ -75,18 +70,6 @@ export function meRouter(deps: AuthRouteDeps): Router {
     .all(notAllowed('PUT'));
   router.use(onBodyError);
   return router;
-}
-
-const noStore: RequestHandler = (_req, res, next) => {
-  res.set('Cache-Control', 'no-store');
-  next();
-};
-
-function notAllowed(allow: string): RequestHandler {
-  return (req, res) => {
-    res.set('Allow', allow);
-    sendProblem(res, 'method-not-allowed', `Use ${allow} on ${req.baseUrl}${req.path}.`);
-  };
 }
 
 async function signUp(deps: AuthRouteDeps, req: Request, res: Response): Promise<void> {
@@ -158,14 +141,14 @@ async function signIn(
 }
 
 async function signOut(deps: AuthRouteDeps, req: Request, res: Response): Promise<void> {
-  const caller = await requireCaller(deps, req, res);
+  const caller = await requireCaller(req, res, deps.sessions, deps.now());
   if (caller === null) return;
   await deps.sessions.delete(caller.token);
   res.status(204).end();
 }
 
 async function getMe(deps: AuthRouteDeps, req: Request, res: Response): Promise<void> {
-  const caller = await requireCaller(deps, req, res);
+  const caller = await requireCaller(req, res, deps.sessions, deps.now());
   if (caller === null) return;
   const account = await deps.accounts.findById(caller.session.userId);
   if (account === null) {
@@ -176,7 +159,7 @@ async function getMe(deps: AuthRouteDeps, req: Request, res: Response): Promise<
 }
 
 async function putInterests(deps: AuthRouteDeps, req: Request, res: Response): Promise<void> {
-  const caller = await requireCaller(deps, req, res);
+  const caller = await requireCaller(req, res, deps.sessions, deps.now());
   if (caller === null) return;
   const body = objectBody(req.body);
   if (body === null) {
@@ -198,24 +181,6 @@ async function putInterests(deps: AuthRouteDeps, req: Request, res: Response): P
     return;
   }
   res.json(accountView(account));
-}
-
-/** The caller of a route that needs a session, or null after a 401 response. */
-async function requireCaller(
-  deps: AuthRouteDeps,
-  req: Request,
-  res: Response,
-): Promise<Caller | null> {
-  const caller = await authenticate(req.get('Authorization'), deps.sessions, deps.now().getTime());
-  if (caller === null) {
-    sendProblem(res, 'unauthenticated', 'Sign in, then send the token as a Bearer token.');
-    return null;
-  }
-  if (caller === 'invalid') {
-    sendProblem(res, 'unauthenticated', 'The session token is not valid, or it has expired.');
-    return null;
-  }
-  return caller;
 }
 
 async function startSession(
