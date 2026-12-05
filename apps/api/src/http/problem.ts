@@ -1,7 +1,7 @@
 import type { Response } from 'express';
 
-// Problem details (RFC 9457). The table is section 2 of docs/contract/get-places.md and of
-// docs/contract/auth.md.
+// Problem details (RFC 9457). The table is section 2 of docs/contract/get-places.md, of
+// docs/contract/auth.md and of docs/contract/groups.md.
 export const PROBLEM_TYPE_BASE = 'https://ai-travel-planner.example/problems/';
 
 export const PROBLEMS = {
@@ -15,6 +15,7 @@ export const PROBLEMS = {
   internal: { status: 500, title: 'Internal error' },
   'invalid-credentials': { status: 401, title: 'Wrong email or password' },
   'email-taken': { status: 409, title: 'Email already used' },
+  'invite-not-found': { status: 404, title: 'Invite not found' },
 } as const;
 
 export type ProblemSlug = keyof typeof PROBLEMS;

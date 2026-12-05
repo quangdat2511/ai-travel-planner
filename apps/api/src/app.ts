@@ -4,6 +4,7 @@ import type { PasswordHasher } from './auth/passwords.js';
 import { authRouter, meRouter } from './auth/routes.js';
 import type { SessionStore } from './auth/sessions.js';
 import type { GroupRepository } from './groups/repository.js';
+import { groupsRouter, invitesRouter } from './groups/routes.js';
 import { INTERNAL_DETAIL, sendProblem } from './http/problem.js';
 import type { PlaceRepository } from './places/repository.js';
 import { placesRouter } from './places/routes.js';
@@ -45,6 +46,14 @@ export function createApp(deps: AppDeps): Express {
   const v1 = express.Router();
   v1.use('/auth', authRouter(auth));
   v1.use('/me', meRouter(auth));
+  const groups = {
+    groups: deps.groups,
+    accounts: deps.accounts,
+    sessions: deps.sessions,
+    now,
+  };
+  v1.use('/groups', groupsRouter(groups));
+  v1.use('/invites', invitesRouter(groups));
   v1.use(
     placesRouter({
       places: deps.places,

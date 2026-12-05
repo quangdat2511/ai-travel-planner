@@ -1,4 +1,4 @@
-import type { ErrorRequestHandler, Response } from 'express';
+import type { ErrorRequestHandler, Request, Response, Router } from 'express';
 import express from 'express';
 import { type ParameterError, sendProblem } from './problem.js';
 
@@ -58,16 +58,71 @@ export function sendNotAnObject(res: Response, detail = NOT_AN_OBJECT): void {
   sendProblem(res, 'validation', 'The body is not a JSON object.', [{ parameter: 'body', detail }]);
 }
 
-/** Turns the errors of express.json into 400 validation problems. */
-export const onBodyError: ErrorRequestHandler = (error, _req, res, next) => {
+/** The detail for an error of express.json, or null when the error is not about the body. */
+function bodyErrorDetail(error: unknown): string | null {
   const type = (error as { type?: unknown } | null)?.type;
-  if (type === 'entity.too.large') {
-    sendNotAnObject(res, 'The body is larger than 10 KB.');
-  } else if (typeof type === 'string' && type.startsWith('entity.')) {
-    sendNotAnObject(res, 'The body is not valid JSON.');
-  } else if (type === 'encoding.unsupported' || type === 'charset.unsupported') {
-    sendNotAnObject(res);
-  } else {
-    next(error);
-  }
+  if (type === 'entity.too.large') return 'The body is larger than 10 KB.';
+  if (typeof type === 'string' && type.startsWith('entity.')) return 'The body is not valid JSON.';
+  if (type === 'encoding.unsupported' || type === 'charset.unsupported') return NOT_AN_OBJECT;
+  return null;
+}
+
+/** Turns the errors of express.json into 400 validation problems at once. */
+export const onBodyError: ErrorRequestHandler = (error, _req, res, next) => {
+  const detail = bodyErrorDetail(error);
+  if (detail === null) next(error);
+  else sendNotAnObject(res, detail);
 };
+
+/**
+ * Parses a JSON body, but keeps a body error for later. A route whose contract checks the session
+ * and the path before the body (put-spending-cap.md, section 3) uses this, then readObjectBody.
+ */
+export const jsonBodyLater: Router = express.Router();
+jsonBodyLater.use(jsonBody, ((error, _req, res, next) => {
+  const detail = bodyErrorDetail(error);
+  if (detail === null) {
+    next(error);
+    return;
+  }
+  res.locals.bodyError = detail;
+  next();
+}) satisfies ErrorRequestHandler);
+
+/** The body as a plain object, or null after a 400 response. */
+export function readObjectBody(req: Request, res: Response): Record<string, unknown> | null {
+  const kept: unknown = res.locals.bodyError;
+  if (typeof kept === 'string') {
+    sendNotAnObject(res, kept);
+    return null;
+  }
+  const body = objectBody(req.body);
+  if (body === null) sendNotAnObject(res);
+  return body;
+}
+
+export const MAX_VND = 1_000_000_000;
+
+/**
+ * An amount of money: a whole number of dong from 0 to 1000000000, or null (groups.md,
+ * section 1). Returns undefined, with an error, for any other value.
+ */
+export function readMoney(
+  body: Record<string, unknown>,
+  name: string,
+  errors: ParameterError[],
+): number | null | undefined {
+  const value = body[name];
+  if (value === null) return null;
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MAX_VND) {
+    return value;
+  }
+  errors.push({
+    parameter: name,
+    detail:
+      value === undefined
+        ? 'This field is required.'
+        : 'Use a whole number of dong from 0 to 1000000000, or null.',
+  });
+  return undefined;
+}
