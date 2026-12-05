@@ -2,7 +2,14 @@
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { makeTestApp } from '../support/app.js';
-import { AN, BINH, errorFields, signedUp } from '../support/auth-contract.js';
+import {
+  AN,
+  BINH,
+  errorFields,
+  expectSession,
+  signedUp,
+  signIn,
+} from '../support/auth-contract.js';
 import { expectPage, expectProblem } from '../support/contract.js';
 import {
   acceptInvite,
@@ -233,9 +240,15 @@ describe('4.5 and 4.6 invite links', () => {
       displayName: 'Dũng',
     });
     expectGroup(await acceptInvite(app, stillOpen.token, invite.token));
+    // A session also lasts 7 days, and the contract checks the session first (401 before 404).
+    // Chi signs in again, so that only the invite is at the end of its life.
+    const chiAgain = expectSession(
+      await signIn(app, { email: CHI.email, password: CHI.password }),
+      200,
+    );
     clock.advance(1);
-    expectProblem(await acceptInvite(app, chi.token, invite.token), 'invite-not-found');
-    expectProblem(await getGroup(app, chi.token, group.id), 'group-not-found');
+    expectProblem(await acceptInvite(app, chiAgain.token, invite.token), 'invite-not-found');
+    expectProblem(await getGroup(app, chiAgain.token, group.id), 'group-not-found');
   });
 
   it('opens the group of the invite only', async () => {
