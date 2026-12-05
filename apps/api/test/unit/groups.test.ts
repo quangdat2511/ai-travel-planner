@@ -86,6 +86,15 @@ describe.each(implementations)('groups, %s', (_name, make) => {
     expect(await groups.addMember('g-none', 'u-2', at(4))).toBeNull();
   });
 
+  it('keeps the order of joining for two members who join in the same millisecond', async () => {
+    const groups = make();
+    await weekend(groups);
+    await groups.addMember('g-1', 'u-3', T0);
+    const joined = await groups.addMember('g-1', 'u-2', T0);
+
+    expect(joined?.members.map((member) => member.userId)).toEqual(['u-1', 'u-3', 'u-2']);
+  });
+
   it('lists the groups of a member, the oldest first', async () => {
     const groups = make();
     await groups.create({
