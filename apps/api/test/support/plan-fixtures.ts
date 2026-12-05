@@ -27,7 +27,10 @@ export function solo(memberId: string, budgetVnd: number): SpendingLimits {
   return { kind: 'solo', memberId, budgetVnd };
 }
 
-export function group(totalVnd: number, capsVnd: Record<string, number | null>): SpendingLimits {
+export function group(
+  totalVnd: number | null,
+  capsVnd: Record<string, number | null>,
+): SpendingLimits {
   return { kind: 'group', totalVnd, capsVnd };
 }
 

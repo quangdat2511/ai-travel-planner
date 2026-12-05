@@ -26,8 +26,11 @@ export const soloSpendingSchema = z
 export const groupSpendingSchema = z
   .object({
     kind: z.literal('group'),
-    /** The total that the whole group may spend, in whole dong. */
-    totalVnd: vndSchema,
+    /**
+     * The total that the whole group may spend, in whole dong. `null` means that the group has not
+     * set a total yet, as `docs/contract/groups.md` allows; then only the member caps apply.
+     */
+    totalVnd: vndSchema.nullable(),
     /**
      * The cap that each member set for themselves, in whole dong. Every member of the group has
      * an entry; `null` means that the member set no cap. The validator applies the lowest cap to
@@ -82,7 +85,7 @@ export function lowestCapVnd(spending: SpendingLimits): number | null {
   return caps.length === 0 ? null : Math.min(...caps);
 }
 
-/** The total that the whole group may spend: the solo amount, or the group total. */
-export function totalLimitVnd(spending: SpendingLimits): number {
+/** The total that the whole group may spend: the solo amount, or the group total if it has one. */
+export function totalLimitVnd(spending: SpendingLimits): number | null {
   return spending.kind === 'solo' ? spending.budgetVnd : spending.totalVnd;
 }

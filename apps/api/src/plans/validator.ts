@@ -1,10 +1,22 @@
 import type { PlaceRecord, WeeklyHours } from '../places/place.js';
 import type { PlanCatalog } from './catalog.js';
-import { checkReferences, PlanCostError, type ReferenceIssue } from './cost.js';
+import {
+  checkReferences,
+  computeCost,
+  PlanCostError,
+  type ReferenceIssue,
+  type StopCost,
+} from './cost.js';
 import type { Forecast } from './forecast.js';
 import type { Plan, PlanStop } from './schedule.js';
 import { stopPath } from './schedule.js';
-import { memberIdsOf, readSpendingLimits, type SpendingLimits } from './spending.js';
+import {
+  lowestCapVnd,
+  memberIdsOf,
+  readSpendingLimits,
+  totalLimitVnd,
+  type SpendingLimits,
+} from './spending.js';
 import {
   intervalSpan,
   MINUTES_PER_DAY,
@@ -77,7 +89,7 @@ interface TimedStop {
 }
 
 /**
- * Runs V1 to V3. An empty `violations` list means that the plan may be saved. The function is
+ * Runs V1 to V4. An empty `violations` list means that the plan may be saved. The function is
  * pure: it reads no clock and no file, and it never reads money from the plan.
  */
 export function validatePlan(plan: Plan, context: ValidationContext): ValidationResult {
@@ -111,6 +123,7 @@ export function validatePlan(plan: Plan, context: ValidationContext): Validation
   const violations = [
     ...openingHoursViolations(timed),
     ...travelTimeViolations(timed, context.catalog),
+    ...spendingViolations(plan, context.catalog, limits),
   ];
   return { ok: violations.length === 0, violations };
 }
@@ -209,6 +222,104 @@ function travelTimeViolations(stops: readonly TimedStop[], catalog: PlanCatalog)
         placeId: next.place.id,
       });
     }
+  }
+  return violations;
+}
+
+/** The stop at which a running total first passes a limit, for the message of a V4 violation. */
+function stopWhereOver(
+  costStops: readonly StopCost[],
+  limit: number,
+  amountAt: (stop: StopCost) => number,
+): StopCost {
+  let running = 0;
+  for (const stop of costStops) {
+    running += amountAt(stop);
+    if (running > limit) return stop;
+  }
+  const first = costStops[0];
+  if (first === undefined) {
+    throw new PlanCostError('a plan passed the schema but has no stop to report for V4');
+  }
+  return first;
+}
+
+/**
+ * V4: spending. A solo traveler stays inside their one amount. In a group, every member stays
+ * inside the lowest cap that a member set (PA#3 rubric, criterion 4), and the whole group stays
+ * inside its total. A member who set no cap is still checked against the lowest cap, because the
+ * rubric says every member and not only the ones with a cap.
+ */
+function spendingViolations(
+  plan: Plan,
+  catalog: PlanCatalog,
+  spending: SpendingLimits,
+): Violation[] {
+  const cost = computeCost(plan, catalog, spending);
+  if (!cost.ok) {
+    // V1 already passed, so this can only happen if the catalog changed between the two calls.
+    throw new PlanCostError('a plan passed V1 but computeCost refused its references');
+  }
+  const perMember = new Map(
+    cost.cost.perMember.map((member) => [member.memberId, member.totalVnd]),
+  );
+  const violations: Violation[] = [];
+  const related = (stop: StopCost): { dayIndex: number; stopIndex: number; placeId: string } => ({
+    dayIndex: stop.dayIndex,
+    stopIndex: stop.stopIndex,
+    placeId: stop.placeId,
+  });
+
+  if (spending.kind === 'solo') {
+    const spent = perMember.get(spending.memberId) ?? 0;
+    if (spent > spending.budgetVnd) {
+      const stop = stopWhereOver(cost.cost.stops, spending.budgetVnd, (each) => {
+        const member = each.perMember.find((entry) => entry.memberId === spending.memberId);
+        return member?.totalVnd ?? 0;
+      });
+      violations.push({
+        rule: 'V4',
+        code: 'over-budget',
+        message: `The traveler spends ${spent} dong, above the budget of ${spending.budgetVnd} dong (${stopPath(stop.dayIndex, stop.stopIndex)}).`,
+        path: `${stopPath(stop.dayIndex, stop.stopIndex)}.items`,
+        ...related(stop),
+        memberId: spending.memberId,
+      });
+    }
+    return violations;
+  }
+
+  const lowest = lowestCapVnd(spending);
+  if (lowest !== null) {
+    for (const memberId of memberIdsOf(spending)) {
+      const spent = perMember.get(memberId) ?? 0;
+      if (spent <= lowest) continue;
+      const stop = stopWhereOver(cost.cost.stops, lowest, (each) => {
+        const member = each.perMember.find((entry) => entry.memberId === memberId);
+        return member?.totalVnd ?? 0;
+      });
+      violations.push({
+        rule: 'V4',
+        code: 'over-member-cap',
+        message: `${memberId} spends ${spent} dong, above the lowest cap in the group of ${lowest} dong (${stopPath(stop.dayIndex, stop.stopIndex)}).`,
+        path: `${stopPath(stop.dayIndex, stop.stopIndex)}.items`,
+        ...related(stop),
+        memberId,
+      });
+    }
+  }
+
+  const total = cost.cost.totalVnd;
+  const limit = totalLimitVnd(spending);
+  if (limit !== null && total > limit) {
+    const stop = stopWhereOver(cost.cost.stops, limit, (each) => each.totalVnd);
+    violations.push({
+      rule: 'V4',
+      code: 'over-group-total',
+      message: `The group spends ${total} dong, above its total of ${limit} dong (${stopPath(stop.dayIndex, stop.stopIndex)}).`,
+      path: `${stopPath(stop.dayIndex, stop.stopIndex)}.items`,
+      ...related(stop),
+    });
   }
   return violations;
 }
