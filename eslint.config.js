@@ -1,5 +1,7 @@
 import js from '@eslint/js';
 import { defineConfig } from 'eslint/config';
+import reactHooks from 'eslint-plugin-react-hooks';
+import reactRefresh from 'eslint-plugin-react-refresh';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
@@ -43,6 +45,47 @@ export default defineConfig(
           object: 'process',
           property: 'env',
           message: 'Read configuration only in apps/api/src/config.ts.',
+        },
+      ],
+    },
+  },
+  {
+    files: ['apps/web/src/**/*.{ts,tsx}'],
+    extends: [reactHooks.configs.flat['recommended-latest'], reactRefresh.configs.vite],
+    languageOptions: {
+      globals: globals.browser,
+    },
+    rules: {
+      'no-restricted-properties': [
+        'error',
+        {
+          object: 'process',
+          property: 'env',
+          message: 'Browser code must not read process.env; only public VITE_* values are allowed.',
+        },
+        {
+          object: 'window',
+          property: 'fetch',
+          message: 'Call the backend only through apps/web/src/api/client.ts.',
+        },
+        {
+          object: 'globalThis',
+          property: 'fetch',
+          message: 'Call the backend only through apps/web/src/api/client.ts.',
+        },
+      ],
+    },
+  },
+  {
+    // Every browser API call goes through the single client module (except client.ts itself).
+    files: ['apps/web/src/**/*.{ts,tsx}'],
+    ignores: ['apps/web/src/api/client.ts'],
+    rules: {
+      'no-restricted-globals': [
+        'error',
+        {
+          name: 'fetch',
+          message: 'Call the backend only through apps/web/src/api/client.ts.',
         },
       ],
     },

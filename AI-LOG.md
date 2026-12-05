@@ -78,3 +78,19 @@ a real event of this session.
   `test:contract` job needed a real contract test from the first commit (`7d9f910`).
 - R6. The local folder as the zip. The working folder holds a local `.env` with a cursor secret.
   The zip comes from a fresh `git clone` of the tag, so that no secret is in the submitted tree.
+
+# AI-LOG: PA#3
+
+## Decisions
+
+- D1. Frontend framework (`apps/web`, issue #7): Vite + React + TypeScript (`~6.0.3`), built into
+  static assets (`apps/web/dist`) served on the same origin by the Express API in production and
+  proxied under `/v1` by Vite in development (`npm run dev`). Using one origin removes CORS
+  configuration, allows `httpOnly` `SameSite=Lax` session cookies without cross-site workarounds,
+  and keeps deployment to a single service.
+- D2. Single API client and ESLint guardrails: All HTTP calls in `apps/web/src` go through
+  `apps/web/src/api/client.ts` (enforced by ESLint `no-restricted-globals` /
+  `no-restricted-properties` on `fetch`). Problem Details (`application/problem+json`) are
+  classified strictly by `type` URI in `apps/web/src/api/problem.ts`, never by `title` or `detail`.
+  All `VITE_*` variables are restricted to public values only; `process.env` is forbidden in browser
+  code.
