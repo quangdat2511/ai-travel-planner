@@ -25,12 +25,8 @@ describe('loadConfig', () => {
   const secret = 'x'.repeat(32);
 
   it('applies defaults for empty values', () => {
-    const config = loadConfig({ CURSOR_SECRET: secret, PORT: '', PLACES_DATA_FILE: '' });
-    expect(config).toEqual({
-      CURSOR_SECRET: secret,
-      PORT: 3000,
-      PLACES_DATA_FILE: 'data/places.sample.json',
-    });
+    const config = loadConfig({ CURSOR_SECRET: secret, PORT: '', DATA_DIR: '' });
+    expect(config).toEqual({ CURSOR_SECRET: secret, PORT: 3000, DATA_DIR: '../../data' });
   });
 
   it('refuses a short cursor secret and does not print it', () => {

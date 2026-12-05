@@ -1,14 +1,14 @@
 # `GET /v1/places`: contract, version 1
 
-AI Travel Planner API · CSC13114 · 23KTPM1 · frozen for PA#2 on 24 Nov 2026
+AI Travel Planner API · CSC13114 · 23KTPM1 · revised on 5 Dec 2026
 
 This file is the specification of one endpoint. The tests in `apps/api/test/contract/` check the
 server against it. If the code and this file disagree, the code is wrong. If this file is wrong,
 change it in its own commit that says why, in the same pull request as the matching test change.
 
-`GET /v1/places` lists the checked places of Ho Chi Minh City, with filters, one page at a time.
-The search page and manual mode use it. The agent does not call it over HTTP: its `search_places`
-tool reads the same data inside the backend.
+`GET /v1/places` lists the places of the shared class dataset in `data/`, with filters, one page at
+a time. The product owners publish that dataset: 150 places of Ho Chi Minh City, checked on 24 Nov 2026. The search page and manual mode use it. The agent does not call it over HTTP: its
+`search_places` tool reads the same data inside the backend.
 
 ## 1. Conventions
 
@@ -74,73 +74,127 @@ Clients decide what to do from `type`, never from `title` or `detail`.
 
 ```json
 {
-  "id": "cho-dem-vi-du",
-  "name": "Chợ Đêm Ví Dụ",
-  "type": "market",
-  "district": "quan-1",
-  "address": "12 Đường Ví Dụ, Phường Bến Thành, Quận 1",
-  "location": { "lat": 10.772542, "lng": 106.698021 },
+  "id": "p099",
+  "name": "Phố ẩm thực Vĩnh Khánh",
+  "nameEn": "Vinh Khanh Food Street",
+  "type": "street_food",
+  "typeName": "Ăn vặt & quán bình dân",
+  "district": "quan-4",
+  "districtName": "Quận 4",
+  "address": "Đường Vĩnh Khánh, Phường 8 và Phường 10, Quận 4 (nay phường Khánh Hội), TP.HCM",
+  "location": { "lat": 10.761715, "lng": 106.702137, "precision": "poi" },
+  "description": "Con phố ốc và hải sản dài khoảng 1 km ở Quận 4…",
   "setting": "outdoor",
   "priceLevel": 2,
   "ticketPriceVnd": 0,
+  "typicalDurationMin": 120,
   "openingHours": {
-    "mon": [],
-    "tue": [{ "open": "17:00", "close": "23:00" }],
-    "wed": [{ "open": "17:00", "close": "23:00" }],
-    "thu": [{ "open": "17:00", "close": "23:00" }],
-    "fri": [{ "open": "17:00", "close": "01:00" }],
-    "sat": [
-      { "open": "09:00", "close": "11:30" },
-      { "open": "17:00", "close": "01:00" }
-    ],
-    "sun": [{ "open": "17:00", "close": "23:00" }]
+    "mon": [{ "open": "14:00", "close": "02:00" }],
+    "tue": [{ "open": "14:00", "close": "02:00" }],
+    "wed": [{ "open": "14:00", "close": "02:00" }],
+    "thu": [{ "open": "14:00", "close": "02:00" }],
+    "fri": [{ "open": "14:00", "close": "02:00" }],
+    "sat": [{ "open": "14:00", "close": "02:00" }],
+    "sun": [{ "open": "14:00", "close": "02:00" }]
   },
+  "openingHoursNote": "Phố không có giờ chính thức…",
+  "interests": ["street_food", "food", "nightlife", "local_life"],
   "status": "checked",
-  "photo": {
-    "url": "https://upload.wikimedia.org/wikipedia/commons/0/00/Example.jpg",
-    "credit": "Photo: Example Author, CC BY-SA 4.0, via Wikimedia Commons"
-  },
-  "source": { "name": "Phoned the place", "url": null, "checkedOn": "2026-11-20" },
+  "photo": null,
+  "sources": [
+    {
+      "url": "https://vnexpress.net/pho-oc-dem-vinh-khanh-tap-nap-khach-5004873.html",
+      "covers": ["hours", "prices", "address", "status"]
+    }
+  ],
+  "checkedOn": "2026-11-24",
   "me": { "wantToGo": true, "visited": false },
   "group": { "memberCount": 4, "wantToGoCount": 3, "visitedCount": 1 }
 }
 ```
 
-The values are an example, not checked data.
+The example is place `p099` of the dataset. Its description and its note are cut short, and two of
+its three sources are left out. The `me` and `group` blocks are an example.
 
-| Field                         | Type           | Rule                                                                                                                                                                                                                                    |
-| ----------------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`                          | string         | an id (section 1). Unique. Never used again for another place                                                                                                                                                                           |
-| `name`                        | string         | 1 to 120 characters, as the place writes it, with Vietnamese accents                                                                                                                                                                    |
-| `type`                        | string         | one value of the type list below                                                                                                                                                                                                        |
-| `district`                    | string         | one value of the district list below                                                                                                                                                                                                    |
-| `address`                     | string         | 1 to 200 characters                                                                                                                                                                                                                     |
-| `location`                    | object         | `lat` from 10.3 to 11.2 and `lng` from 106.3 to 107.1, as numbers in degrees (WGS 84)                                                                                                                                                   |
-| `setting`                     | string         | `indoor` or `outdoor`. The schedule validator uses it for the rain rule                                                                                                                                                                 |
-| `priceLevel`                  | integer        | 1 to 4: what one person usually spends there, entry included. 1 is under 50,000 VND, 2 is 50,000 to 149,999 VND, 3 is 150,000 to 399,999 VND, 4 is 400,000 VND or more                                                                  |
-| `ticketPriceVnd`              | integer        | 0 or more. The entry ticket for one person. 0 means that entry is free. Food and drink prices are in the menu, which this endpoint does not return                                                                                      |
-| `openingHours`                | object or null | the seven keys `mon` to `sun`. Each key holds 0 to 4 intervals in time order that do not overlap. `[]` means closed all day. If the hours are unknown, the value is `null` and `status` is `incomplete`                                 |
-| `openingHours.<day>[i].open`  | string         | `HH:MM` from `00:00` to `23:59`. The place is open from this minute                                                                                                                                                                     |
-| `openingHours.<day>[i].close` | string         | `HH:MM` from `00:00` to `24:00`. The place is closed from this minute. If `close` is not later than `open`, the interval ends on the next day: `fri` `17:00` to `01:00` ends on Saturday at 01:00                                       |
-| `status`                      | string         | `checked`: the place has opening hours and at least one menu item, so it can be a stop in a schedule. `incomplete`: hours or menu are missing, so it can never be a stop                                                                |
-| `photo`                       | object or null | `url` is an absolute `https` URL. `credit` names the author and the licence. The client shows `credit` next to the photo                                                                                                                |
-| `source`                      | object         | `name` (1 to 120 characters) and `url` (an absolute URL, or `null`) tell where the data comes from. `checkedOn` is the date of the last check of the hours and prices by a person                                                       |
-| `me`                          | object         | if the caller is signed in, this block is present, else it is absent. `wantToGo`: the place is on the caller's want-to-go list. `visited`: the caller has a check-in at the place                                                       |
-| `group`                       | object         | if the request has `groupId`, this block is present, else it is absent. `memberCount` is the number of members, the caller included. `wantToGoCount` and `visitedCount` count members, from 0 to `memberCount`. It never names a member |
+| Field                         | Type           | Rule                                                                                                                                                                                                                                                                                                                                                |
+| ----------------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                          | string         | an id (section 1). Unique. Never used again for another place. The dataset uses `p001` to `p150`                                                                                                                                                                                                                                                    |
+| `name`                        | string         | 1 to 120 characters: the Vietnamese name, with accents                                                                                                                                                                                                                                                                                              |
+| `nameEn`                      | string or null | 1 to 120 characters: the English name. For a place with no English name, the value is `null`                                                                                                                                                                                                                                                        |
+| `type`                        | string         | one value of the type list below                                                                                                                                                                                                                                                                                                                    |
+| `typeName`                    | string         | the Vietnamese name of the type, from the type list below                                                                                                                                                                                                                                                                                           |
+| `district`                    | string         | one value of the district list below                                                                                                                                                                                                                                                                                                                |
+| `districtName`                | string         | the district as the dataset writes it, from the district list below                                                                                                                                                                                                                                                                                 |
+| `address`                     | string         | 1 to 200 characters                                                                                                                                                                                                                                                                                                                                 |
+| `location`                    | object         | `lat` from 10.3 to 11.2 and `lng` from 106.3 to 107.1, as numbers in degrees (WGS 84). `precision` tells how exact the point is: `poi` is the building or its entrance, `street` is the street only                                                                                                                                                 |
+| `description`                 | string         | 1 to 500 characters: one or two Vietnamese sentences that a client can show                                                                                                                                                                                                                                                                         |
+| `setting`                     | string         | `indoor` or `outdoor`. The schedule validator uses it for the rain rule                                                                                                                                                                                                                                                                             |
+| `priceLevel`                  | integer        | 1 to 4: what one person usually spends there, entry included. 1 is under 50,000 VND, 2 is 50,000 to 149,999 VND, 3 is 150,000 to 399,999 VND, 4 is 400,000 VND or more                                                                                                                                                                              |
+| `ticketPriceVnd`              | integer        | 0 or more. The adult entry ticket. 0 means that entry is free. The ticket is also an item of the menu of the place. The cost of a visit is the sum of the menu items that the user picks, so a client never adds `ticketPriceVnd` to it. This endpoint does not return the menu                                                                     |
+| `typicalDurationMin`          | integer        | 1 to 1440: the minutes that a visit usually takes                                                                                                                                                                                                                                                                                                   |
+| `openingHours`                | object or null | the seven keys `mon` to `sun`. Each key holds 0 to 4 intervals in time order that do not overlap. `[]` means closed all day. If the hours are unknown, the value is `null` and `status` is `incomplete`                                                                                                                                             |
+| `openingHours.<day>[i].open`  | string         | `HH:MM` from `00:00` to `23:59`. The place is open from this minute                                                                                                                                                                                                                                                                                 |
+| `openingHours.<day>[i].close` | string         | `HH:MM` from `00:00` to `24:00`. The place is closed from this minute. If `close` is not later than `open`, the interval ends on the next day: `fri` `17:00` to `01:00` ends on Saturday at 01:00. The dataset writes a close time after midnight as a time after 24:00, such as `26:00`. The server writes it as the time on the next day, `02:00` |
+| `openingHoursNote`            | string or null | 1 to 500 characters in Vietnamese: exceptions to the hours, such as holidays or the time of the last ticket. The `openAt` filter does not read it (section 4.5)                                                                                                                                                                                     |
+| `interests`                   | array          | different values of the interest list below, in the order of the dataset                                                                                                                                                                                                                                                                            |
+| `status`                      | string         | `checked`: the place has opening hours and at least one menu item, so it can be a stop in a schedule. `incomplete`: hours or menu are missing, so it can never be a stop                                                                                                                                                                            |
+| `photo`                       | object or null | `url` is an absolute `https` URL. `credit` names the author and the licence. The client shows `credit` next to the photo. The current dataset has no photos, so the value is `null`                                                                                                                                                                 |
+| `sources`                     | array          | 1 or more objects. `url` is the absolute URL of a page that the product owners read. `covers` lists 1 or more different values from `hours`, `prices`, `menu`, `address` and `status`: what that page gave                                                                                                                                          |
+| `checkedOn`                   | string         | a date: the last check of the hours and prices by a person. `2026-11-24` for the current dataset                                                                                                                                                                                                                                                    |
+| `me`                          | object         | if the caller is signed in, this block is present, else it is absent. `wantToGo`: the place is on the caller's want-to-go list. `visited`: the caller has a check-in at the place                                                                                                                                                                   |
+| `group`                       | object         | if the request has `groupId`, this block is present, else it is absent. `memberCount` is the number of members, the caller included. `wantToGoCount` and `visitedCount` count members, from 0 to `memberCount`. It never names a member                                                                                                             |
 
-The type list: `food`, `cafe`, `bar`, `market`, `museum`, `landmark`, `park`, `entertainment`,
-`shopping`.
+The type list holds the 12 categories of the dataset:
 
-The district list holds the 22 districts that Ho Chi Minh City had before 1 July 2025:
+| `type`           | `typeName`                  |
+| ---------------- | --------------------------- |
+| `museum`         | Bảo tàng                    |
+| `landmark`       | Địa danh & công trình       |
+| `religious_site` | Chùa, nhà thờ, đền          |
+| `park_nature`    | Công viên & thiên nhiên     |
+| `entertainment`  | Vui chơi giải trí           |
+| `art_culture`    | Nghệ thuật, workshop & show |
+| `shopping_mall`  | Trung tâm thương mại        |
+| `market`         | Chợ                         |
+| `street_food`    | Ăn vặt & quán bình dân      |
+| `restaurant`     | Nhà hàng                    |
+| `cafe`           | Cà phê & trà                |
+| `nightlife`      | Bar & về đêm                |
+
+The district list holds the 20 districts of the dataset. The dataset uses the district names from
+before 1 July 2025, because people and the sources still use them. It keeps three parts of today's
+Thủ Đức apart: the old Thủ Đức district, and the old districts 2 and 9. A slug is the name in lower
+case and with no accents. In a slug, `đ` is `d`, and each run of other characters is one `-`.
+
+| `district`       | `districtName`   |
+| ---------------- | ---------------- |
+| `quan-1`         | Quận 1           |
+| `quan-3`         | Quận 3           |
+| `quan-4`         | Quận 4           |
+| `quan-5`         | Quận 5           |
+| `quan-6`         | Quận 6           |
+| `quan-7`         | Quận 7           |
+| `quan-8`         | Quận 8           |
+| `quan-10`        | Quận 10          |
+| `quan-11`        | Quận 11          |
+| `binh-tan`       | Bình Tân         |
+| `binh-thanh`     | Bình Thạnh       |
+| `can-gio`        | Cần Giờ          |
+| `cu-chi`         | Củ Chi           |
+| `go-vap`         | Gò Vấp           |
+| `phu-nhuan`      | Phú Nhuận        |
+| `tan-binh`       | Tân Bình         |
+| `tan-phu`        | Tân Phú          |
+| `thu-duc`        | Thủ Đức          |
+| `thu-duc-quan-2` | Thủ Đức (Quận 2) |
+| `thu-duc-quan-9` | Thủ Đức (Quận 9) |
+
+The interest list holds 17 values:
 
 ```text
-quan-1  quan-3  quan-4  quan-5  quan-6  quan-7  quan-8  quan-10  quan-11  quan-12
-binh-thanh  phu-nhuan  go-vap  tan-binh  tan-phu  binh-tan  thu-duc
-binh-chanh  hoc-mon  cu-chi  nha-be  can-gio
+history  culture  art  architecture  religion  nature  photography  food  street_food
+cafe  nightlife  shopping  entertainment  local_life  family  music  view
 ```
-
-The city has no district level since that date. The list keeps the old names because people and the
-class dataset still use them.
 
 ## 4. Endpoints
 
@@ -176,7 +230,7 @@ Ownership rules:
 ### 4.2 Request
 
 ```http
-GET /v1/places?type=food,cafe&district=quan-1,quan-3&openAt=2026-11-28T14:00:00%2B07:00&limit=20 HTTP/1.1
+GET /v1/places?type=street_food,cafe&district=quan-1,quan-3&openAt=2026-11-28T14:00:00%2B07:00&limit=20 HTTP/1.1
 Authorization: Bearer 3f6c9a0e5b7d41e2
 ```
 
@@ -205,8 +259,8 @@ A filter that the server cannot read is an error. The server never ignores it:
   misspelled filter must not return the unfiltered list, because the user then trusts a list that is
   not filtered.
 - A parameter that appears twice is `400 validation`. Send one parameter with a list, such as
-  `type=food,cafe`.
-- An empty value, such as `type=` or `type=food,,cafe`, is `400 validation`.
+  `type=street_food,cafe`.
+- An empty value, such as `type=` or `type=street_food,,cafe`, is `400 validation`.
 - A value outside the rules is `400 validation`. A `limit` of `51` is an error, not 50. A district
   that is not in the list is an error, not an empty page.
 - An `openAt` without an offset is `400 validation`, because the server cannot know its time zone.
@@ -237,12 +291,14 @@ A `HEAD` request gets the same status and headers as a `GET` request, with no bo
 ### 4.5 How each filter matches
 
 - `type`, `district`, `priceLevel`: the place has one of the listed values.
-- `q`: the place's `name` contains the text. Case and Vietnamese accents do not matter, `đ` counts
-  as `d`, and a run of spaces counts as one space. `pho` finds `Phở Hòa` and `PHỐ ĐI BỘ`.
+- `q`: the place's `name` or `nameEn` contains the text. Case and Vietnamese accents do not matter,
+  `đ` counts as `d`, and a run of spaces counts as one space. `pho` finds `Phở Hòa` and
+  `PHỐ ĐI BỘ`.
 - `openAt`: the place is open at that instant in city time, by its weekday hours. An overnight
   interval from the day before counts: with `fri` `17:00` to `01:00`, the place is open on Saturday
-  at 00:30. In this version the hours do not change on public holidays. The agent checks holidays
-  through `get_weather`. A place whose `openingHours` is `null` never matches.
+  at 00:30. In this version the hours do not change on public holidays, and the server does not
+  read `openingHoursNote`. The agent checks holidays through `get_weather`. A place whose
+  `openingHours` is `null` never matches.
 - `openAt=now`: the server's clock at the time of the first page of the walk (section 4.6).
 - `excludeVisited=true`: leaves out every place where the caller has a check-in. With `groupId`, it
   leaves out every place where any member of the group has a check-in.
@@ -255,7 +311,7 @@ A `HEAD` request gets the same status and headers as a `GET` request, with no bo
 
 ```json
 {
-  "items": [{ "id": "cho-dem-vi-du", "name": "Chợ Đêm Ví Dụ", "…": "…" }],
+  "items": [{ "id": "p099", "name": "Phố ẩm thực Vĩnh Khánh", "…": "…" }],
   "nextCursor": "eyJ2IjoxLCJmIjoiNGQ2YTM5In0.Vq3k2YbH0m8sXcP1"
 }
 ```
@@ -288,7 +344,7 @@ The response headers `Cache-Control` and `Vary` follow section 4.1, rule 5.
 ### 4.7 Example
 
 ```http
-GET /v1/places?type=market&openAt=2026-11-28T00:30:00%2B07:00&limit=1 HTTP/1.1
+GET /v1/places?q=vinh%20khanh&openAt=2026-11-29T01:30:00%2B07:00 HTTP/1.1
 ```
 
 ```http
@@ -300,9 +356,9 @@ Vary: Authorization
 {
   "items": [
     {
-      "id": "cho-dem-vi-du",
-      "name": "Chợ Đêm Ví Dụ",
-      "type": "market",
+      "id": "p099",
+      "name": "Phố ẩm thực Vĩnh Khánh",
+      "type": "street_food",
       "…": "…",
       "status": "checked"
     }
@@ -311,8 +367,8 @@ Vary: Authorization
 }
 ```
 
-28 Nov 2026 is a Saturday, and the place in section 3 is open until 01:00 from its Friday interval.
-The caller is anonymous, so the place has no `me` block.
+29 Nov 2026 is a Sunday. At 01:30 the street is still open from its Saturday interval, which ends
+at 02:00. The caller is anonymous, so the place has no `me` block.
 
 ## 5. Versions and changes
 
@@ -327,8 +383,21 @@ The caller is anonymous, so the place has no `me` block.
 - The data changes without a new version. The product owners can publish a new dataset, and places
   can be added, changed or removed. An id is never used again for another place. A removed place is
   no longer listed.
-- The type list and the district list follow the class dataset, which the product owners publish on
-  27 Nov 2026. If the dataset uses other values, the lists change in their own commit, under the
-  rules above.
+- The lists of section 3 hold the values of the class dataset. A new value in a new dataset is an
+  additive change. It goes into this file first, in its own commit, and then the server loads that
+  dataset. A value that a new dataset no longer uses stays in its list. A request with that value
+  then gets an empty page, not an error.
 - A pull request that changes this file also changes the contract tests, and says why. A contract
   test does not change without a change to this file, or a reason in the pull request.
+
+### 5.1 Changes
+
+| Date        | Change                                                                                                                                                                                                                                                                                                                                                               |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 24 Nov 2026 | Version 1, for PA#2. The server read a fictional sample of places                                                                                                                                                                                                                                                                                                    |
+| 5 Dec 2026  | The server reads the shared dataset in `data/`. The type list has the 12 values of the dataset, not 9. The district list has its 20 values, not 22. `source` is now `sources` and `checkedOn`. New fields: `nameEn`, `typeName`, `districtName`, `location.precision`, `description`, `typicalDurationMin`, `openingHoursNote`, `interests`. `q` also reads `nameEn` |
+
+The rules above make the new lists and `sources` breaking changes, which need `/v2`. They stay in
+`/v1` because no client used `/v1` before 5 Dec 2026: no web app and no deployment existed. The
+PA#2 version of this section also said that the lists follow the dataset. From 5 Dec 2026, the
+rules above hold for every change.

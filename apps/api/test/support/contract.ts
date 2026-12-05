@@ -19,7 +19,40 @@ export const PROBLEM_TABLE = {
 
 export type Slug = keyof typeof PROBLEM_TABLE;
 
-const DISTRICTS = [
+// Section 3: the type list, with the Vietnamese name of each type.
+export const TYPES = [
+  'museum',
+  'landmark',
+  'religious_site',
+  'park_nature',
+  'entertainment',
+  'art_culture',
+  'shopping_mall',
+  'market',
+  'street_food',
+  'restaurant',
+  'cafe',
+  'nightlife',
+] as const;
+export type TypeValue = (typeof TYPES)[number];
+
+export const TYPE_NAMES: Record<TypeValue, string> = {
+  museum: 'Bảo tàng',
+  landmark: 'Địa danh & công trình',
+  religious_site: 'Chùa, nhà thờ, đền',
+  park_nature: 'Công viên & thiên nhiên',
+  entertainment: 'Vui chơi giải trí',
+  art_culture: 'Nghệ thuật, workshop & show',
+  shopping_mall: 'Trung tâm thương mại',
+  market: 'Chợ',
+  street_food: 'Ăn vặt & quán bình dân',
+  restaurant: 'Nhà hàng',
+  cafe: 'Cà phê & trà',
+  nightlife: 'Bar & về đêm',
+};
+
+// Section 3: the district list, with the name that the dataset writes.
+export const DISTRICTS = [
   'quan-1',
   'quan-3',
   'quan-4',
@@ -29,32 +62,67 @@ const DISTRICTS = [
   'quan-8',
   'quan-10',
   'quan-11',
-  'quan-12',
+  'binh-tan',
   'binh-thanh',
-  'phu-nhuan',
+  'can-gio',
+  'cu-chi',
   'go-vap',
+  'phu-nhuan',
   'tan-binh',
   'tan-phu',
-  'binh-tan',
   'thu-duc',
-  'binh-chanh',
-  'hoc-mon',
-  'cu-chi',
-  'nha-be',
-  'can-gio',
+  'thu-duc-quan-2',
+  'thu-duc-quan-9',
+] as const;
+export type DistrictValue = (typeof DISTRICTS)[number];
+
+export const DISTRICT_NAMES: Record<DistrictValue, string> = {
+  'quan-1': 'Quận 1',
+  'quan-3': 'Quận 3',
+  'quan-4': 'Quận 4',
+  'quan-5': 'Quận 5',
+  'quan-6': 'Quận 6',
+  'quan-7': 'Quận 7',
+  'quan-8': 'Quận 8',
+  'quan-10': 'Quận 10',
+  'quan-11': 'Quận 11',
+  'binh-tan': 'Bình Tân',
+  'binh-thanh': 'Bình Thạnh',
+  'can-gio': 'Cần Giờ',
+  'cu-chi': 'Củ Chi',
+  'go-vap': 'Gò Vấp',
+  'phu-nhuan': 'Phú Nhuận',
+  'tan-binh': 'Tân Bình',
+  'tan-phu': 'Tân Phú',
+  'thu-duc': 'Thủ Đức',
+  'thu-duc-quan-2': 'Thủ Đức (Quận 2)',
+  'thu-duc-quan-9': 'Thủ Đức (Quận 9)',
+};
+
+// Section 3: the interest list.
+export const INTERESTS = [
+  'history',
+  'culture',
+  'art',
+  'architecture',
+  'religion',
+  'nature',
+  'photography',
+  'food',
+  'street_food',
+  'cafe',
+  'nightlife',
+  'shopping',
+  'entertainment',
+  'local_life',
+  'family',
+  'music',
+  'view',
 ] as const;
 
-const TYPES = [
-  'food',
-  'cafe',
-  'bar',
-  'market',
-  'museum',
-  'landmark',
-  'park',
-  'entertainment',
-  'shopping',
-] as const;
+const COVERS = ['hours', 'prices', 'menu', 'address', 'status'] as const;
+
+const text = (max: number) => z.string().min(1).max(max);
 
 const interval = z.strictObject({
   open: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
@@ -64,29 +132,34 @@ const day = z.array(interval).max(4);
 
 export const placeSchema = z.strictObject({
   id: z.string().regex(/^[a-z0-9-]{1,64}$/),
-  name: z.string().min(1).max(120),
+  name: text(120),
+  nameEn: text(120).nullable(),
   type: z.enum(TYPES),
+  typeName: z.string(),
   district: z.enum(DISTRICTS),
-  address: z.string().min(1).max(200),
+  districtName: z.string(),
+  address: text(200),
   location: z.strictObject({
     lat: z.number().min(10.3).max(11.2),
     lng: z.number().min(106.3).max(107.1),
+    precision: z.enum(['poi', 'street']),
   }),
+  description: text(500),
   setting: z.enum(['indoor', 'outdoor']),
   priceLevel: z.int().min(1).max(4),
   ticketPriceVnd: z.int().min(0),
+  typicalDurationMin: z.int().min(1).max(1440),
   openingHours: z
     .strictObject({ mon: day, tue: day, wed: day, thu: day, fri: day, sat: day, sun: day })
     .nullable(),
+  openingHoursNote: text(500).nullable(),
+  interests: z.array(z.enum(INTERESTS)),
   status: z.enum(['checked', 'incomplete']),
   photo: z
     .strictObject({ url: z.url({ protocol: /^https$/ }), credit: z.string().min(1) })
     .nullable(),
-  source: z.strictObject({
-    name: z.string().min(1).max(120),
-    url: z.url().nullable(),
-    checkedOn: z.iso.date(),
-  }),
+  sources: z.array(z.strictObject({ url: z.url(), covers: z.array(z.enum(COVERS)).min(1) })).min(1),
+  checkedOn: z.iso.date(),
   me: z.strictObject({ wantToGo: z.boolean(), visited: z.boolean() }).optional(),
   group: z
     .strictObject({
@@ -128,6 +201,14 @@ export function expectPage(res: Response): PageBody {
   if (!parsed.success) throw parsed.error;
   const page = parsed.data;
   for (const item of page.items) {
+    expect(item.typeName, item.id).toBe(TYPE_NAMES[item.type]);
+    expect(item.districtName, item.id).toBe(DISTRICT_NAMES[item.district]);
+    expect(new Set(item.interests).size, `${item.id} repeats an interest`).toBe(
+      item.interests.length,
+    );
+    for (const source of item.sources) {
+      expect(new Set(source.covers).size, `${item.id} repeats a cover`).toBe(source.covers.length);
+    }
     if (item.group !== undefined) {
       expect(item.group.wantToGoCount).toBeLessThanOrEqual(item.group.memberCount);
       expect(item.group.visitedCount).toBeLessThanOrEqual(item.group.memberCount);
