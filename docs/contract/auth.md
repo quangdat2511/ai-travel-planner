@@ -81,7 +81,7 @@ agent sends only the interests and the visited places, as the brief tells.
 
 ```json
 {
-  "token": "q8Jz0bH1nC6vR2pXyT4eW7aL9sD3fG5hK8jM1nB2vC0",
+  "token": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
   "expiresAt": "2026-12-12T14:00:00+07:00",
   "account": {
     "id": "5b0f6f7e-2a8c-4b7e-9a51-3c2d1e0f9a8b",
@@ -96,7 +96,7 @@ agent sends only the interests and the visited places, as the brief tells.
 
 | Field       | Type    | Meaning                                                         |
 | ----------- | ------- | --------------------------------------------------------------- |
-| `token`     | string  | 43 characters from `A-Z`, `a-z`, `0-9`, `-` and `_`             |
+| `token`     | string  | 43 random characters from `A-Z`, `a-z`, `0-9`, `-` and `_`      |
 | `expiresAt` | string  | 7 days after the sign-in. From this instant, the token gets 401 |
 | `account`   | Account | the account of the session                                      |
 
