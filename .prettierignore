@@ -2,3 +2,5 @@ node_modules/
 dist/
 coverage/
 package-lock.json
+# The shared dataset stays byte for byte the same as the published copy.
+data/
