@@ -64,6 +64,27 @@ If `DATABASE_URL` is empty, the API keeps its data in memory, and a restart lose
 tests never need a database server. The unit tests of the SQL run on PGlite, which is Postgres
 inside the test process, and the contract tests use the in-memory repositories.
 
+## Accounts
+
+[`docs/contract/auth.md`](docs/contract/auth.md) specifies sign-up, sign-in, sign-out, `GET /v1/me`
+and `PUT /v1/me/interests`. A session token lasts 7 days. The server stores only its SHA-256. A
+password is stored as a scrypt hash.
+
+The session is the only source of the user id. No endpoint takes a user id from the client. The
+agent sends a model only the interests and the visited places of a member
+(`apps/api/src/users/profile.ts`), never a name or an email.
+
+To make the test accounts, write a seed file like `apps/api/seed/accounts.example.json` in
+`apps/api/seed/`. Git ignores every other file in that folder. Then run this command, with the path
+of the file relative to `apps/api`:
+
+```sh
+npm run seed:accounts -- seed/accounts.json
+```
+
+The command makes each account, or updates the account that has the same email. It needs
+`DATABASE_URL`, and it never prints a password.
+
 ## Checks
 
 Each check is one command. CI runs the same commands, one job each, in
