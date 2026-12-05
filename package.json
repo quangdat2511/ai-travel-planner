@@ -8,24 +8,29 @@
     "node": ">=22.12 <23"
   },
   "workspaces": [
-    "apps/api"
+    "apps/api",
+    "apps/web"
   ],
   "scripts": {
     "lint": "eslint . --max-warnings=0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "typecheck": "npm run typecheck -w @atp/api",
-    "test": "npm run test -w @atp/api",
+    "typecheck": "npm run typecheck -w @atp/api && npm run typecheck -w @atp/web",
+    "test": "npm run test -w @atp/api && npm run test -w @atp/web",
     "test:contract": "npm run test:contract -w @atp/api",
     "check": "npm run lint && npm run format:check && npm run typecheck && npm run test && npm run test:contract",
-    "dev": "npm run dev -w @atp/api",
+    "build": "npm run build -w @atp/web",
+    "dev": "concurrently --kill-others-on-fail -n api,web -c cyan,green \"npm run dev -w @atp/api\" \"npm run dev -w @atp/web\"",
     "migrate": "npm run migrate -w @atp/api",
     "migrate:down": "npm run migrate:down -w @atp/api",
     "seed:accounts": "npm run seed:accounts -w @atp/api --"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "concurrently": "^10.1.0",
     "eslint": "^10.15.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.8",
     "globals": "^17.14.0",
     "prettier": "^3.10.1",
     "typescript-eslint": "^8.73.0"

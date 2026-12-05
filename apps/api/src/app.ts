@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import express, { type ErrorRequestHandler, type Express } from 'express';
 import type { AccountRepository } from './auth/accounts.js';
 import type { PasswordHasher } from './auth/passwords.js';
@@ -23,6 +25,8 @@ export interface AppDeps {
   passwords: PasswordHasher;
   /** Signs paging cursors. At least 32 characters. */
   cursorSecret: string;
+  /** Optional directory containing the built web static bundle (`apps/web/dist`). */
+  webDistDir?: string;
   now?: () => Date;
   logger?: Logger;
 }
@@ -64,7 +68,13 @@ export function createApp(deps: AppDeps): Express {
       now,
     }),
   );
+  // Keep every unmatched `/v1/*` path returning RFC 9457 `not-found` even when the SPA is mounted.
+  v1.use((_req, res) => {
+    sendProblem(res, 'not-found', 'There is no such path under /v1.');
+  });
   app.use('/v1', v1);
+
+  mountWebAssets(app, deps.webDistDir);
 
   app.use((_req, res) => {
     sendProblem(res, 'not-found', 'There is no such path under /v1.');
@@ -77,4 +87,30 @@ export function createApp(deps: AppDeps): Express {
   app.use(onError);
 
   return app;
+}
+
+function mountWebAssets(app: Express, webDistDir: string | undefined): void {
+  if (webDistDir === undefined) return;
+  const resolvedDist = path.resolve(webDistDir);
+  const indexHtml = path.join(resolvedDist, 'index.html');
+  if (!existsSync(indexHtml)) return;
+
+  app.use(
+    '/assets',
+    express.static(path.join(resolvedDist, 'assets'), { maxAge: '1y', immutable: true }),
+  );
+  app.use('/assets', (_req, res) => {
+    res.sendStatus(404);
+  });
+
+  app.use(express.static(resolvedDist, { index: false }));
+
+  app.get('/{*splat}', (req, res, next) => {
+    if (path.extname(req.path) !== '') {
+      next();
+      return;
+    }
+    res.set('Cache-Control', 'no-cache');
+    res.sendFile('index.html', { root: resolvedDist });
+  });
 }

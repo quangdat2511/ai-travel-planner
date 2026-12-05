@@ -13,6 +13,7 @@ import { InMemoryPlaceRepository } from './places/repository.js';
 import { InMemoryUserPlaceRepository, PostgresUserPlaceRepository } from './users/user-places.js';
 
 const config = loadConfig();
+const webDistDir = fileURLToPath(new URL('../../web/dist', import.meta.url));
 
 // DATA_DIR is relative to apps/api. The server stops here if the dataset breaks a rule.
 const apiDir = fileURLToPath(new URL('..', import.meta.url));
@@ -40,6 +41,7 @@ const app = createApp({
       }),
   passwords: scryptHasher(),
   cursorSecret: config.CURSOR_SECRET,
+  webDistDir,
 });
 
 const storage = db === null ? 'data in memory, lost on restart' : 'data in Postgres';
