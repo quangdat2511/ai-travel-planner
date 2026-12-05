@@ -1,0 +1,274 @@
+import { createHash } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { hashToken, PostgresSessionStore, type Role } from '../../src/auth/sessions.js';
+import type { Db, SqlClient } from '../../src/db/db.js';
+import { assertMigrated, migrateDown, migrateUp, readMigrations } from '../../src/db/migrate.js';
+import { PostgresGroupRepository } from '../../src/groups/repository.js';
+import { PostgresUserPlaceRepository } from '../../src/users/user-places.js';
+import { migratedDb, pgliteDb, tableNames } from '../support/pglite.js';
+
+// The tables of migration 0001 and the Postgres repositories, on PGlite (no server, no network).
+
+async function addUser(db: SqlClient, id: string, role: Role = 'traveler'): Promise<void> {
+  await db.query(
+    `INSERT INTO users (id, email, display_name, password_hash, role)
+     VALUES ($1, $2, $3, 'not-a-real-hash', $4)`,
+    [id, `${id}@example.test`, `User ${id}`, role],
+  );
+}
+
+async function addGroup(db: SqlClient, id: string, ownerId: string): Promise<void> {
+  await db.query('INSERT INTO groups (id, name, owner_id) VALUES ($1, $2, $3)', [
+    id,
+    `Group ${id}`,
+    ownerId,
+  ]);
+}
+
+async function addMember(db: SqlClient, groupId: string, userId: string): Promise<void> {
+  await db.query('INSERT INTO group_members (group_id, user_id) VALUES ($1, $2)', [
+    groupId,
+    userId,
+  ]);
+}
+
+async function addSession(
+  db: SqlClient,
+  token: string,
+  userId: string,
+  expiresAt: Date,
+): Promise<void> {
+  await db.query('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)', [
+    hashToken(token),
+    userId,
+    expiresAt,
+  ]);
+}
+
+async function addUserPlace(
+  db: SqlClient,
+  userId: string,
+  placeId: string,
+  kind: 'visited' | 'want_to_go',
+): Promise<void> {
+  await db.query('INSERT INTO user_places (user_id, place_id, kind) VALUES ($1, $2, $3)', [
+    userId,
+    placeId,
+    kind,
+  ]);
+}
+
+let db: Db;
+
+beforeAll(async () => {
+  db = await migratedDb();
+});
+
+afterAll(async () => {
+  await db.close();
+});
+
+beforeEach(async () => {
+  await db.exec('TRUNCATE users, sessions, groups, group_members, user_places CASCADE');
+});
+
+describe('migration 0001_initial', () => {
+  it('creates the tables of accounts, sessions, groups, members and user places', async () => {
+    expect(await tableNames(db)).toEqual([
+      'group_members',
+      'groups',
+      'schema_migrations',
+      'sessions',
+      'user_places',
+      'users',
+    ]);
+  });
+
+  it('reverts to a database without its tables, and applies again', async () => {
+    const scratch = await pgliteDb();
+    try {
+      const migrations = await readMigrations();
+      await migrateUp(scratch, migrations);
+      while ((await migrateDown(scratch, migrations)) !== null);
+      expect(await tableNames(scratch)).toEqual(['schema_migrations']);
+      await migrateUp(scratch, migrations);
+      await expect(assertMigrated(scratch, migrations)).resolves.toBeUndefined();
+    } finally {
+      await scratch.close();
+    }
+  });
+
+  it('refuses an id that the contract does not allow', async () => {
+    await expect(addUser(db, 'User_1')).rejects.toThrow();
+    await expect(addUser(db, 'u'.repeat(65))).rejects.toThrow();
+    await addUser(db, 'u-1');
+    await expect(addGroup(db, 'Group 1', 'u-1')).rejects.toThrow();
+  });
+
+  it('refuses a role outside the roles of the API', async () => {
+    await expect(addUser(db, 'u-1', 'owner' as Role)).rejects.toThrow();
+  });
+
+  it('keeps one account per email, whatever the letter case', async () => {
+    await addUser(db, 'u-1');
+    await expect(
+      db.query(
+        `INSERT INTO users (id, email, display_name, password_hash)
+         VALUES ('u-2', 'U-1@Example.Test', 'Other', 'not-a-real-hash')`,
+      ),
+    ).rejects.toThrow();
+  });
+
+  it('refuses an amount of money below zero', async () => {
+    await addUser(db, 'u-1');
+    await addGroup(db, 'g-1', 'u-1');
+    await addMember(db, 'g-1', 'u-1');
+    await expect(db.query("UPDATE groups SET budget_vnd = -1 WHERE id = 'g-1'")).rejects.toThrow();
+    await expect(
+      db.query("UPDATE group_members SET spending_cap_vnd = -1 WHERE group_id = 'g-1'"),
+    ).rejects.toThrow();
+    await db.query("UPDATE group_members SET spending_cap_vnd = 1500000 WHERE group_id = 'g-1'");
+    const rows = await db.query<{ spending_cap_vnd: number }>(
+      "SELECT spending_cap_vnd FROM group_members WHERE group_id = 'g-1'",
+    );
+    expect(rows).toEqual([{ spending_cap_vnd: 1_500_000 }]);
+  });
+
+  it('refuses a user place of another kind', async () => {
+    await addUser(db, 'u-1');
+    await expect(addUserPlace(db, 'u-1', 'p001', 'liked' as 'visited')).rejects.toThrow();
+  });
+
+  it('deletes the sessions, memberships and places of a deleted account', async () => {
+    await addUser(db, 'u-1');
+    await addUser(db, 'u-2');
+    await addGroup(db, 'g-1', 'u-1');
+    await addMember(db, 'g-1', 'u-1');
+    await addMember(db, 'g-1', 'u-2');
+    await addSession(db, 'token-of-u-2', 'u-2', new Date('2026-12-31T00:00:00+07:00'));
+    await addUserPlace(db, 'u-2', 'p001', 'visited');
+    await db.query("DELETE FROM users WHERE id = 'u-2'");
+    const counts = await db.query<{ sessions: number; members: number; places: number }>(
+      `SELECT (SELECT count(*)::int FROM sessions) AS sessions,
+              (SELECT count(*)::int FROM group_members) AS members,
+              (SELECT count(*)::int FROM user_places) AS places`,
+    );
+    expect(counts).toEqual([{ sessions: 0, members: 1, places: 0 }]);
+  });
+});
+
+describe('hashToken', () => {
+  it('is the SHA-256 of the token, in hex', () => {
+    expect(hashToken('abc')).toBe(
+      'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+    );
+    const token = 'a-session-token';
+    expect(hashToken(token)).toBe(createHash('sha256').update(token).digest('hex'));
+  });
+});
+
+describe('PostgresSessionStore', () => {
+  const expiresAt = new Date('2026-12-13T22:00:00+07:00');
+
+  it('finds the session of a token, with the role of its user', async () => {
+    await addUser(db, 'u-1', 'admin');
+    await addSession(db, 'token-a', 'u-1', expiresAt);
+    expect(await new PostgresSessionStore(db).find('token-a')).toEqual({
+      userId: 'u-1',
+      role: 'admin',
+      expiresAt,
+    });
+  });
+
+  it('returns null for a token that it does not know', async () => {
+    await addUser(db, 'u-1');
+    await addSession(db, 'token-a', 'u-1', expiresAt);
+    expect(await new PostgresSessionStore(db).find('token-b')).toBeNull();
+    expect(await new PostgresSessionStore(db).find(hashToken('token-a'))).toBeNull();
+  });
+
+  it('returns an expired session as it is, so that the route refuses it', async () => {
+    const past = new Date('2026-11-01T00:00:00+07:00');
+    await addUser(db, 'u-1');
+    await addSession(db, 'token-old', 'u-1', past);
+    expect(await new PostgresSessionStore(db).find('token-old')).toEqual({
+      userId: 'u-1',
+      role: 'traveler',
+      expiresAt: past,
+    });
+  });
+});
+
+describe('PostgresGroupRepository', () => {
+  it('returns null when no group has the id', async () => {
+    expect(await new PostgresGroupRepository(db).memberIds('g-none')).toBeNull();
+  });
+
+  it('returns the user ids of the members, in id order', async () => {
+    for (const id of ['u-3', 'u-1', 'u-2']) await addUser(db, id);
+    await addGroup(db, 'g-1', 'u-3');
+    await addMember(db, 'g-1', 'u-3');
+    await addMember(db, 'g-1', 'u-1');
+    await addGroup(db, 'g-2', 'u-2');
+    await addMember(db, 'g-2', 'u-2');
+    expect(await new PostgresGroupRepository(db).memberIds('g-1')).toEqual(['u-1', 'u-3']);
+  });
+
+  it('returns an empty list for a group without members', async () => {
+    await addUser(db, 'u-1');
+    await addGroup(db, 'g-1', 'u-1');
+    expect(await new PostgresGroupRepository(db).memberIds('g-1')).toEqual([]);
+  });
+
+  it('reads the id as a value, never as SQL', async () => {
+    await addUser(db, 'u-1');
+    await addGroup(db, 'g-1', 'u-1');
+    await addMember(db, 'g-1', 'u-1');
+    expect(await new PostgresGroupRepository(db).memberIds("x' OR '1'='1")).toBeNull();
+  });
+});
+
+describe('PostgresUserPlaceRepository', () => {
+  it('keeps the visited places and the want-to-go list apart, for each user', async () => {
+    await addUser(db, 'u-1');
+    await addUser(db, 'u-2');
+    await addUserPlace(db, 'u-1', 'p001', 'visited');
+    await addUserPlace(db, 'u-1', 'p002', 'visited');
+    await addUserPlace(db, 'u-1', 'p003', 'want_to_go');
+    await addUserPlace(db, 'u-2', 'p003', 'visited');
+    const places = new PostgresUserPlaceRepository(db);
+    expect(await places.visitedPlaceIds('u-1')).toEqual(new Set(['p001', 'p002']));
+    expect(await places.wantToGoPlaceIds('u-1')).toEqual(new Set(['p003']));
+    expect(await places.visitedPlaceIds('u-2')).toEqual(new Set(['p003']));
+    expect(await places.wantToGoPlaceIds('u-2')).toEqual(new Set());
+    expect(await places.visitedPlaceIds('u-none')).toEqual(new Set());
+  });
+});
+
+describe('a restart', () => {
+  it('keeps the accounts and the groups', { timeout: 60_000 }, async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'atp-db-'));
+    try {
+      const migrations = await readMigrations();
+      const before = await pgliteDb(dir);
+      await migrateUp(before, migrations);
+      await addUser(before, 'u-1');
+      await addGroup(before, 'g-1', 'u-1');
+      await addMember(before, 'g-1', 'u-1');
+      await before.close();
+
+      const after = await pgliteDb(dir);
+      try {
+        await expect(assertMigrated(after, migrations)).resolves.toBeUndefined();
+        expect(await new PostgresGroupRepository(after).memberIds('g-1')).toEqual(['u-1']);
+      } finally {
+        await after.close();
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
