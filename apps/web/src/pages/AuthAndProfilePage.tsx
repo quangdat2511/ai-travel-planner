@@ -1,0 +1,218 @@
+import { type SubmitEvent, useState } from 'react';
+import { INTEREST_OPTIONS } from '../api/auth.js';
+import { useAuth } from '../auth/useAuth.js';
+import { ProblemBanner } from '../components/ProblemBanner.js';
+
+export interface AuthAndProfilePageProps {
+  onSignedIn?: () => void;
+}
+
+export function AuthAndProfilePage({ onSignedIn }: AuthAndProfilePageProps) {
+  const { status, session, signIn, signUp, updateInterests } = useAuth();
+  const [mode, setMode] = useState<'sign-in' | 'sign-up'>('sign-in');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [displayName, setDisplayName] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+
+  const [draftInterests, setDraftInterests] = useState<string[] | null>(null);
+  const [savingInterests, setSavingInterests] = useState(false);
+  const [interestsSaved, setInterestsSaved] = useState(false);
+
+  const selectedInterests = draftInterests ?? session?.interests ?? [];
+
+  async function handleAuthSubmit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    setSubmitting(true);
+    try {
+      if (mode === 'sign-in') {
+        await signIn({ email, password });
+      } else {
+        await signUp({ email, password, displayName });
+      }
+      setPassword('');
+      setDraftInterests(null);
+      onSignedIn?.();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function toggleInterest(value: string) {
+    setInterestsSaved(false);
+    const current = draftInterests ?? session?.interests ?? [];
+    setDraftInterests(
+      current.includes(value) ? current.filter((item) => item !== value) : [...current, value],
+    );
+  }
+
+  async function handleSaveInterests(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    setInterestsSaved(false);
+    setSavingInterests(true);
+    try {
+      await updateInterests(selectedInterests);
+      setDraftInterests(null);
+      setInterestsSaved(true);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setSavingInterests(false);
+    }
+  }
+
+  if (status === 'authenticated' && session !== null) {
+    return (
+      <section className="page-section" aria-labelledby="profile-heading">
+        <h1 id="profile-heading">Hồ sơ cá nhân &amp; Sở thích</h1>
+
+        <div className="card profile-summary">
+          <dl className="info-list">
+            <div>
+              <dt>Tên hiển thị</dt>
+              <dd>{session.displayName}</dd>
+            </div>
+            <div>
+              <dt>Email</dt>
+              <dd>{session.email}</dd>
+            </div>
+            <div>
+              <dt>Vai trò</dt>
+              <dd>{session.role}</dd>
+            </div>
+          </dl>
+        </div>
+
+        <ProblemBanner error={error} />
+
+        <form className="card" onSubmit={(event) => void handleSaveInterests(event)}>
+          <h2>Sở thích du lịch</h2>
+          <p className="muted-text">
+            Chọn các chủ đề bạn quan tâm để gợi ý lịch trình phù hợp hơn.
+          </p>
+
+          <div className="interest-grid">
+            {INTEREST_OPTIONS.map((option) => {
+              const checked = selectedInterests.includes(option.value);
+              return (
+                <label key={option.value} className="checkbox-chip">
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => {
+                      toggleInterest(option.value);
+                    }}
+                  />
+                  <span>{option.label}</span>
+                </label>
+              );
+            })}
+          </div>
+
+          <div className="form-actions">
+            <button type="submit" className="btn-primary" disabled={savingInterests}>
+              {savingInterests ? 'Đang lưu...' : 'Lưu sở thích'}
+            </button>
+            {interestsSaved && <span className="status-ok">Đã lưu sở thích thành công.</span>}
+          </div>
+        </form>
+      </section>
+    );
+  }
+
+  return (
+    <section className="page-section auth-section" aria-labelledby="auth-heading">
+      <h1 id="auth-heading">{mode === 'sign-in' ? 'Đăng nhập' : 'Đăng ký tài khoản'}</h1>
+
+      <div className="tab-row" role="tablist" aria-label="Chế độ tài khoản">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'sign-in'}
+          className={mode === 'sign-in' ? 'tab-btn active' : 'tab-btn'}
+          onClick={() => {
+            setMode('sign-in');
+            setError(null);
+          }}
+        >
+          Đăng nhập
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'sign-up'}
+          className={mode === 'sign-up' ? 'tab-btn active' : 'tab-btn'}
+          onClick={() => {
+            setMode('sign-up');
+            setError(null);
+          }}
+        >
+          Đăng ký
+        </button>
+      </div>
+
+      <ProblemBanner error={error} />
+
+      <form className="card stack-form" onSubmit={(event) => void handleAuthSubmit(event)}>
+        {mode === 'sign-up' && (
+          <div className="field">
+            <label htmlFor="auth-display-name">Tên hiển thị</label>
+            <input
+              id="auth-display-name"
+              type="text"
+              required
+              minLength={1}
+              maxLength={60}
+              value={displayName}
+              onChange={(event) => {
+                setDisplayName(event.target.value);
+              }}
+              placeholder="Ví dụ: An"
+            />
+          </div>
+        )}
+
+        <div className="field">
+          <label htmlFor="auth-email">Email</label>
+          <input
+            id="auth-email"
+            type="email"
+            required
+            value={email}
+            onChange={(event) => {
+              setEmail(event.target.value);
+            }}
+            placeholder="an@example.com"
+          />
+        </div>
+
+        <div className="field">
+          <label htmlFor="auth-password">Mật khẩu</label>
+          <input
+            id="auth-password"
+            type="password"
+            required
+            minLength={mode === 'sign-up' ? 8 : 1}
+            maxLength={128}
+            value={password}
+            onChange={(event) => {
+              setPassword(event.target.value);
+            }}
+            placeholder={mode === 'sign-up' ? 'Ít nhất 8 ký tự' : 'Nhập mật khẩu'}
+          />
+        </div>
+
+        <div className="form-actions">
+          <button type="submit" className="btn-primary" disabled={submitting}>
+            {submitting ? 'Đang xử lý...' : mode === 'sign-in' ? 'Đăng nhập' : 'Tạo tài khoản'}
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}

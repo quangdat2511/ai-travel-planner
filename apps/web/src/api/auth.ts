@@ -73,6 +73,78 @@ export function fetchCurrentSession(_signal?: AbortSignal): Promise<AuthSession 
   return Promise.resolve(null);
 }
 
+export interface SessionPayload {
+  token: string;
+  expiresAt: string;
+  account: AuthSession;
+}
+
+export const INTEREST_OPTIONS = [
+  { value: 'history', label: 'Lịch sử' },
+  { value: 'culture', label: 'Văn hóa' },
+  { value: 'art', label: 'Nghệ thuật' },
+  { value: 'architecture', label: 'Kiến trúc' },
+  { value: 'religion', label: 'Tâm linh & Tín ngưỡng' },
+  { value: 'nature', label: 'Thiên nhiên' },
+  { value: 'photography', label: 'Chụp ảnh' },
+  { value: 'food', label: 'Ẩm thực' },
+  { value: 'street_food', label: 'Ăn vặt đường phố' },
+  { value: 'cafe', label: 'Cà phê' },
+  { value: 'nightlife', label: 'Về đêm' },
+  { value: 'shopping', label: 'Mua sắm' },
+  { value: 'entertainment', label: 'Giải trí' },
+  { value: 'local_life', label: 'Đời sống địa phương' },
+  { value: 'family', label: 'Gia đình' },
+  { value: 'music', label: 'Âm nhạc' },
+  { value: 'view', label: 'Ngắm cảnh' },
+] as const;
+
+function parseSessionPayload(value: unknown): SessionPayload {
+  if (typeof value !== 'object' || value === null) {
+    throw new Error('Invalid session payload.');
+  }
+  const record = value as Record<string, unknown>;
+  if (typeof record.token !== 'string' || typeof record.expiresAt !== 'string') {
+    throw new Error('Invalid session payload.');
+  }
+  return {
+    token: record.token,
+    expiresAt: record.expiresAt,
+    account: parseAccount(record.account),
+  };
+}
+
+export async function signUpAccount(input: {
+  email: string;
+  password: string;
+  displayName: string;
+}): Promise<SessionPayload> {
+  return apiRequest<SessionPayload>('/v1/auth/sign-up', {
+    method: 'POST',
+    body: input,
+    parse: parseSessionPayload,
+  });
+}
+
+export async function signInAccount(input: {
+  email: string;
+  password: string;
+}): Promise<SessionPayload> {
+  return apiRequest<SessionPayload>('/v1/auth/sign-in', {
+    method: 'POST',
+    body: input,
+    parse: parseSessionPayload,
+  });
+}
+
+export async function updateMyInterests(interests: string[]): Promise<AuthSession> {
+  return apiRequest<AuthSession>('/v1/me/interests', {
+    method: 'PUT',
+    body: { interests },
+    parse: parseAccount,
+  });
+}
+
 export async function logoutSession(): Promise<void> {
   await apiRequestVoid('/v1/auth/sign-out', { method: 'POST' });
 }

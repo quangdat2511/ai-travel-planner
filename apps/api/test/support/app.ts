@@ -4,6 +4,7 @@ import { createApp, type Logger } from '../../src/app.js';
 import { InMemoryAccountRepository } from '../../src/auth/accounts.js';
 import { scryptHasher } from '../../src/auth/passwords.js';
 import { InMemorySessionStore } from '../../src/auth/sessions.js';
+import type { MenuItem } from '../../src/data/dataset.js';
 import { InMemoryGroupRepository } from '../../src/groups/repository.js';
 import { InMemoryPlaceRepository, type PlaceRepository } from '../../src/places/repository.js';
 import { FakePlanAgent, type PlanAgent } from '../../src/plans/agent.js';
@@ -30,6 +31,7 @@ export interface TestApp {
 export interface TestAppOptions {
   /** Replaces the fixture places, for example with a repository that throws. */
   placeRepository?: PlaceRepository;
+  menuOf?: (placeId: string) => readonly MenuItem[];
   forecast?: Forecast | null;
   planAgentFactory?: (defaultAgent: PlanAgent) => PlanAgent;
 }
@@ -71,6 +73,7 @@ export function makeTestApp(options: TestAppOptions = {}): TestApp {
 
   const app = createApp({
     places: placeRepo,
+    ...(options.menuOf === undefined ? {} : { menuOf: options.menuOf }),
     groups: new InMemoryGroupRepository(GROUPS),
     userPlaces,
     sessions: new InMemorySessionStore(SESSIONS),

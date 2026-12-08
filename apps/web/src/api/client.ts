@@ -13,10 +13,19 @@ export interface ApiRequestOptions<T = unknown> {
 type UnauthenticatedHandler = () => void;
 
 let onUnauthenticated: UnauthenticatedHandler | null = null;
+let authToken: string | null = null;
 
 /** Registers a global callback invoked whenever the API responds with `unauthenticated`. */
 export function setUnauthenticatedHandler(handler: UnauthenticatedHandler | null): void {
   onUnauthenticated = handler;
+}
+
+/**
+ * Stores the session token strictly in memory (never in `localStorage` or `sessionStorage`).
+ * Cleared on sign-out or when the API responds with `unauthenticated`.
+ */
+export function setAuthToken(token: string | null): void {
+  authToken = token;
 }
 
 function assertApiPath(path: string): void {
@@ -47,6 +56,9 @@ export async function apiRequest<T = unknown>(
 
   const headers = new Headers(options.headers);
   headers.set('Accept', 'application/json');
+  if (authToken !== null && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${authToken}`);
+  }
 
   const init: RequestInit = {
     method: options.method ?? 'GET',
@@ -73,6 +85,7 @@ export async function apiRequest<T = unknown>(
     if (isProblemDetails(parsedBody)) {
       const problemError = new ApiProblemError(parsedBody);
       if (problemError.kind === 'unauthenticated') {
+        authToken = null;
         onUnauthenticated?.();
       }
       throw problemError;

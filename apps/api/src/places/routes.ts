@@ -1,8 +1,11 @@
 import express, { type Request, type Response, type Router } from 'express';
 import { authenticate, type Session, type SessionStore } from '../auth/sessions.js';
+import type { MenuItem } from '../data/dataset.js';
 import type { GroupRepository } from '../groups/repository.js';
 import { sendProblem } from '../http/problem.js';
+import { pathParam } from '../http/routing.js';
 import type { UserPlaceRepository } from '../users/user-places.js';
+import { ID_PATTERN } from './catalog.js';
 import { decodeCursor, encodeCursor, hashFilters } from './cursor.js';
 import { isOpenAt } from './hours.js';
 import { type PlaceRecord, type PlaceStatus, placeStatus } from './place.js';
@@ -10,10 +13,11 @@ import { filterKey, parsePlacesQuery, type PlacesQuery } from './query.js';
 import type { PlaceRepository } from './repository.js';
 import { compareCodePoints, foldText } from './text.js';
 
-// GET /v1/places, as docs/contract/get-places.md specifies it.
+// GET /v1/places and GET /v1/places/:placeId, as docs/contract/get-places.md specifies them.
 
 export interface PlacesRouteDeps {
   places: PlaceRepository;
+  menuOf?: (placeId: string) => readonly MenuItem[];
   groups: GroupRepository;
   userPlaces: UserPlaceRepository;
   sessions: SessionStore;
@@ -43,7 +47,59 @@ export function placesRouter(deps: PlacesRouteDeps): Router {
       res.set('Allow', 'GET, HEAD');
       sendProblem(res, 'method-not-allowed', 'Use GET or HEAD on /v1/places.');
     });
+  router
+    .route('/places/:placeId')
+    .get((req, res) => getPlaceDetail(deps, req, res))
+    .all((req, res) => {
+      res.set('Allow', 'GET, HEAD');
+      sendProblem(
+        res,
+        'method-not-allowed',
+        `Use GET or HEAD on /v1/places/${pathParam(req, 'placeId')}.`,
+      );
+    });
   return router;
+}
+
+async function getPlaceDetail(deps: PlacesRouteDeps, req: Request, res: Response): Promise<void> {
+  const now = deps.now().getTime();
+  const result = await authenticate(req.get('Authorization'), deps.sessions, now);
+  const caller = result === null || result === 'invalid' ? result : result.session;
+  if (caller === 'invalid') {
+    sendProblem(res, 'unauthenticated', 'The session token is not valid, or it has expired.');
+    return;
+  }
+
+  const placeId = pathParam(req, 'placeId');
+  if (!ID_PATTERN.test(placeId)) {
+    sendProblem(res, 'not-found', 'There is no place with this id.');
+    return;
+  }
+
+  const all = await deps.places.list();
+  const place = all.find((item) => item.id === placeId);
+  if (place === undefined) {
+    sendProblem(res, 'not-found', 'There is no place with this id.');
+    return;
+  }
+
+  const status = placeStatus(place);
+  if (status === 'incomplete' && caller?.role !== 'admin') {
+    sendProblem(res, 'forbidden', 'Only an admin can view an incomplete place.');
+    return;
+  }
+
+  const [view] = await toViews([place], caller, null, deps.userPlaces);
+  const menu = (deps.menuOf?.(place.id) ?? []).map((item) => ({
+    itemId: item.itemId,
+    name: item.name,
+    kind: item.kind,
+    priceVnd: item.priceVnd,
+  }));
+
+  res.set('Cache-Control', caller === null ? 'public, max-age=60' : 'private, no-store');
+  res.set('Vary', 'Authorization');
+  res.json({ ...view, menu });
 }
 
 async function listPlaces(deps: PlacesRouteDeps, req: Request, res: Response): Promise<void> {
