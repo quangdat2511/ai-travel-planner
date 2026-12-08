@@ -60,21 +60,22 @@ export function HomePage({ onNavigate }: HomePageProps) {
           )}
         </article>
         <article id="planner" className="feature-card">
-          <h2>Hồ sơ &amp; Sở thích</h2>
+          <h2>Lập kế hoạch &amp; Lịch trình</h2>
           <p>
-            Đăng ký tài khoản, lưu sở thích cá nhân và sẵn sàng cho việc lập lịch trình cuối tuần.
+            Nhận đề xuất 8–12 địa điểm, ghim hoặc bỏ, chỉnh sửa lịch trình và Save để chia sẻ với
+            nhóm.
           </p>
           {onNavigate !== undefined && (
             <div className="card-cta">
               <a
-                href="/account"
+                href="/plans"
                 className="btn-secondary"
                 onClick={(event) => {
                   event.preventDefault();
-                  go('/account');
+                  go('/plans');
                 }}
               >
-                Tài khoản &amp; Sở thích
+                Bắt đầu lập kế hoạch
               </a>
             </div>
           )}

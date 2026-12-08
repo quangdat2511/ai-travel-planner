@@ -55,6 +55,15 @@ export function Layout({ children, currentPath = '/', onNavigate }: LayoutProps)
               Nhóm
             </a>
             <a
+              href="/plans"
+              aria-current={currentPath.startsWith('/plans') ? 'page' : undefined}
+              onClick={(event) => {
+                handleNavClick(event, '/plans');
+              }}
+            >
+              Lập kế hoạch
+            </a>
+            <a
               href="/account"
               aria-current={currentPath === '/account' ? 'page' : undefined}
               onClick={(event) => {

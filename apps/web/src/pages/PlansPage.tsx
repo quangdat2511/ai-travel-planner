@@ -1,0 +1,574 @@
+import { type SubmitEvent, useCallback, useEffect, useState } from 'react';
+import { type Group, listGroups } from '../api/groups.js';
+import { formatVnd, getPlaceDetail, type PlaceDetail } from '../api/places.js';
+import {
+  type BudgetMode,
+  buildPlanPrompt,
+  confirmPlaces,
+  createTrip,
+  editPlan,
+  listPlans,
+  listTrips,
+  type Plan,
+  type PlanSchedule,
+  savePlan,
+  startPlan,
+  type Trip,
+} from '../api/plans.js';
+import { useAuth } from '../auth/useAuth.js';
+import { PlanScheduleView } from '../components/PlanScheduleView.js';
+import { ProblemBanner } from '../components/ProblemBanner.js';
+import { ProposedPlacesView } from '../components/ProposedPlacesView.js';
+
+export interface PlansPageProps {
+  initialGroupId?: string | null;
+  onGoToAuth: () => void;
+  onGoToGroups: () => void;
+}
+
+function defaultTripDates(): { startDate: string; endDate: string } {
+  const now = new Date();
+  const next = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+  const toIso = (d: Date) => d.toISOString().slice(0, 10);
+  return { startDate: toIso(now), endDate: toIso(next) };
+}
+
+function collectPlanPlaceIds(plan: Plan): string[] {
+  const ids = new Set<string>();
+  for (const item of plan.proposedPlaces) {
+    ids.add(item.placeId);
+  }
+  if (plan.schedule !== null) {
+    for (const day of plan.schedule.days) {
+      for (const stop of day.stops) {
+        ids.add(stop.placeId);
+      }
+    }
+  }
+  return [...ids];
+}
+
+function statusLabel(status: Plan['status']): string {
+  if (status === 'proposed') return 'Đề xuất (riêng tư)';
+  if (status === 'draft') return 'Bản nháp (riêng tư)';
+  return 'Đã Save (công khai nhóm)';
+}
+
+function createIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `req-${String(Date.now())}`;
+}
+
+export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: PlansPageProps) {
+  const { status, session } = useAuth();
+  const [groups, setGroups] = useState<Group[]>([]);
+  const [selectedGroupId, setSelectedGroupId] = useState<string>('');
+  const [trips, setTrips] = useState<Trip[]>([]);
+  const [selectedTripId, setSelectedTripId] = useState<string>('__new__');
+  const [plans, setPlans] = useState<Plan[]>([]);
+  const [activePlan, setActivePlan] = useState<Plan | null>(null);
+  const [placeMap, setPlaceMap] = useState<Map<string, PlaceDetail>>(() => new Map());
+
+  const [error, setError] = useState<unknown>(null);
+  const [validationError, setValidationError] = useState<unknown>(null);
+  const [submittingRequest, setSubmittingRequest] = useState(false);
+  const [confirmingPlaces, setConfirmingPlaces] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [savingFinal, setSavingFinal] = useState(false);
+
+  const initialDates = defaultTripDates();
+  const [tripTitle, setTripTitle] = useState('Chuyến đi cuối tuần');
+  const [startDate, setStartDate] = useState(initialDates.startDate);
+  const [endDate, setEndDate] = useState(initialDates.endDate);
+  const [startTime, setStartTime] = useState('08:30');
+  const [endTime, setEndTime] = useState('21:00');
+  const [startPoint, setStartPoint] = useState('Quận 1, TP.HCM');
+  const [budgetMode, setBudgetMode] = useState<BudgetMode>('group');
+  const [budgetAmountInput, setBudgetAmountInput] = useState('');
+  const [notes, setNotes] = useState('');
+
+  const loadTripsForGroup = useCallback(async (groupId: string, signal?: AbortSignal) => {
+    const items = await listTrips(groupId, signal);
+    setTrips(items);
+    if (items.length > 0 && items[0] !== undefined) {
+      setSelectedTripId(items[0].id);
+    } else {
+      setSelectedTripId('__new__');
+      setPlans([]);
+      setActivePlan(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (status !== 'authenticated') return;
+    const controller = new AbortController();
+    void listGroups(controller.signal)
+      .then((items) => {
+        setGroups(items);
+        const preferred =
+          initialGroupId !== null && items.some((g) => g.id === initialGroupId)
+            ? initialGroupId
+            : (items[0]?.id ?? '');
+        setSelectedGroupId(preferred);
+        if (preferred !== '') {
+          return loadTripsForGroup(preferred, controller.signal);
+        }
+        return undefined;
+      })
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setError(err);
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [status, initialGroupId, loadTripsForGroup]);
+
+  useEffect(() => {
+    if (status !== 'authenticated' || selectedTripId === '' || selectedTripId === '__new__') {
+      return;
+    }
+    const controller = new AbortController();
+    void listPlans(selectedTripId, controller.signal)
+      .then((items) => {
+        setPlans(items);
+        setActivePlan(items[items.length - 1] ?? null);
+        setValidationError(null);
+      })
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setError(err);
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [status, selectedTripId]);
+
+  useEffect(() => {
+    if (activePlan === null) return;
+    const missing = collectPlanPlaceIds(activePlan).filter((id) => !placeMap.has(id));
+    if (missing.length === 0) return;
+
+    const controller = new AbortController();
+    void Promise.allSettled(missing.map((id) => getPlaceDetail(id, controller.signal))).then(
+      (results) => {
+        setPlaceMap((prev) => {
+          const next = new Map(prev);
+          results.forEach((result) => {
+            if (result.status === 'fulfilled') {
+              next.set(result.value.id, result.value);
+            }
+          });
+          return next;
+        });
+      },
+    );
+    return () => {
+      controller.abort();
+    };
+  }, [activePlan, placeMap]);
+
+  if (status !== 'authenticated' || session === null) {
+    return (
+      <div className="stack-page">
+        <section className="card">
+          <h1>Lập kế hoạch &amp; Lịch trình</h1>
+          <p>Bạn cần đăng nhập để tạo chuyến đi, nhận đề xuất địa điểm và lưu lịch trình nhóm.</p>
+          <button type="button" className="btn-primary" onClick={onGoToAuth}>
+            Đi tới trang Đăng nhập / Đăng ký
+          </button>
+        </section>
+      </div>
+    );
+  }
+
+  const selectedGroup = groups.find((g) => g.id === selectedGroupId) ?? null;
+  const myMember = selectedGroup?.members.find((m) => m.userId === session.id) ?? null;
+
+  async function handleSelectGroup(nextGroupId: string) {
+    setSelectedGroupId(nextGroupId);
+    setError(null);
+    setValidationError(null);
+    setActivePlan(null);
+    setPlans([]);
+    if (nextGroupId === '') return;
+    try {
+      await loadTripsForGroup(nextGroupId);
+    } catch (err) {
+      setError(err);
+    }
+  }
+
+  async function handleStartPlanning(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (selectedGroup === null) return;
+    setError(null);
+    setValidationError(null);
+    setSubmittingRequest(true);
+    try {
+      let targetTripId = selectedTripId;
+      if (targetTripId === '__new__' || targetTripId === '') {
+        const createdTrip = await createTrip(selectedGroup.id, {
+          title: tripTitle,
+          startDate,
+          endDate,
+        });
+        setTrips((prev) => [...prev, createdTrip]);
+        setSelectedTripId(createdTrip.id);
+        targetTripId = createdTrip.id;
+      }
+
+      const rawBudget = budgetAmountInput.trim();
+      const parsedBudget = rawBudget === '' ? null : Math.trunc(Number(rawBudget));
+      const prompt = buildPlanPrompt({
+        startTime,
+        endTime,
+        startPoint,
+        budgetMode,
+        budgetAmountVnd:
+          parsedBudget !== null && Number.isFinite(parsedBudget) ? parsedBudget : null,
+        notes,
+      });
+
+      const idempotencyKey = createIdempotencyKey();
+
+      const createdPlan = await startPlan(
+        targetTripId,
+        prompt === undefined ? {} : { prompt },
+        idempotencyKey,
+      );
+      setPlans((prev) => [...prev, createdPlan]);
+      setActivePlan(createdPlan);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setSubmittingRequest(false);
+    }
+  }
+
+  async function handleConfirmPlaces(pinnedPlaceIds: string[], removedPlaceIds: string[]) {
+    if (activePlan === null) return;
+    setError(null);
+    setValidationError(null);
+    setConfirmingPlaces(true);
+    try {
+      const updated = await confirmPlaces(activePlan.id, {
+        pinnedPlaceIds,
+        removedPlaceIds,
+      });
+      setActivePlan(updated);
+      setPlans((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    } catch (err) {
+      setError(err);
+    } finally {
+      setConfirmingPlaces(false);
+    }
+  }
+
+  async function handleUpdateDraft(schedule: PlanSchedule) {
+    if (activePlan === null) return;
+    setError(null);
+    setValidationError(null);
+    setSavingDraft(true);
+    try {
+      const updated = await editPlan(activePlan.id, schedule);
+      setActivePlan(updated);
+      setPlans((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    } catch (err) {
+      setValidationError(err);
+    } finally {
+      setSavingDraft(false);
+    }
+  }
+
+  async function handleSave(schedule: PlanSchedule) {
+    if (activePlan === null) return;
+    setError(null);
+    setValidationError(null);
+    setSavingFinal(true);
+    try {
+      const saved = await savePlan(activePlan.id, schedule);
+      setActivePlan(saved);
+      setPlans((prev) => prev.map((p) => (p.id === saved.id ? saved : p)));
+    } catch (err) {
+      setValidationError(err);
+    } finally {
+      setSavingFinal(false);
+    }
+  }
+
+  return (
+    <div className="stack-page">
+      <section className="card">
+        <h1>Lập kế hoạch chuyến đi</h1>
+        <p className="muted-note">
+          Quy trình 2 bước xác nhận: gửi yêu cầu → ghim/bỏ địa điểm đề xuất &amp; xác nhận → sửa
+          lịch trình &amp; Save để chia sẻ với nhóm.
+        </p>
+      </section>
+
+      <ProblemBanner error={error} />
+
+      {groups.length === 0 ? (
+        <section className="card">
+          <h2>Bạn chưa tham gia nhóm nào</h2>
+          <p>Hãy tạo nhóm hoặc tham gia bằng liên kết mời trước khi lập kế hoạch.</p>
+          <button type="button" className="btn-primary" onClick={onGoToGroups}>
+            Đi tới trang Nhóm
+          </button>
+        </section>
+      ) : (
+        <>
+          <section className="card" aria-labelledby="request-form-heading">
+            <h2 id="request-form-heading">Bước 1: Yêu cầu lập kế hoạch</h2>
+            <form className="planner-form" onSubmit={(e) => void handleStartPlanning(e)}>
+              <div className="form-grid-2">
+                <div className="field">
+                  <label htmlFor="plan-group-select">Nhóm</label>
+                  <select
+                    id="plan-group-select"
+                    value={selectedGroupId}
+                    onChange={(e) => {
+                      void handleSelectGroup(e.target.value);
+                    }}
+                  >
+                    {groups.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name} ({g.members.length} thành viên)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="field">
+                  <label htmlFor="plan-trip-select">Chuyến đi</label>
+                  <select
+                    id="plan-trip-select"
+                    value={selectedTripId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setSelectedTripId(nextId);
+                      if (nextId === '__new__') {
+                        setPlans([]);
+                        setActivePlan(null);
+                      }
+                    }}
+                  >
+                    <option value="__new__">+ Tạo chuyến đi mới</option>
+                    {trips.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.title} ({t.startDate} → {t.endDate})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {selectedGroup !== null && (
+                <p className="budget-context-note">
+                  Ngân sách nhóm hiện tại:{' '}
+                  <strong>
+                    {selectedGroup.budgetVnd === null
+                      ? 'Chưa đặt'
+                      : formatVnd(selectedGroup.budgetVnd)}
+                  </strong>
+                  {' · '}Mức trần cá nhân của bạn:{' '}
+                  <strong>
+                    {myMember?.spendingCapVnd === null || myMember?.spendingCapVnd === undefined
+                      ? 'Chưa đặt'
+                      : formatVnd(myMember.spendingCapVnd)}
+                  </strong>
+                </p>
+              )}
+
+              {selectedTripId === '__new__' && (
+                <div className="form-grid-3">
+                  <div className="field">
+                    <label htmlFor="trip-title-input">Tên chuyến đi</label>
+                    <input
+                      id="trip-title-input"
+                      type="text"
+                      required
+                      value={tripTitle}
+                      onChange={(e) => {
+                        setTripTitle(e.target.value);
+                      }}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="trip-start-date">Ngày bắt đầu</label>
+                    <input
+                      id="trip-start-date"
+                      type="date"
+                      required
+                      value={startDate}
+                      onChange={(e) => {
+                        setStartDate(e.target.value);
+                      }}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="trip-end-date">Ngày kết thúc</label>
+                    <input
+                      id="trip-end-date"
+                      type="date"
+                      required
+                      value={endDate}
+                      onChange={(e) => {
+                        setEndDate(e.target.value);
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="form-grid-3">
+                <div className="field">
+                  <label htmlFor="plan-start-time">Giờ bắt đầu</label>
+                  <input
+                    id="plan-start-time"
+                    type="time"
+                    value={startTime}
+                    onChange={(e) => {
+                      setStartTime(e.target.value);
+                    }}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="plan-end-time">Giờ kết thúc</label>
+                  <input
+                    id="plan-end-time"
+                    type="time"
+                    value={endTime}
+                    onChange={(e) => {
+                      setEndTime(e.target.value);
+                    }}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="plan-start-point">Điểm xuất phát</label>
+                  <input
+                    id="plan-start-point"
+                    type="text"
+                    placeholder="Ví dụ: Quận 1, TP.HCM"
+                    value={startPoint}
+                    onChange={(e) => {
+                      setStartPoint(e.target.value);
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className="form-grid-2">
+                <div className="field">
+                  <label htmlFor="plan-budget-mode">Loại ngân sách</label>
+                  <select
+                    id="plan-budget-mode"
+                    value={budgetMode}
+                    onChange={(e) => {
+                      setBudgetMode(e.target.value as BudgetMode);
+                    }}
+                  >
+                    <option value="group">Ngân sách nhóm</option>
+                    <option value="personal">Ngân sách cá nhân</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="plan-budget-amount">Ngân sách dự kiến (VNĐ, tùy chọn)</label>
+                  <input
+                    id="plan-budget-amount"
+                    type="number"
+                    min={0}
+                    step={10000}
+                    placeholder="Ví dụ: 500000"
+                    value={budgetAmountInput}
+                    onChange={(e) => {
+                      setBudgetAmountInput(e.target.value);
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className="field">
+                <label htmlFor="plan-notes-input">Yêu cầu / sở thích thêm</label>
+                <input
+                  id="plan-notes-input"
+                  type="text"
+                  placeholder="Ví dụ: Ưu tiên bảo tàng buổi sáng, cà phê yên tĩnh và ăn tối quận 3"
+                  value={notes}
+                  onChange={(e) => {
+                    setNotes(e.target.value);
+                  }}
+                />
+              </div>
+
+              <div className="form-actions">
+                <button type="submit" className="btn-primary" disabled={submittingRequest}>
+                  {submittingRequest ? 'Đang tìm đề xuất...' : 'Gợi ý 8–12 địa điểm'}
+                </button>
+              </div>
+            </form>
+          </section>
+
+          {plans.length > 0 && (
+            <section className="card" aria-label="Danh sách lịch trình của chuyến đi">
+              <h2>Các lịch trình trong chuyến đi</h2>
+              <p className="muted-note">
+                Chỉ lịch trình <strong>Đã Save</strong> mới hiển thị với thành viên khác trong nhóm.
+              </p>
+              <div className="plan-tabs">
+                {plans.map((p, index) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={`tab-btn ${activePlan?.id === p.id ? 'active' : ''}`}
+                    onClick={() => {
+                      setActivePlan(p);
+                      setValidationError(null);
+                    }}
+                  >
+                    Kế hoạch #{index + 1} · {statusLabel(p.status)}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {activePlan !== null && activePlan.status === 'proposed' && (
+            <ProposedPlacesView
+              key={activePlan.id}
+              plan={activePlan}
+              placeMap={placeMap}
+              confirming={confirmingPlaces}
+              onConfirm={(pinned, removed) => {
+                void handleConfirmPlaces(pinned, removed);
+              }}
+            />
+          )}
+
+          {activePlan !== null &&
+            selectedGroup !== null &&
+            (activePlan.status === 'draft' || activePlan.status === 'saved') && (
+              <PlanScheduleView
+                key={`${activePlan.id}-${activePlan.updatedAt}`}
+                plan={activePlan}
+                group={selectedGroup}
+                placeMap={placeMap}
+                savingDraft={savingDraft}
+                savingFinal={savingFinal}
+                validationError={validationError}
+                onUpdateDraft={(schedule) => {
+                  void handleUpdateDraft(schedule);
+                }}
+                onSave={(schedule) => {
+                  void handleSave(schedule);
+                }}
+              />
+            )}
+        </>
+      )}
+    </div>
+  );
+}
