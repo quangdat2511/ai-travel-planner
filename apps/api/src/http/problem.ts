@@ -16,6 +16,10 @@ export const PROBLEMS = {
   'invalid-credentials': { status: 401, title: 'Wrong email or password' },
   'email-taken': { status: 409, title: 'Email already used' },
   'invite-not-found': { status: 404, title: 'Invite not found' },
+  'trip-not-found': { status: 404, title: 'Trip not found' },
+  'plan-not-found': { status: 404, title: 'Plan not found' },
+  'invalid-plan-state': { status: 409, title: 'Invalid plan state' },
+  'plan-invalid': { status: 422, title: 'Plan breaks a rule' },
 } as const;
 
 export type ProblemSlug = keyof typeof PROBLEMS;

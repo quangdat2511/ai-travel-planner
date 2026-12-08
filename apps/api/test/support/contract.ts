@@ -20,6 +20,11 @@ export const PROBLEM_TABLE = {
   'email-taken': { status: 409, title: 'Email already used' },
   // docs/contract/groups.md, section 2.
   'invite-not-found': { status: 404, title: 'Invite not found' },
+  // docs/contract/plans.md, section 3.
+  'trip-not-found': { status: 404, title: 'Trip not found' },
+  'plan-not-found': { status: 404, title: 'Plan not found' },
+  'invalid-plan-state': { status: 409, title: 'Invalid plan state' },
+  'plan-invalid': { status: 422, title: 'Plan breaks a rule' },
 } as const;
 
 export type Slug = keyof typeof PROBLEM_TABLE;
@@ -235,7 +240,7 @@ export function expectProblem(res: Response, slug: Slug): ProblemBody {
   expect(body.type).toBe(PROBLEM_BASE + slug);
   expect(body.title).toBe(title);
   expect(body.status).toBe(status);
-  if (slug === 'validation') expect(body.errors).toBeDefined();
+  if (slug === 'validation' || slug === 'plan-invalid') expect(body.errors).toBeDefined();
   else expect(body).not.toHaveProperty('errors');
   return body;
 }

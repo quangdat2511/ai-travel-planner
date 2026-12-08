@@ -1,0 +1,138 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { Db, SqlClient } from '../../src/db/db.js';
+import { migrateDown, readMigrations } from '../../src/db/migrate.js';
+import { PostgresPlanRepository, PostgresTripRepository } from '../../src/plans/repository.js';
+import { migratedDb, pgliteDb, tableNames } from '../support/pglite.js';
+
+async function addUser(db: SqlClient, id: string): Promise<void> {
+  await db.query(
+    `INSERT INTO users (id, email, display_name, password_hash, role)
+     VALUES ($1, $2, $3, 'not-a-real-hash', 'traveler')`,
+    [id, `${id}@example.test`, `User ${id}`],
+  );
+}
+
+async function addGroup(db: SqlClient, id: string, ownerId: string): Promise<void> {
+  await db.query('INSERT INTO groups (id, name, owner_id) VALUES ($1, $2, $3)', [
+    id,
+    `Group ${id}`,
+    ownerId,
+  ]);
+  await db.query('INSERT INTO group_members (group_id, user_id) VALUES ($1, $2)', [id, ownerId]);
+}
+
+describe('migration 0003_trips_and_plans and Postgres repositories', () => {
+  let db: Db;
+  let trips: PostgresTripRepository;
+  let plans: PostgresPlanRepository;
+
+  beforeAll(async () => {
+    db = await migratedDb();
+    trips = new PostgresTripRepository(db);
+    plans = new PostgresPlanRepository(db);
+  });
+
+  afterAll(async () => {
+    await db.close();
+  });
+
+  beforeEach(async () => {
+    await db.exec('TRUNCATE plans, trips, group_members, groups, users RESTART IDENTITY CASCADE');
+    await addUser(db, 'u-linh');
+    await addUser(db, 'u-an');
+    await addGroup(db, 'g-weekend', 'u-linh');
+  });
+
+  it('creates trips and plans and enforces draft privacy and idempotency', async () => {
+    const t0 = new Date('2026-12-08T07:00:00Z');
+    const trip = await trips.create({
+      id: 't-1',
+      groupId: 'g-weekend',
+      title: 'Saigon Weekend',
+      startDate: '2026-12-12',
+      endDate: '2026-12-13',
+      createdBy: 'u-linh',
+      createdAt: t0,
+    });
+    expect(await trips.findById('t-1')).toEqual(trip);
+    expect(await trips.listByGroup('g-weekend')).toEqual([trip]);
+
+    const proposed = await plans.create({
+      id: 'p-1',
+      tripId: 't-1',
+      groupId: 'g-weekend',
+      createdBy: 'u-linh',
+      prompt: 'Street food',
+      idempotencyKey: 'idem-1',
+      requestHash: 'hash-1',
+      proposedPlaces: [{ placeId: 'banh-mi-anh', reason: 'Popular' }],
+      dayFrame: 'Morning food',
+      warnings: [],
+      createdAt: t0,
+    });
+
+    expect(await plans.findByIdempotencyKey('t-1', 'u-linh', 'idem-1')).toEqual(proposed);
+    expect(await plans.listVisibleForUser('t-1', 'u-linh')).toHaveLength(1);
+    expect(await plans.listVisibleForUser('t-1', 'u-an')).toEqual([]);
+
+    const schedule = {
+      days: [
+        {
+          date: '2026-12-12',
+          stops: [{ placeId: 'banh-mi-anh', arrive: '08:00', leave: '09:00', items: [] }],
+        },
+      ],
+    };
+    const cost = {
+      perMember: [{ memberId: 'u-linh', totalVnd: 0 }],
+      totalVnd: 0,
+      stops: [
+        {
+          dayIndex: 0,
+          stopIndex: 0,
+          date: '2026-12-12',
+          placeId: 'banh-mi-anh',
+          perMember: [{ memberId: 'u-linh', totalVnd: 0 }],
+          totalVnd: 0,
+        },
+      ],
+    };
+
+    const draft = await plans.confirmPlaces('p-1', {
+      pinnedPlaceIds: ['banh-mi-anh'],
+      removedPlaceIds: [],
+      schedule,
+      cost,
+      warnings: [],
+      updatedAt: new Date('2026-12-08T07:05:00Z'),
+    });
+    expect(draft?.status).toBe('draft');
+    expect(await plans.listVisibleForUser('t-1', 'u-an')).toEqual([]);
+
+    const saved = await plans.save('p-1', {
+      schedule,
+      cost,
+      savedAt: new Date('2026-12-08T07:10:00Z'),
+    });
+    expect(saved?.status).toBe('saved');
+    expect(await plans.listVisibleForUser('t-1', 'u-an')).toHaveLength(1);
+  });
+
+  it('reverts 0003_trips_and_plans cleanly with migrateDown', async () => {
+    const tempDb = await migratedDb();
+    try {
+      const migrations = await readMigrations();
+      expect(await tableNames(tempDb)).toContain('trips');
+      expect(await tableNames(tempDb)).toContain('plans');
+      const reverted = await migrateDown(tempDb, migrations);
+      expect(reverted).toBe('0003');
+      expect(await tableNames(tempDb)).not.toContain('trips');
+      expect(await tableNames(tempDb)).not.toContain('plans');
+    } finally {
+      await tempDb.close();
+    }
+  });
+});
+
+// Ensure pgliteDb import is not unused if needed.
+export { pgliteDb };

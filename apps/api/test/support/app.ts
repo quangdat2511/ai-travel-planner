@@ -6,6 +6,9 @@ import { scryptHasher } from '../../src/auth/passwords.js';
 import { InMemorySessionStore } from '../../src/auth/sessions.js';
 import { InMemoryGroupRepository } from '../../src/groups/repository.js';
 import { InMemoryPlaceRepository, type PlaceRepository } from '../../src/places/repository.js';
+import { FakePlanAgent, type PlanAgent } from '../../src/plans/agent.js';
+import type { PlanCatalog } from '../../src/plans/catalog.js';
+import type { Forecast } from '../../src/plans/forecast.js';
 import { InMemoryUserPlaceRepository } from '../../src/users/user-places.js';
 import { CHECK_INS, DEFAULT_NOW, GROUPS, PLACES, SESSIONS, WANT_TO_GO } from './fixtures.js';
 
@@ -27,6 +30,8 @@ export interface TestApp {
 export interface TestAppOptions {
   /** Replaces the fixture places, for example with a repository that throws. */
   placeRepository?: PlaceRepository;
+  forecast?: Forecast | null;
+  planAgentFactory?: (defaultAgent: PlanAgent) => PlanAgent;
 }
 
 // One app per test: the fixture world, a clock the test controls, and a logger
@@ -59,18 +64,59 @@ export function makeTestApp(options: TestAppOptions = {}): TestApp {
     },
   };
 
+  const placeRepo = options.placeRepository ?? places;
+  const defaultAgent = new FakePlanAgent(placeRepo);
+  const planAgent =
+    options.planAgentFactory === undefined ? defaultAgent : options.planAgentFactory(defaultAgent);
+
   const app = createApp({
-    places: options.placeRepository ?? places,
+    places: placeRepo,
     groups: new InMemoryGroupRepository(GROUPS),
     userPlaces,
     sessions: new InMemorySessionStore(SESSIONS),
     accounts,
     passwords,
     cursorSecret: 'contract-test-cursor-secret-0123456789abcdef',
+    planCatalog: fixtureCatalog(),
+    planAgent,
+    forecast: options.forecast ?? null,
     now: clock.now,
     logger,
   });
   return { app, clock, places, userPlaces, accounts, logged };
+}
+
+function fixtureCatalog(): PlanCatalog {
+  const byId = new Map(PLACES.map((p) => [p.id, p]));
+  const items = new Map(
+    PLACES.map((p) => [
+      `${p.id}-item`,
+      {
+        itemId: `${p.id}-item`,
+        placeId: p.id,
+        name: `${p.name} Item`,
+        kind: 'food' as const,
+        priceVnd: 40_000,
+        unit: null,
+      },
+    ]),
+  );
+  items.set('nha-hang-sang-luxury', {
+    itemId: 'nha-hang-sang-luxury',
+    placeId: 'nha-hang-sang',
+    name: 'Luxury Set',
+    kind: 'food' as const,
+    priceVnd: 80_000,
+    unit: null,
+  });
+  return {
+    place: (id) => byId.get(id),
+    menuItem: (id) => items.get(id),
+    travelTime: (fromId, toId) => {
+      if (!byId.has(fromId) || !byId.has(toId)) return null;
+      return fromId === toId ? { minutes: 0, distanceM: 0 } : { minutes: 20, distanceM: 3000 };
+    },
+  };
 }
 
 /** GET /v1/places with a raw query string, as a stranger's client would send it. */

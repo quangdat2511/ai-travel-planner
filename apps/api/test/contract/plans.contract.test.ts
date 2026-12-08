@@ -1,0 +1,420 @@
+// docs/contract/plans.md: trips, two-step confirmation, privacy before Save, and validator at Save.
+import request from 'supertest';
+import { describe, expect, it } from 'vitest';
+import { buildForecast } from '../../src/plans/forecast.js';
+import type { PlanAgent } from '../../src/plans/agent.js';
+import { makeTestApp } from '../support/app.js';
+import { AN, BINH, errorFields, signedUp } from '../support/auth-contract.js';
+import { expectProblem } from '../support/contract.js';
+import { CHI, createGroup, world } from '../support/groups-contract.js';
+import {
+  confirmPlaces,
+  createTrip,
+  editPlan,
+  expectPlan,
+  expectPlanList,
+  expectTrip,
+  getPlan,
+  getTrip,
+  listPlans,
+  listTrips,
+  savePlan,
+  startPlan,
+} from '../support/plans-contract.js';
+
+const TRIP_BODY = {
+  title: 'Saigon Weekend',
+  startDate: '2026-12-12',
+  endDate: '2026-12-13',
+};
+
+describe('5.1-5.3 Trips', () => {
+  it('creates, lists, and gets a trip for group members only', async () => {
+    const { app } = makeTestApp();
+    const { an, binh, chi, group } = await world(app);
+
+    const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
+    expect(trip.groupId).toBe(group.id);
+    expect(trip.createdBy).toBe(an.account.id);
+
+    const listed = await listTrips(app, binh.token, group.id);
+    expect(listed.status).toBe(200);
+    const items = (listed.body as { items: unknown[] }).items;
+    expect(items).toEqual([trip]);
+
+    expect(expectTrip(await getTrip(app, binh.token, trip.id))).toEqual(trip);
+
+    const outside = await getTrip(app, chi.token, trip.id);
+    const missing = await getTrip(app, chi.token, 't-missing');
+    expectProblem(outside, 'trip-not-found');
+    expectProblem(missing, 'trip-not-found');
+    expect(outside.body).toEqual(missing.body);
+  });
+
+  it('rejects unauthenticated and invalid trip requests', async () => {
+    const { app } = makeTestApp();
+    const { an, group } = await world(app);
+
+    expectProblem(await createTrip(app, undefined, group.id, TRIP_BODY), 'unauthenticated');
+    expectProblem(
+      await createTrip(app, an.token, group.id, {
+        title: 'Bad',
+        startDate: '2026-12-15',
+        endDate: '2026-12-12',
+      }),
+      'validation',
+    );
+  });
+});
+
+describe('5.4-5.7 Two-step confirmation and privacy before Save', () => {
+  it('proposes 8-12 places and does not run the agent twice for the same Idempotency-Key', async () => {
+    let proposeCalls = 0;
+    const { app } = makeTestApp({
+      planAgentFactory: (inner) => ({
+        async proposePlaces(input) {
+          proposeCalls += 1;
+          return inner.proposePlaces(input);
+        },
+        buildSchedule: (input) => inner.buildSchedule(input),
+      }),
+    });
+    const { an, group } = await world(app);
+    const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
+
+    const first = expectPlan(
+      await startPlan(app, an.token, trip.id, { prompt: 'Food and culture' }, 'idem-1'),
+      201,
+    );
+    expect(first.status).toBe('proposed');
+    expect(first.proposedPlaces.length).toBeGreaterThanOrEqual(8);
+    expect(first.proposedPlaces.length).toBeLessThanOrEqual(12);
+    expect(first.schedule).toBeNull();
+    expect(first.cost).toBeNull();
+    expect(first.savedAt).toBeNull();
+
+    const replay = expectPlan(
+      await startPlan(app, an.token, trip.id, { prompt: 'Food and culture' }, 'idem-1'),
+      200,
+    );
+    expect(replay.id).toBe(first.id);
+    expect(proposeCalls).toBe(1);
+
+    const conflict = await startPlan(
+      app,
+      an.token,
+      trip.id,
+      { prompt: 'Different prompt' },
+      'idem-1',
+    );
+    expectProblem(conflict, 'invalid-plan-state');
+  });
+
+  it('keeps proposed and draft plans invisible to other group members until Save', async () => {
+    const { app } = makeTestApp();
+    const { an, binh, group } = await world(app);
+    const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
+
+    const proposed = expectPlan(await startPlan(app, an.token, trip.id, { prompt: 'Fun' }), 201);
+
+    // Second member sees nothing in list or direct get/confirm/edit/save before Save.
+    const missingGet = await getPlan(app, binh.token, 'p-does-not-exist');
+    const binhGetProposed = await getPlan(app, binh.token, proposed.id);
+    expectProblem(binhGetProposed, 'plan-not-found');
+    expect(binhGetProposed.body).toEqual(missingGet.body);
+    expect(expectPlanList(await listPlans(app, binh.token, trip.id))).toEqual([]);
+    expectProblem(
+      await confirmPlaces(app, binh.token, proposed.id, {
+        pinnedPlaceIds: [],
+        removedPlaceIds: [],
+      }),
+      'plan-not-found',
+    );
+
+    const pinnedId = proposed.proposedPlaces[0]?.placeId ?? '';
+    const removedId = proposed.proposedPlaces[1]?.placeId ?? '';
+    const draft = expectPlan(
+      await confirmPlaces(app, an.token, proposed.id, {
+        pinnedPlaceIds: [pinnedId],
+        removedPlaceIds: [removedId],
+      }),
+    );
+    expect(draft.status).toBe('draft');
+
+    // Still invisible to Binh after confirmation 1 and manual edit.
+    const binhGetDraft = await getPlan(app, binh.token, draft.id);
+    expectProblem(binhGetDraft, 'plan-not-found');
+    expect(binhGetDraft.body).toEqual(missingGet.body);
+    expect(expectPlanList(await listPlans(app, binh.token, trip.id))).toEqual([]);
+    expectProblem(
+      await editPlan(app, binh.token, draft.id, { schedule: draft.schedule }),
+      'plan-not-found',
+    );
+    expectProblem(await savePlan(app, binh.token, draft.id), 'plan-not-found');
+
+    // Creator can see their own draft.
+    expect(expectPlanList(await listPlans(app, an.token, trip.id)).map((p) => p.id)).toEqual([
+      draft.id,
+    ]);
+
+    // After Save, Binh can read the saved plan.
+    const saved = expectPlan(await savePlan(app, an.token, draft.id));
+    expect(saved.status).toBe('saved');
+    expect(saved.savedAt).not.toBeNull();
+    expect(expectPlan(await getPlan(app, binh.token, saved.id)).id).toBe(saved.id);
+    expect(expectPlanList(await listPlans(app, binh.token, trip.id)).map((p) => p.id)).toEqual([
+      saved.id,
+    ]);
+  });
+
+  it('includes pinned places and excludes removed places in the draft schedule', async () => {
+    const { app } = makeTestApp();
+    const { an, group } = await world(app);
+    const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
+    const proposed = expectPlan(await startPlan(app, an.token, trip.id, {}), 201);
+
+    const pinnedId = proposed.proposedPlaces[2]?.placeId ?? '';
+    const removedId = proposed.proposedPlaces[0]?.placeId ?? '';
+    const draft = expectPlan(
+      await confirmPlaces(app, an.token, proposed.id, {
+        pinnedPlaceIds: [pinnedId],
+        removedPlaceIds: [removedId],
+      }),
+    );
+
+    const scheduledPlaces = (draft.schedule?.days ?? []).flatMap((d) =>
+      d.stops.map((s) => s.placeId),
+    );
+    expect(scheduledPlaces).toContain(pinnedId);
+    expect(scheduledPlaces).not.toContain(removedId);
+  });
+
+  it('rejects overlapping pin/remove lists and unknown places in confirm-places', async () => {
+    const { app } = makeTestApp();
+    const { an, group } = await world(app);
+    const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
+    const proposed = expectPlan(await startPlan(app, an.token, trip.id, {}), 201);
+    const id0 = proposed.proposedPlaces[0]?.placeId ?? '';
+
+    const overlap = await confirmPlaces(app, an.token, proposed.id, {
+      pinnedPlaceIds: [id0],
+      removedPlaceIds: [id0],
+    });
+    expectProblem(overlap, 'validation');
+
+    const unknown = await confirmPlaces(app, an.token, proposed.id, {
+      pinnedPlaceIds: ['not-proposed'],
+      removedPlaceIds: [],
+    });
+    expectProblem(unknown, 'validation');
+  });
+});
+
+describe('5.8-5.9 Manual edit, idempotent Save, and validator V1-V5 at Save', () => {
+  it('pressing Save twice shares only one schedule, and rejects unauthenticated or outsider calls', async () => {
+    const { app } = makeTestApp();
+    const { an, chi, group } = await world(app);
+    const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
+    const proposed = expectPlan(await startPlan(app, an.token, trip.id, {}), 201);
+    const draft = expectPlan(
+      await confirmPlaces(app, an.token, proposed.id, { pinnedPlaceIds: [], removedPlaceIds: [] }),
+    );
+
+    expectProblem(await savePlan(app, undefined, draft.id), 'unauthenticated');
+    expectProblem(await savePlan(app, chi.token, draft.id), 'plan-not-found');
+
+    const firstSave = expectPlan(await savePlan(app, an.token, draft.id));
+    const secondSave = expectPlan(await savePlan(app, an.token, draft.id));
+    expect(secondSave.id).toBe(firstSave.id);
+    expect(secondSave.savedAt).toBe(firstSave.savedAt);
+    expect(expectPlanList(await listPlans(app, an.token, trip.id))).toHaveLength(1);
+  });
+
+  it('runs the validator on a manually edited draft when saving', async () => {
+    const { app } = makeTestApp();
+    const { an, group } = await world(app);
+    const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
+    const proposed = expectPlan(await startPlan(app, an.token, trip.id, {}), 201);
+    const draft = expectPlan(
+      await confirmPlaces(app, an.token, proposed.id, { pinnedPlaceIds: [], removedPlaceIds: [] }),
+    );
+
+    const editedValid = {
+      days: [
+        {
+          date: '2026-12-12',
+          stops: [
+            {
+              placeId: 'banh-mi-anh',
+              arrive: '08:00',
+              leave: '09:00',
+              items: [{ memberId: an.account.id, itemId: 'banh-mi-anh-item' }],
+            },
+          ],
+        },
+      ],
+    };
+    const updated = expectPlan(await editPlan(app, an.token, draft.id, { schedule: editedValid }));
+    expect(updated.cost?.totalVnd).toBe(40_000);
+
+    const saved = expectPlan(await savePlan(app, an.token, draft.id));
+    expect(saved.status).toBe('saved');
+    expect(saved.schedule).toEqual(editedValid);
+  });
+
+  it('refuses invalid schedules sent straight to Save and names the rule in errors', async () => {
+    const rainForecast = buildForecast([{ date: '2026-12-14', hour: 10, probabilityPercent: 80 }]);
+    const { app } = makeTestApp({ forecast: rainForecast });
+    const an = await signedUp(app, AN);
+    const binh = await signedUp(app, BINH);
+    const chi = await signedUp(app, CHI);
+
+    const createdGroup = await createGroup(app, an.token, {
+      name: 'Budget Group',
+      budgetVnd: 500_000,
+    });
+    const groupId = (createdGroup.body as { id: string }).id;
+    const invite = await request(app)
+      .post(`/v1/groups/${groupId}/invites`)
+      .set('Authorization', `Bearer ${an.token}`);
+    const inviteToken = (invite.body as { token: string }).token;
+    await request(app)
+      .post(`/v1/invites/${inviteToken}/accept`)
+      .set('Authorization', `Bearer ${binh.token}`);
+    // An sets lowest cap = 50,000 VND; Binh sets 200,000 VND.
+    await request(app)
+      .put(`/v1/groups/${groupId}/members/${an.account.id}/spending-cap`)
+      .set('Authorization', `Bearer ${an.token}`)
+      .send({ spendingCapVnd: 50_000 });
+    await request(app)
+      .put(`/v1/groups/${groupId}/members/${binh.account.id}/spending-cap`)
+      .set('Authorization', `Bearer ${binh.token}`)
+      .send({ spendingCapVnd: 200_000 });
+
+    const trip = expectTrip(
+      await createTrip(app, an.token, groupId, {
+        title: 'Validation Trip',
+        startDate: '2026-12-14',
+        endDate: '2026-12-15',
+      }),
+      201,
+    );
+    const proposed = expectPlan(await startPlan(app, an.token, trip.id, {}), 201);
+    const draft = expectPlan(
+      await confirmPlaces(app, an.token, proposed.id, { pinnedPlaceIds: [], removedPlaceIds: [] }),
+    );
+
+    const cases: { name: string; rule: string; schedule: unknown }[] = [
+      {
+        name: 'invented place (V1)',
+        rule: 'V1',
+        schedule: {
+          days: [
+            {
+              date: '2026-12-14',
+              stops: [{ placeId: 'invented-place', arrive: '09:00', leave: '10:00', items: [] }],
+            },
+          ],
+        },
+      },
+      {
+        name: 'invented menu item (V1)',
+        rule: 'V1',
+        schedule: {
+          days: [
+            {
+              date: '2026-12-14',
+              stops: [
+                {
+                  placeId: 'banh-mi-anh',
+                  arrive: '09:00',
+                  leave: '10:00',
+                  items: [{ memberId: an.account.id, itemId: 'invented-item' }],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        name: 'closed place on Monday (V2)',
+        rule: 'V2',
+        schedule: {
+          days: [
+            {
+              date: '2026-12-14', // Monday: bao-tang-mau is closed on Mondays (mon: [])
+              stops: [{ placeId: 'bao-tang-mau', arrive: '09:00', leave: '10:30', items: [] }],
+            },
+          ],
+        },
+      },
+      {
+        name: 'gap shorter than motorbike travel time (V3)',
+        rule: 'V3',
+        schedule: {
+          days: [
+            {
+              date: '2026-12-14',
+              stops: [
+                { placeId: 'banh-mi-anh', arrive: '08:00', leave: '09:00', items: [] },
+                { placeId: 'ca-phe-den', arrive: '09:05', leave: '10:00', items: [] },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        name: 'member over lowest cap (V4)',
+        rule: 'V4',
+        schedule: {
+          days: [
+            {
+              date: '2026-12-14',
+              stops: [
+                {
+                  placeId: 'nha-hang-sang',
+                  arrive: '11:00',
+                  leave: '12:30',
+                  items: [{ memberId: binh.account.id, itemId: 'nha-hang-sang-luxury' }],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        name: 'outdoor stop above 60% rain (V5)',
+        rule: 'V5',
+        schedule: {
+          days: [
+            {
+              date: '2026-12-14',
+              stops: [{ placeId: 'cong-vien-xanh', arrive: '10:00', leave: '11:00', items: [] }],
+            },
+          ],
+        },
+      },
+    ];
+
+    for (const c of cases) {
+      const res = await savePlan(app, an.token, draft.id, { schedule: c.schedule });
+      expectProblem(res, 'plan-invalid');
+      const errors = (res.body as { errors: { parameter: string; detail: string }[] }).errors;
+      expect(errors.length, c.name).toBeGreaterThan(0);
+      expect(
+        errors.some((e) => e.detail.includes(c.rule)),
+        c.name,
+      ).toBe(true);
+    }
+
+    // Outsider still cannot save.
+    expectProblem(await savePlan(app, chi.token, draft.id), 'plan-not-found');
+    // Unknown field in save body is 400 validation.
+    const badBody = await savePlan(app, an.token, draft.id, { extra: true });
+    expectProblem(badBody, 'validation');
+    expect(errorFields(badBody)).toEqual(['extra']);
+  });
+});
+
+// Keep TypeScript happy about unused import if any.
+export type { PlanAgent };

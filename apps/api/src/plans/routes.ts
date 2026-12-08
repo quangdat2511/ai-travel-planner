@@ -1,0 +1,685 @@
+import { createHash, randomUUID } from 'node:crypto';
+import express, { type Request, type Response, type Router } from 'express';
+import { z } from 'zod';
+import type { AccountRepository } from '../auth/accounts.js';
+import type { SessionStore } from '../auth/sessions.js';
+import type { Group, GroupRepository } from '../groups/repository.js';
+import {
+  characters,
+  jsonBodyLater,
+  objectBody,
+  readObjectBody,
+  requiredString,
+  sendInvalidBody,
+  unknownFields,
+} from '../http/body.js';
+import { type ParameterError, sendProblem } from '../http/problem.js';
+import { noStore, notAllowed, pathParam, requireCaller } from '../http/routing.js';
+import { cityInstant } from '../http/time.js';
+import { ID_PATTERN } from '../places/catalog.js';
+import type { PlanAgent } from './agent.js';
+import type { PlanCatalog } from './catalog.js';
+import { computeCost } from './cost.js';
+import type { Forecast } from './forecast.js';
+import type { PlanRecord, PlanRepository, Trip, TripRepository } from './repository.js';
+import { MAX_DAYS, parsePlan, type Plan } from './schedule.js';
+import { memberIdsOf, type SpendingLimits } from './spending.js';
+import { dayNumberOf } from './time.js';
+import { validatePlan } from './validator.js';
+
+export interface PlanRouteDeps {
+  trips: TripRepository;
+  plans: PlanRepository;
+  groups: GroupRepository;
+  accounts: AccountRepository;
+  sessions: SessionStore;
+  catalog: PlanCatalog;
+  agent: PlanAgent;
+  forecast: Forecast | null;
+  now: () => Date;
+  newId?: () => string;
+}
+
+const NO_GROUP = 'There is no group with this id that you are a member of.';
+const NO_TRIP = 'There is no trip with this id that you are a member of.';
+const NO_PLAN = 'There is no plan with this id.';
+const isoDateSchema = z.iso.date();
+
+/** Mounted at /v1/groups/:groupId/trips. */
+export function groupTripsRouter(deps: PlanRouteDeps): Router {
+  const router = express.Router({ mergeParams: true });
+  router.use(noStore);
+  router
+    .route('/')
+    .get((req, res) => listTrips(deps, req, res))
+    .post(jsonBodyLater, (req, res) => createTrip(deps, req, res))
+    .all(notAllowed('GET, HEAD, POST'));
+  return router;
+}
+
+/** Mounted at /v1/trips. */
+export function tripsRouter(deps: PlanRouteDeps): Router {
+  const router = express.Router();
+  router.use(noStore);
+  router
+    .route('/:tripId')
+    .get((req, res) => getTrip(deps, req, res))
+    .all(notAllowed('GET, HEAD'));
+  router
+    .route('/:tripId/plans')
+    .get((req, res) => listPlans(deps, req, res))
+    .post(jsonBodyLater, (req, res) => startPlan(deps, req, res))
+    .all(notAllowed('GET, HEAD, POST'));
+  return router;
+}
+
+/** Mounted at /v1/plans. */
+export function plansRouter(deps: PlanRouteDeps): Router {
+  const router = express.Router();
+  router.use(noStore);
+  router
+    .route('/:planId')
+    .get((req, res) => getPlan(deps, req, res))
+    .put(jsonBodyLater, (req, res) => editPlan(deps, req, res))
+    .all(notAllowed('GET, HEAD, PUT'));
+  router
+    .route('/:planId/confirm-places')
+    .post(jsonBodyLater, (req, res) => confirmPlaces(deps, req, res))
+    .all(notAllowed('POST'));
+  router
+    .route('/:planId/save')
+    .post(jsonBodyLater, (req, res) => savePlan(deps, req, res))
+    .all(notAllowed('POST'));
+  return router;
+}
+
+async function createTrip(deps: PlanRouteDeps, req: Request, res: Response): Promise<void> {
+  const caller = await requireCaller(req, res, deps.sessions, deps.now());
+  if (caller === null) return;
+  const group = await memberGroup(deps, caller.session.userId, pathParam(req, 'groupId'), res);
+  if (group === null) return;
+
+  const body = readObjectBody(req, res);
+  if (body === null) return;
+
+  const errors: ParameterError[] = [];
+  unknownFields(body, ['title', 'startDate', 'endDate'], errors);
+  const title = readTitle(body, errors);
+  const startDate = readDateField(body, 'startDate', errors);
+  const endDate = readDateField(body, 'endDate', errors);
+
+  if (startDate !== null && endDate !== null) {
+    const span = dayNumberOf(endDate) - dayNumberOf(startDate) + 1;
+    if (span < 1) {
+      errors.push({ parameter: 'endDate', detail: 'endDate must be on or after startDate.' });
+    } else if (span > MAX_DAYS) {
+      errors.push({ parameter: 'endDate', detail: `A trip may span at most ${MAX_DAYS} days.` });
+    }
+  }
+
+  if (errors.length > 0 || title === null || startDate === null || endDate === null) {
+    sendInvalidBody(res, errors);
+    return;
+  }
+
+  const trip = await deps.trips.create({
+    id: (deps.newId ?? randomUUID)(),
+    groupId: group.id,
+    title,
+    startDate,
+    endDate,
+    createdBy: caller.session.userId,
+    createdAt: deps.now(),
+  });
+  res.status(201).json(tripView(trip));
+}
+
+async function listTrips(deps: PlanRouteDeps, req: Request, res: Response): Promise<void> {
+  const caller = await requireCaller(req, res, deps.sessions, deps.now());
+  if (caller === null) return;
+  const group = await memberGroup(deps, caller.session.userId, pathParam(req, 'groupId'), res);
+  if (group === null) return;
+  const trips = await deps.trips.listByGroup(group.id);
+  res.json({ items: trips.map(tripView) });
+}
+
+async function getTrip(deps: PlanRouteDeps, req: Request, res: Response): Promise<void> {
+  const caller = await requireCaller(req, res, deps.sessions, deps.now());
+  if (caller === null) return;
+  const found = await memberTrip(deps, caller.session.userId, pathParam(req, 'tripId'), res);
+  if (found === null) return;
+  res.json(tripView(found.trip));
+}
+
+async function listPlans(deps: PlanRouteDeps, req: Request, res: Response): Promise<void> {
+  const caller = await requireCaller(req, res, deps.sessions, deps.now());
+  if (caller === null) return;
+  const found = await memberTrip(deps, caller.session.userId, pathParam(req, 'tripId'), res);
+  if (found === null) return;
+  const plans = await deps.plans.listVisibleForUser(found.trip.id, caller.session.userId);
+  res.json({ items: plans.map(planView) });
+}
+
+async function startPlan(deps: PlanRouteDeps, req: Request, res: Response): Promise<void> {
+  const caller = await requireCaller(req, res, deps.sessions, deps.now());
+  if (caller === null) return;
+  const found = await memberTrip(deps, caller.session.userId, pathParam(req, 'tripId'), res);
+  if (found === null) return;
+
+  const body = readOptionalObjectBody(req, res);
+  if (body === null) return;
+
+  const errors: ParameterError[] = [];
+  unknownFields(body, ['prompt'], errors);
+  const prompt = readOptionalPrompt(body, errors);
+  const idempotencyKey = readIdempotencyKey(req, errors);
+  if (errors.length > 0 || prompt === undefined) {
+    sendInvalidBody(res, errors);
+    return;
+  }
+
+  const requestHash = hashValue({ prompt });
+  if (idempotencyKey !== null) {
+    const existing = await deps.plans.findByIdempotencyKey(
+      found.trip.id,
+      caller.session.userId,
+      idempotencyKey,
+    );
+    if (existing !== null) {
+      if (existing.requestHash !== requestHash) {
+        sendProblem(
+          res,
+          'invalid-plan-state',
+          'Idempotency-Key was already used with a different request.',
+        );
+        return;
+      }
+      res.status(200).json(planView(existing));
+      return;
+    }
+  }
+
+  const memberInterests = await collectMemberInterests(deps, found.group);
+  const proposal = await deps.agent.proposePlaces({
+    trip: found.trip,
+    prompt,
+    memberInterests,
+    catalog: deps.catalog,
+  });
+
+  const plan = await deps.plans.create({
+    id: (deps.newId ?? randomUUID)(),
+    tripId: found.trip.id,
+    groupId: found.group.id,
+    createdBy: caller.session.userId,
+    prompt,
+    idempotencyKey,
+    requestHash,
+    proposedPlaces: proposal.places,
+    dayFrame: proposal.dayFrame,
+    warnings: proposal.warnings,
+    createdAt: deps.now(),
+  });
+  res.status(201).json(planView(plan));
+}
+
+async function getPlan(deps: PlanRouteDeps, req: Request, res: Response): Promise<void> {
+  const caller = await requireCaller(req, res, deps.sessions, deps.now());
+  if (caller === null) return;
+  const found = await visiblePlan(deps, caller.session.userId, pathParam(req, 'planId'), res);
+  if (found === null) return;
+  res.json(planView(found.plan));
+}
+
+async function confirmPlaces(deps: PlanRouteDeps, req: Request, res: Response): Promise<void> {
+  const caller = await requireCaller(req, res, deps.sessions, deps.now());
+  if (caller === null) return;
+  const found = await visiblePlan(deps, caller.session.userId, pathParam(req, 'planId'), res);
+  if (found === null) return;
+
+  if (found.plan.status === 'saved') {
+    sendProblem(res, 'invalid-plan-state', 'This plan has already been saved.');
+    return;
+  }
+
+  const body = readObjectBody(req, res);
+  if (body === null) return;
+
+  const errors: ParameterError[] = [];
+  unknownFields(body, ['pinnedPlaceIds', 'removedPlaceIds'], errors);
+  const proposedIds = new Set(found.plan.proposedPlaces.map((p) => p.placeId));
+  const pinned = readPlaceIdList(body, 'pinnedPlaceIds', proposedIds, errors);
+  const removed = readPlaceIdList(body, 'removedPlaceIds', proposedIds, errors);
+
+  if (pinned !== null && removed !== null) {
+    const pinnedSet = new Set(pinned);
+    for (const id of removed) {
+      if (pinnedSet.has(id)) {
+        errors.push({
+          parameter: 'removedPlaceIds',
+          detail: `Place ${id} cannot be both pinned and removed.`,
+        });
+      }
+    }
+    const removedSet = new Set(removed);
+    const remaining = found.plan.proposedPlaces.filter((p) => !removedSet.has(p.placeId));
+    if (remaining.length === 0) {
+      errors.push({
+        parameter: 'removedPlaceIds',
+        detail: 'At least one proposed place must remain.',
+      });
+    }
+  }
+
+  if (errors.length > 0 || pinned === null || removed === null) {
+    sendInvalidBody(res, errors);
+    return;
+  }
+
+  if (found.plan.status === 'draft') {
+    if (
+      sameIdSet(found.plan.pinnedPlaceIds, pinned) &&
+      sameIdSet(found.plan.removedPlaceIds, removed)
+    ) {
+      res.status(200).json(planView(found.plan));
+      return;
+    }
+    sendProblem(
+      res,
+      'invalid-plan-state',
+      'Places have already been confirmed with a different selection.',
+    );
+    return;
+  }
+
+  const removedSet = new Set(removed);
+  const keptPlaceIds = found.plan.proposedPlaces
+    .map((p) => p.placeId)
+    .filter((id) => !removedSet.has(id));
+  const spending = spendingFromGroup(found.group);
+  const built = await deps.agent.buildSchedule({
+    trip: found.trip,
+    prompt: found.plan.prompt,
+    keptPlaceIds,
+    pinnedPlaceIds: pinned,
+    removedPlaceIds: removed,
+    spending,
+    catalog: deps.catalog,
+    forecast: deps.forecast,
+  });
+
+  const costResult = computeCost(built.schedule, deps.catalog, spending);
+  const updated = await deps.plans.confirmPlaces(found.plan.id, {
+    pinnedPlaceIds: pinned,
+    removedPlaceIds: removed,
+    schedule: built.schedule,
+    cost: costResult.ok ? costResult.cost : null,
+    warnings: built.warnings,
+    updatedAt: deps.now(),
+  });
+  if (updated === null) throw new Error('confirmPlaces returned null');
+  res.status(200).json(planView(updated));
+}
+
+async function editPlan(deps: PlanRouteDeps, req: Request, res: Response): Promise<void> {
+  const caller = await requireCaller(req, res, deps.sessions, deps.now());
+  if (caller === null) return;
+  const found = await visiblePlan(deps, caller.session.userId, pathParam(req, 'planId'), res);
+  if (found === null) return;
+
+  if (found.plan.status !== 'draft') {
+    const msg =
+      found.plan.status === 'proposed'
+        ? 'Confirm proposed places before editing the schedule.'
+        : 'Saved plans cannot be edited.';
+    sendProblem(res, 'invalid-plan-state', msg);
+    return;
+  }
+
+  const body = readObjectBody(req, res);
+  if (body === null) return;
+
+  const errors: ParameterError[] = [];
+  unknownFields(body, ['schedule'], errors);
+  const schedule = readScheduleField(body, true, errors);
+  if (errors.length > 0 || schedule === null) {
+    sendInvalidBody(res, errors);
+    return;
+  }
+
+  const spending = spendingFromGroup(found.group);
+  const costResult = computeCost(schedule, deps.catalog, spending);
+  const updated = await deps.plans.editDraft(found.plan.id, {
+    schedule,
+    cost: costResult.ok ? costResult.cost : null,
+    updatedAt: deps.now(),
+  });
+  if (updated === null) throw new Error('editDraft returned null');
+  res.status(200).json(planView(updated));
+}
+
+async function savePlan(deps: PlanRouteDeps, req: Request, res: Response): Promise<void> {
+  const caller = await requireCaller(req, res, deps.sessions, deps.now());
+  if (caller === null) return;
+  const found = await visiblePlan(deps, caller.session.userId, pathParam(req, 'planId'), res);
+  if (found === null) return;
+
+  if (found.plan.status === 'proposed') {
+    sendProblem(res, 'invalid-plan-state', 'Confirm proposed places before saving.');
+    return;
+  }
+
+  const body = readOptionalObjectBody(req, res);
+  if (body === null) return;
+
+  const errors: ParameterError[] = [];
+  unknownFields(body, ['schedule'], errors);
+  const hasSchedule = 'schedule' in body;
+  const parsedSchedule = hasSchedule ? readScheduleField(body, true, errors) : found.plan.schedule;
+
+  if (found.plan.status === 'saved') {
+    if (errors.length > 0 || parsedSchedule === null) {
+      sendInvalidBody(res, errors);
+      return;
+    }
+    if (hasSchedule && hashValue(parsedSchedule) !== hashValue(found.plan.schedule)) {
+      sendProblem(
+        res,
+        'invalid-plan-state',
+        'This plan is already saved with a different schedule.',
+      );
+      return;
+    }
+    res.status(200).json(planView(found.plan));
+    return;
+  }
+
+  if (errors.length > 0 || parsedSchedule === null) {
+    sendInvalidBody(res, errors);
+    return;
+  }
+
+  const spending = spendingFromGroup(found.group);
+  const validation = validatePlan(parsedSchedule, {
+    catalog: deps.catalog,
+    spending,
+    forecast: deps.forecast,
+  });
+  if (!validation.ok) {
+    sendProblem(
+      res,
+      'plan-invalid',
+      `The schedule breaks ${validation.violations.length} rule(s).`,
+      validation.violations.map((v) => ({
+        parameter: v.path,
+        detail: `${v.rule}: ${v.message}`,
+      })),
+    );
+    return;
+  }
+
+  const costResult = computeCost(parsedSchedule, deps.catalog, spending);
+  if (!costResult.ok) {
+    throw new Error('computeCost failed after validatePlan passed');
+  }
+
+  const saved = await deps.plans.save(found.plan.id, {
+    schedule: parsedSchedule,
+    cost: costResult.cost,
+    savedAt: deps.now(),
+  });
+  if (saved === null) throw new Error('save returned null');
+  res.status(200).json(planView(saved));
+}
+
+async function memberGroup(
+  deps: PlanRouteDeps,
+  userId: string,
+  groupId: string,
+  res: Response,
+): Promise<Group | null> {
+  const group = await deps.groups.find(groupId);
+  if (group?.members.some((m) => m.userId === userId) !== true) {
+    sendProblem(res, 'group-not-found', NO_GROUP);
+    return null;
+  }
+  return group;
+}
+
+async function memberTrip(
+  deps: PlanRouteDeps,
+  userId: string,
+  tripId: string,
+  res: Response,
+): Promise<{ trip: Trip; group: Group } | null> {
+  const trip = await deps.trips.findById(tripId);
+  if (trip === null) {
+    sendProblem(res, 'trip-not-found', NO_TRIP);
+    return null;
+  }
+  const group = await deps.groups.find(trip.groupId);
+  if (group?.members.some((m) => m.userId === userId) !== true) {
+    sendProblem(res, 'trip-not-found', NO_TRIP);
+    return null;
+  }
+  return { trip, group };
+}
+
+async function visiblePlan(
+  deps: PlanRouteDeps,
+  userId: string,
+  planId: string,
+  res: Response,
+): Promise<{ plan: PlanRecord; trip: Trip; group: Group } | null> {
+  const plan = await deps.plans.findById(planId);
+  if (plan === null) {
+    sendProblem(res, 'plan-not-found', NO_PLAN);
+    return null;
+  }
+  const group = await deps.groups.find(plan.groupId);
+  if (group?.members.some((m) => m.userId === userId) !== true) {
+    sendProblem(res, 'plan-not-found', NO_PLAN);
+    return null;
+  }
+  // Drafts and proposed plans are strictly private to their creator before Save.
+  if (plan.status !== 'saved' && plan.createdBy !== userId) {
+    sendProblem(res, 'plan-not-found', NO_PLAN);
+    return null;
+  }
+  const trip = await deps.trips.findById(plan.tripId);
+  if (trip === null) {
+    sendProblem(res, 'plan-not-found', NO_PLAN);
+    return null;
+  }
+  return { plan, trip, group };
+}
+
+function readOptionalObjectBody(req: Request, res: Response): Record<string, unknown> | null {
+  if (req.body === undefined && (req as { bodyError?: unknown }).bodyError === undefined) {
+    return {};
+  }
+  return readObjectBody(req, res);
+}
+
+function readTitle(body: Record<string, unknown>, errors: ParameterError[]): string | null {
+  const raw = requiredString(body, 'title', errors);
+  if (raw === null) return null;
+  const trimmed = raw.trim();
+  const len = characters(trimmed);
+  if (len < 1 || len > 100) {
+    errors.push({ parameter: 'title', detail: 'Title must have 1 to 100 characters.' });
+    return null;
+  }
+  return trimmed;
+}
+
+function readDateField(
+  body: Record<string, unknown>,
+  field: string,
+  errors: ParameterError[],
+): string | null {
+  const raw = requiredString(body, field, errors);
+  if (raw === null) return null;
+  if (!isoDateSchema.safeParse(raw).success) {
+    errors.push({ parameter: field, detail: `${field} must be a valid YYYY-MM-DD date.` });
+    return null;
+  }
+  return raw;
+}
+
+function readOptionalPrompt(
+  body: Record<string, unknown>,
+  errors: ParameterError[],
+): string | null | undefined {
+  if (!('prompt' in body) || body.prompt === null) return null;
+  const raw = body.prompt;
+  if (typeof raw !== 'string') {
+    errors.push({ parameter: 'prompt', detail: 'prompt must be a string.' });
+    return undefined;
+  }
+  const trimmed = raw.trim();
+  const len = characters(trimmed);
+  if (len < 1 || len > 1000) {
+    errors.push({ parameter: 'prompt', detail: 'prompt must have 1 to 1000 characters.' });
+    return undefined;
+  }
+  return trimmed;
+}
+
+function readIdempotencyKey(req: Request, errors: ParameterError[]): string | null {
+  const raw = req.get('Idempotency-Key');
+  if (raw === undefined) return null;
+  if (!/^[\x21-\x7e]{1,128}$/.test(raw)) {
+    errors.push({
+      parameter: 'Idempotency-Key',
+      detail: 'Idempotency-Key must be 1 to 128 visible ASCII characters.',
+    });
+    return null;
+  }
+  return raw;
+}
+
+function readPlaceIdList(
+  body: Record<string, unknown>,
+  field: string,
+  allowedIds: ReadonlySet<string>,
+  errors: ParameterError[],
+): string[] | null {
+  if (!(field in body)) return [];
+  const raw = body[field];
+  if (!Array.isArray(raw)) {
+    errors.push({ parameter: field, detail: `${field} must be an array of place ids.` });
+    return null;
+  }
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string' || !ID_PATTERN.test(item)) {
+      errors.push({ parameter: field, detail: `${field} must contain valid place ids.` });
+      return null;
+    }
+    if (!allowedIds.has(item)) {
+      errors.push({ parameter: field, detail: `Place ${item} is not in proposedPlaces.` });
+      return null;
+    }
+    if (!seen.has(item)) {
+      seen.add(item);
+      result.push(item);
+    }
+  }
+  return result;
+}
+
+function readScheduleField(
+  body: Record<string, unknown>,
+  required: boolean,
+  errors: ParameterError[],
+): Plan | null {
+  const raw = body.schedule;
+  if (raw === undefined) {
+    if (required) {
+      errors.push({ parameter: 'schedule', detail: 'This field is required.' });
+    }
+    return null;
+  }
+  if (objectBody(raw) === null) {
+    errors.push({ parameter: 'schedule', detail: 'schedule must be an object.' });
+    return null;
+  }
+  const parsed = parsePlan(raw);
+  if (!parsed.ok) {
+    for (const issue of parsed.issues) {
+      errors.push({ parameter: `schedule.${issue.path}`, detail: issue.message });
+    }
+    return null;
+  }
+  return parsed.plan;
+}
+
+function spendingFromGroup(group: Group): SpendingLimits {
+  const capsVnd: Record<string, number | null> = {};
+  for (const member of group.members) {
+    capsVnd[member.userId] = member.spendingCapVnd;
+  }
+  // Ensure deterministic key order matching spending.ts.
+  const ordered: Record<string, number | null> = {};
+  const temp: SpendingLimits = { kind: 'group', totalVnd: group.budgetVnd, capsVnd };
+  for (const id of memberIdsOf(temp)) {
+    ordered[id] = capsVnd[id] ?? null;
+  }
+  return { kind: 'group', totalVnd: group.budgetVnd, capsVnd: ordered };
+}
+
+async function collectMemberInterests(deps: PlanRouteDeps, group: Group): Promise<string[]> {
+  const interests = new Set<string>();
+  for (const member of group.members) {
+    const account = await deps.accounts.findById(member.userId);
+    if (account !== null) {
+      for (const interest of account.interests) interests.add(interest);
+    }
+  }
+  return [...interests];
+}
+
+function sameIdSet(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  const setA = new Set(a);
+  return b.every((id) => setA.has(id));
+}
+
+function hashValue(value: unknown): string {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
+function tripView(trip: Trip) {
+  return {
+    id: trip.id,
+    groupId: trip.groupId,
+    title: trip.title,
+    startDate: trip.startDate,
+    endDate: trip.endDate,
+    createdBy: trip.createdBy,
+    createdAt: cityInstant(trip.createdAt),
+  };
+}
+
+function planView(plan: PlanRecord) {
+  return {
+    id: plan.id,
+    tripId: plan.tripId,
+    groupId: plan.groupId,
+    createdBy: plan.createdBy,
+    status: plan.status,
+    prompt: plan.prompt,
+    proposedPlaces: plan.proposedPlaces,
+    dayFrame: plan.dayFrame,
+    pinnedPlaceIds: plan.pinnedPlaceIds,
+    removedPlaceIds: plan.removedPlaceIds,
+    schedule: plan.schedule,
+    cost: plan.cost,
+    warnings: plan.warnings,
+    createdAt: cityInstant(plan.createdAt),
+    updatedAt: cityInstant(plan.updatedAt),
+    savedAt: plan.savedAt === null ? null : cityInstant(plan.savedAt),
+  };
+}
