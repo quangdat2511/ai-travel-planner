@@ -1,7 +1,19 @@
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
-import { type AuthSession, fetchCurrentSession, logoutSession } from '../api/auth.js';
-import { setUnauthenticatedHandler } from '../api/client.js';
-import { AuthContext, type AuthStatus } from './auth-context.js';
+import {
+  type AuthSession,
+  fetchCurrentSession,
+  logoutSession,
+  signInAccount,
+  signUpAccount,
+  updateMyInterests,
+} from '../api/auth.js';
+import { setAuthToken, setUnauthenticatedHandler } from '../api/client.js';
+import {
+  AuthContext,
+  type AuthStatus,
+  type SignInInput,
+  type SignUpInput,
+} from './auth-context.js';
 
 export type SessionLoader = (signal?: AbortSignal) => Promise<AuthSession | null>;
 
@@ -58,19 +70,44 @@ export function AuthProvider({ children, loadSession = fetchCurrentSession }: Au
     setStatus(result.session === null ? 'anonymous' : 'authenticated');
   }, [loadSession]);
 
+  const signIn = useCallback(async (input: SignInInput): Promise<AuthSession> => {
+    const result = await signInAccount(input);
+    setAuthToken(result.token);
+    setSession(result.account);
+    setStatus('authenticated');
+    return result.account;
+  }, []);
+
+  const signUp = useCallback(async (input: SignUpInput): Promise<AuthSession> => {
+    const result = await signUpAccount(input);
+    setAuthToken(result.token);
+    setSession(result.account);
+    setStatus('authenticated');
+    return result.account;
+  }, []);
+
+  const updateInterests = useCallback(async (interests: string[]): Promise<AuthSession> => {
+    const updated = await updateMyInterests(interests);
+    setSession(updated);
+    return updated;
+  }, []);
+
   const signOut = useCallback(async () => {
     try {
       await logoutSession();
     } catch {
       // Phiên ở máy khách vẫn bị xóa. Lỗi mạng không được thành unhandled rejection.
     } finally {
+      setAuthToken(null);
       setSession(null);
       setStatus('anonymous');
     }
   }, []);
 
   return (
-    <AuthContext.Provider value={{ status, session, refreshSession, signOut }}>
+    <AuthContext.Provider
+      value={{ status, session, refreshSession, signIn, signUp, updateInterests, signOut }}
+    >
       {children}
     </AuthContext.Provider>
   );

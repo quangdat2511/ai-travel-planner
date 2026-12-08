@@ -4,11 +4,18 @@ export const PROBLEM_TYPES = {
   validation: `${PROBLEM_TYPE_BASE}validation`,
   invalidCursor: `${PROBLEM_TYPE_BASE}invalid-cursor`,
   unauthenticated: `${PROBLEM_TYPE_BASE}unauthenticated`,
+  invalidCredentials: `${PROBLEM_TYPE_BASE}invalid-credentials`,
+  emailTaken: `${PROBLEM_TYPE_BASE}email-taken`,
   forbidden: `${PROBLEM_TYPE_BASE}forbidden`,
   groupNotFound: `${PROBLEM_TYPE_BASE}group-not-found`,
+  inviteNotFound: `${PROBLEM_TYPE_BASE}invite-not-found`,
   notFound: `${PROBLEM_TYPE_BASE}not-found`,
   methodNotAllowed: `${PROBLEM_TYPE_BASE}method-not-allowed`,
   internal: `${PROBLEM_TYPE_BASE}internal`,
+  tripNotFound: `${PROBLEM_TYPE_BASE}trip-not-found`,
+  planNotFound: `${PROBLEM_TYPE_BASE}plan-not-found`,
+  invalidPlanState: `${PROBLEM_TYPE_BASE}invalid-plan-state`,
+  planInvalid: `${PROBLEM_TYPE_BASE}plan-invalid`,
 } as const;
 
 export type KnownProblemKind = keyof typeof PROBLEM_TYPES;
@@ -97,4 +104,103 @@ export class ApiTransportError extends Error {
     this.name = 'ApiTransportError';
     this.status = status;
   }
+}
+
+export interface DescribedError {
+  kind: ProblemKind | 'transport';
+  title: string;
+  detail: string;
+  fieldErrors: Record<string, string[]>;
+  problemType?: string;
+}
+
+const PROBLEM_MESSAGES: Readonly<Record<KnownProblemKind, { title: string; detail: string }>> = {
+  validation: {
+    title: 'Dữ liệu không hợp lệ',
+    detail: 'Vui lòng kiểm tra lại các trường thông tin bên dưới.',
+  },
+  invalidCursor: {
+    title: 'Trang dữ liệu đã hết hạn',
+    detail: 'Con trỏ phân trang không còn hợp lệ. Đã tải lại từ trang đầu.',
+  },
+  unauthenticated: {
+    title: 'Cần đăng nhập',
+    detail: 'Phiên đăng nhập đã hết hạn hoặc bạn chưa đăng nhập.',
+  },
+  invalidCredentials: {
+    title: 'Sai email hoặc mật khẩu',
+    detail: 'Email hoặc mật khẩu không đúng. Vui lòng thử lại.',
+  },
+  emailTaken: {
+    title: 'Email đã được sử dụng',
+    detail: 'Đã có tài khoản dùng email này. Hãy đăng nhập hoặc dùng email khác.',
+  },
+  forbidden: {
+    title: 'Không có quyền thực hiện',
+    detail: 'Bạn không được phép thực hiện thao tác này.',
+  },
+  groupNotFound: {
+    title: 'Không tìm thấy nhóm',
+    detail: 'Nhóm không tồn tại hoặc bạn không phải thành viên của nhóm.',
+  },
+  inviteNotFound: {
+    title: 'Lời mời không hợp lệ',
+    detail: 'Liên kết mời không tồn tại hoặc đã hết hạn.',
+  },
+  notFound: {
+    title: 'Không tìm thấy',
+    detail: 'Nội dung bạn yêu cầu không tồn tại.',
+  },
+  methodNotAllowed: {
+    title: 'Phương thức không được hỗ trợ',
+    detail: 'Yêu cầu gửi sai phương thức tới máy chủ.',
+  },
+  internal: {
+    title: 'Lỗi máy chủ',
+    detail: 'Hệ thống đang gặp sự cố. Vui lòng thử lại sau.',
+  },
+  tripNotFound: {
+    title: 'Không tìm thấy chuyến đi',
+    detail: 'Chuyến đi không tồn tại hoặc bạn không có quyền truy cập.',
+  },
+  planNotFound: {
+    title: 'Không tìm thấy lịch trình',
+    detail: 'Lịch trình không tồn tại hoặc bạn không có quyền truy cập.',
+  },
+  invalidPlanState: {
+    title: 'Trạng thái lịch trình không hợp lệ',
+    detail: 'Không thể thực hiện thao tác này ở trạng thái hiện tại của lịch trình.',
+  },
+  planInvalid: {
+    title: 'Lịch trình vi phạm quy tắc',
+    detail: 'Lịch trình không đáp ứng các ràng buộc về giờ mở cửa, di chuyển hoặc ngân sách.',
+  },
+};
+
+/** Maps an API error strictly by its RFC 9457 `type` URI (never by `title` or `detail`). */
+export function describeApiError(error: unknown): DescribedError {
+  if (error instanceof ApiProblemError) {
+    const mapped = error.kind === 'unknown' ? null : PROBLEM_MESSAGES[error.kind];
+    return {
+      kind: error.kind,
+      title: mapped?.title ?? 'Lỗi từ máy chủ',
+      detail: mapped?.detail ?? error.problem.detail,
+      fieldErrors: error.getFieldErrors(),
+      problemType: error.problem.type,
+    };
+  }
+  if (error instanceof ApiTransportError) {
+    return {
+      kind: 'transport',
+      title: `Lỗi kết nối (${error.status})`,
+      detail: 'Không thể đọc phản hồi hợp lệ từ máy chủ.',
+      fieldErrors: {},
+    };
+  }
+  return {
+    kind: 'unknown',
+    title: 'Không thể kết nối',
+    detail: error instanceof Error ? error.message : 'Đã xảy ra lỗi không xác định.',
+    fieldErrors: {},
+  };
 }

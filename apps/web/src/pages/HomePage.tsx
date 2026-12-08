@@ -1,4 +1,12 @@
-export function HomePage() {
+export interface HomePageProps {
+  onNavigate?: (path: string) => void;
+}
+
+export function HomePage({ onNavigate }: HomePageProps) {
+  function go(path: string) {
+    onNavigate?.(path);
+  }
+
   return (
     <div className="home-page">
       <section className="hero">
@@ -15,6 +23,20 @@ export function HomePage() {
           <p>
             Lọc quán ăn, cà phê, bảo tàng, công viên theo quận, khung giờ mở cửa và mức chi tiêu.
           </p>
+          {onNavigate !== undefined && (
+            <div className="card-cta">
+              <a
+                href="/search"
+                className="btn-secondary"
+                onClick={(event) => {
+                  event.preventDefault();
+                  go('/search');
+                }}
+              >
+                Mở trang tìm kiếm
+              </a>
+            </div>
+          )}
         </article>
         <article id="groups" className="feature-card">
           <h2>Nhóm đi cùng</h2>
@@ -22,13 +44,40 @@ export function HomePage() {
             Chia sẻ danh sách địa điểm muốn đi, tránh trùng quán đã ghé và giữ riêng tư thông tin cá
             nhân.
           </p>
+          {onNavigate !== undefined && (
+            <div className="card-cta">
+              <a
+                href="/groups"
+                className="btn-secondary"
+                onClick={(event) => {
+                  event.preventDefault();
+                  go('/groups');
+                }}
+              >
+                Quản lý nhóm
+              </a>
+            </div>
+          )}
         </article>
         <article id="planner" className="feature-card">
-          <h2>Lịch trình &amp; Ngân sách</h2>
+          <h2>Hồ sơ &amp; Sở thích</h2>
           <p>
-            Xếp lịch theo ngày, di chuyển hợp lý và kiểm tra tổng chi phí bằng VND trước khi xác
-            nhận.
+            Đăng ký tài khoản, lưu sở thích cá nhân và sẵn sàng cho việc lập lịch trình cuối tuần.
           </p>
+          {onNavigate !== undefined && (
+            <div className="card-cta">
+              <a
+                href="/account"
+                className="btn-secondary"
+                onClick={(event) => {
+                  event.preventDefault();
+                  go('/account');
+                }}
+              >
+                Tài khoản &amp; Sở thích
+              </a>
+            </div>
+          )}
         </article>
       </section>
     </div>
