@@ -6,7 +6,7 @@ import type { PlanAgent } from '../../src/plans/agent.js';
 import { makeTestApp } from '../support/app.js';
 import { AN, BINH, errorFields, signedUp } from '../support/auth-contract.js';
 import { expectProblem } from '../support/contract.js';
-import { CHI, createGroup, putSpendingCap, world } from '../support/groups-contract.js';
+import { CHI, createGroup, world } from '../support/groups-contract.js';
 import {
   confirmPlaces,
   createTrip,
@@ -39,7 +39,8 @@ describe('5.1-5.3 Trips', () => {
 
     const listed = await listTrips(app, binh.token, group.id);
     expect(listed.status).toBe(200);
-    expect(listed.body.items).toEqual([trip]);
+    const items = (listed.body as { items: unknown[] }).items;
+    expect(items).toEqual([trip]);
 
     expect(expectTrip(await getTrip(app, binh.token, trip.id))).toEqual(trip);
 
@@ -130,8 +131,8 @@ describe('5.4-5.7 Two-step confirmation and privacy before Save', () => {
       'plan-not-found',
     );
 
-    const pinnedId = proposed.proposedPlaces[0]!.placeId;
-    const removedId = proposed.proposedPlaces[1]!.placeId;
+    const pinnedId = proposed.proposedPlaces[0]?.placeId ?? '';
+    const removedId = proposed.proposedPlaces[1]?.placeId ?? '';
     const draft = expectPlan(
       await confirmPlaces(app, an.token, proposed.id, {
         pinnedPlaceIds: [pinnedId],
@@ -172,8 +173,8 @@ describe('5.4-5.7 Two-step confirmation and privacy before Save', () => {
     const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
     const proposed = expectPlan(await startPlan(app, an.token, trip.id, {}), 201);
 
-    const pinnedId = proposed.proposedPlaces[2]!.placeId;
-    const removedId = proposed.proposedPlaces[0]!.placeId;
+    const pinnedId = proposed.proposedPlaces[2]?.placeId ?? '';
+    const removedId = proposed.proposedPlaces[0]?.placeId ?? '';
     const draft = expectPlan(
       await confirmPlaces(app, an.token, proposed.id, {
         pinnedPlaceIds: [pinnedId],
@@ -181,7 +182,9 @@ describe('5.4-5.7 Two-step confirmation and privacy before Save', () => {
       }),
     );
 
-    const scheduledPlaces = draft.schedule!.days.flatMap((d) => d.stops.map((s) => s.placeId));
+    const scheduledPlaces = (draft.schedule?.days ?? []).flatMap((d) =>
+      d.stops.map((s) => s.placeId),
+    );
     expect(scheduledPlaces).toContain(pinnedId);
     expect(scheduledPlaces).not.toContain(removedId);
   });
@@ -191,7 +194,7 @@ describe('5.4-5.7 Two-step confirmation and privacy before Save', () => {
     const { an, group } = await world(app);
     const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
     const proposed = expectPlan(await startPlan(app, an.token, trip.id, {}), 201);
-    const id0 = proposed.proposedPlaces[0]!.placeId;
+    const id0 = proposed.proposedPlaces[0]?.placeId ?? '';
 
     const overlap = await confirmPlaces(app, an.token, proposed.id, {
       pinnedPlaceIds: [id0],
@@ -270,16 +273,23 @@ describe('5.8-5.9 Manual edit, idempotent Save, and validator V1-V5 at Save', ()
       name: 'Budget Group',
       budgetVnd: 500_000,
     });
-    const groupId = createdGroup.body.id as string;
+    const groupId = (createdGroup.body as { id: string }).id;
     const invite = await request(app)
       .post(`/v1/groups/${groupId}/invites`)
       .set('Authorization', `Bearer ${an.token}`);
+    const inviteToken = (invite.body as { token: string }).token;
     await request(app)
-      .post(`/v1/invites/${invite.body.token as string}/accept`)
+      .post(`/v1/invites/${inviteToken}/accept`)
       .set('Authorization', `Bearer ${binh.token}`);
     // An sets lowest cap = 50,000 VND; Binh sets 200,000 VND.
-    await putSpendingCap(app, an.token, groupId, an.account.id, 50_000);
-    await putSpendingCap(app, binh.token, groupId, binh.account.id, 200_000);
+    await request(app)
+      .put(`/v1/groups/${groupId}/members/${an.account.id}/spending-cap`)
+      .set('Authorization', `Bearer ${an.token}`)
+      .send({ spendingCapVnd: 50_000 });
+    await request(app)
+      .put(`/v1/groups/${groupId}/members/${binh.account.id}/spending-cap`)
+      .set('Authorization', `Bearer ${binh.token}`)
+      .send({ spendingCapVnd: 200_000 });
 
     const trip = expectTrip(
       await createTrip(app, an.token, groupId, {
@@ -294,7 +304,7 @@ describe('5.8-5.9 Manual edit, idempotent Save, and validator V1-V5 at Save', ()
       await confirmPlaces(app, an.token, proposed.id, { pinnedPlaceIds: [], removedPlaceIds: [] }),
     );
 
-    const cases: Array<{ name: string; rule: string; schedule: unknown }> = [
+    const cases: { name: string; rule: string; schedule: unknown }[] = [
       {
         name: 'invented place (V1)',
         rule: 'V1',
@@ -389,7 +399,7 @@ describe('5.8-5.9 Manual edit, idempotent Save, and validator V1-V5 at Save', ()
     for (const c of cases) {
       const res = await savePlan(app, an.token, draft.id, { schedule: c.schedule });
       expectProblem(res, 'plan-invalid');
-      const errors = res.body.errors as Array<{ parameter: string; detail: string }>;
+      const errors = (res.body as { errors: { parameter: string; detail: string }[] }).errors;
       expect(errors.length, c.name).toBeGreaterThan(0);
       expect(
         errors.some((e) => e.detail.includes(c.rule)),

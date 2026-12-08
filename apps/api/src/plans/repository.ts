@@ -1,0 +1,473 @@
+import type { Db } from '../db/db.js';
+import type { ProposedPlace } from './agent.js';
+import type { CostBreakdown } from './cost.js';
+import type { Plan } from './schedule.js';
+
+export type PlanStatus = 'proposed' | 'draft' | 'saved';
+
+export interface Trip {
+  id: string;
+  groupId: string;
+  title: string;
+  startDate: string;
+  endDate: string;
+  createdBy: string;
+  createdAt: Date;
+}
+
+export interface CreateTripInput {
+  id: string;
+  groupId: string;
+  title: string;
+  startDate: string;
+  endDate: string;
+  createdBy: string;
+  createdAt: Date;
+}
+
+export interface PlanRecord {
+  id: string;
+  tripId: string;
+  groupId: string;
+  createdBy: string;
+  status: PlanStatus;
+  prompt: string | null;
+  idempotencyKey: string | null;
+  requestHash: string | null;
+  proposedPlaces: readonly ProposedPlace[];
+  dayFrame: string | null;
+  pinnedPlaceIds: readonly string[];
+  removedPlaceIds: readonly string[];
+  schedule: Plan | null;
+  cost: CostBreakdown | null;
+  warnings: readonly string[];
+  createdAt: Date;
+  updatedAt: Date;
+  savedAt: Date | null;
+}
+
+export interface CreatePlanInput {
+  id: string;
+  tripId: string;
+  groupId: string;
+  createdBy: string;
+  prompt: string | null;
+  idempotencyKey: string | null;
+  requestHash: string | null;
+  proposedPlaces: readonly ProposedPlace[];
+  dayFrame: string | null;
+  warnings: readonly string[];
+  createdAt: Date;
+}
+
+export interface ConfirmPlacesUpdate {
+  pinnedPlaceIds: readonly string[];
+  removedPlaceIds: readonly string[];
+  schedule: Plan;
+  cost: CostBreakdown | null;
+  warnings: readonly string[];
+  updatedAt: Date;
+}
+
+export interface EditDraftUpdate {
+  schedule: Plan;
+  cost: CostBreakdown | null;
+  updatedAt: Date;
+}
+
+export interface SavePlanUpdate {
+  schedule: Plan;
+  cost: CostBreakdown;
+  savedAt: Date;
+}
+
+export interface TripRepository {
+  create(input: CreateTripInput): Promise<Trip>;
+  findById(id: string): Promise<Trip | null>;
+  listByGroup(groupId: string): Promise<Trip[]>;
+}
+
+export interface PlanRepository {
+  create(input: CreatePlanInput): Promise<PlanRecord>;
+  findById(id: string): Promise<PlanRecord | null>;
+  findByIdempotencyKey(
+    tripId: string,
+    createdBy: string,
+    idempotencyKey: string,
+  ): Promise<PlanRecord | null>;
+  listVisibleForUser(tripId: string, userId: string): Promise<PlanRecord[]>;
+  confirmPlaces(id: string, update: ConfirmPlacesUpdate): Promise<PlanRecord | null>;
+  editDraft(id: string, update: EditDraftUpdate): Promise<PlanRecord | null>;
+  save(id: string, update: SavePlanUpdate): Promise<PlanRecord | null>;
+}
+
+export class InMemoryTripRepository implements TripRepository {
+  private readonly trips = new Map<string, Trip>();
+
+  create(input: CreateTripInput): Promise<Trip> {
+    const trip: Trip = { ...input, createdAt: new Date(input.createdAt) };
+    this.trips.set(trip.id, trip);
+    return Promise.resolve({ ...trip, createdAt: new Date(trip.createdAt) });
+  }
+
+  findById(id: string): Promise<Trip | null> {
+    const trip = this.trips.get(id);
+    return Promise.resolve(
+      trip === undefined ? null : { ...trip, createdAt: new Date(trip.createdAt) },
+    );
+  }
+
+  listByGroup(groupId: string): Promise<Trip[]> {
+    return Promise.resolve(
+      [...this.trips.values()]
+        .filter((t) => t.groupId === groupId)
+        .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+        .map((t) => ({ ...t, createdAt: new Date(t.createdAt) })),
+    );
+  }
+}
+
+export class InMemoryPlanRepository implements PlanRepository {
+  private readonly plans = new Map<string, PlanRecord>();
+
+  create(input: CreatePlanInput): Promise<PlanRecord> {
+    const record: PlanRecord = {
+      id: input.id,
+      tripId: input.tripId,
+      groupId: input.groupId,
+      createdBy: input.createdBy,
+      status: 'proposed',
+      prompt: input.prompt,
+      idempotencyKey: input.idempotencyKey,
+      requestHash: input.requestHash,
+      proposedPlaces: [...input.proposedPlaces],
+      dayFrame: input.dayFrame,
+      pinnedPlaceIds: [],
+      removedPlaceIds: [],
+      schedule: null,
+      cost: null,
+      warnings: [...input.warnings],
+      createdAt: new Date(input.createdAt),
+      updatedAt: new Date(input.createdAt),
+      savedAt: null,
+    };
+    this.plans.set(record.id, record);
+    return Promise.resolve(clonePlan(record));
+  }
+
+  findById(id: string): Promise<PlanRecord | null> {
+    const plan = this.plans.get(id);
+    return Promise.resolve(plan === undefined ? null : clonePlan(plan));
+  }
+
+  findByIdempotencyKey(
+    tripId: string,
+    createdBy: string,
+    idempotencyKey: string,
+  ): Promise<PlanRecord | null> {
+    for (const plan of this.plans.values()) {
+      if (
+        plan.tripId === tripId &&
+        plan.createdBy === createdBy &&
+        plan.idempotencyKey === idempotencyKey
+      ) {
+        return Promise.resolve(clonePlan(plan));
+      }
+    }
+    return Promise.resolve(null);
+  }
+
+  listVisibleForUser(tripId: string, userId: string): Promise<PlanRecord[]> {
+    return Promise.resolve(
+      [...this.plans.values()]
+        .filter((p) => p.tripId === tripId && (p.status === 'saved' || p.createdBy === userId))
+        .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+        .map(clonePlan),
+    );
+  }
+
+  confirmPlaces(id: string, update: ConfirmPlacesUpdate): Promise<PlanRecord | null> {
+    const plan = this.plans.get(id);
+    if (plan === undefined) return Promise.resolve(null);
+    plan.status = 'draft';
+    plan.pinnedPlaceIds = [...update.pinnedPlaceIds];
+    plan.removedPlaceIds = [...update.removedPlaceIds];
+    plan.schedule = structuredClone(update.schedule);
+    plan.cost = update.cost === null ? null : structuredClone(update.cost);
+    plan.warnings = [...update.warnings];
+    plan.updatedAt = new Date(update.updatedAt);
+    return Promise.resolve(clonePlan(plan));
+  }
+
+  editDraft(id: string, update: EditDraftUpdate): Promise<PlanRecord | null> {
+    const plan = this.plans.get(id);
+    if (plan === undefined) return Promise.resolve(null);
+    plan.schedule = structuredClone(update.schedule);
+    plan.cost = update.cost === null ? null : structuredClone(update.cost);
+    plan.updatedAt = new Date(update.updatedAt);
+    return Promise.resolve(clonePlan(plan));
+  }
+
+  save(id: string, update: SavePlanUpdate): Promise<PlanRecord | null> {
+    const plan = this.plans.get(id);
+    if (plan === undefined) return Promise.resolve(null);
+    plan.status = 'saved';
+    plan.schedule = structuredClone(update.schedule);
+    plan.cost = structuredClone(update.cost);
+    plan.warnings = [];
+    plan.updatedAt = new Date(update.savedAt);
+    plan.savedAt = new Date(update.savedAt);
+    return Promise.resolve(clonePlan(plan));
+  }
+}
+
+function clonePlan(plan: PlanRecord): PlanRecord {
+  return {
+    ...plan,
+    proposedPlaces: plan.proposedPlaces.map((p) => ({ ...p })),
+    pinnedPlaceIds: [...plan.pinnedPlaceIds],
+    removedPlaceIds: [...plan.removedPlaceIds],
+    schedule: plan.schedule === null ? null : structuredClone(plan.schedule),
+    cost: plan.cost === null ? null : structuredClone(plan.cost),
+    warnings: [...plan.warnings],
+    createdAt: new Date(plan.createdAt),
+    updatedAt: new Date(plan.updatedAt),
+    savedAt: plan.savedAt === null ? null : new Date(plan.savedAt),
+  };
+}
+
+interface TripRow {
+  id: string;
+  group_id: string;
+  title: string;
+  start_date: string;
+  end_date: string;
+  created_by: string;
+  created_at: Date;
+}
+
+interface PlanRow {
+  id: string;
+  trip_id: string;
+  group_id: string;
+  created_by: string;
+  status: PlanStatus;
+  prompt: string | null;
+  idempotency_key: string | null;
+  request_hash: string | null;
+  proposed_places: ProposedPlace[] | string;
+  day_frame: string | null;
+  pinned_place_ids: string[];
+  removed_place_ids: string[];
+  schedule: Plan | string | null;
+  cost: CostBreakdown | string | null;
+  warnings: string[];
+  created_at: Date;
+  updated_at: Date;
+  saved_at: Date | null;
+}
+
+const PLAN_COLUMNS = `id, trip_id, group_id, created_by, status, prompt, idempotency_key, request_hash,
+  proposed_places, day_frame, pinned_place_ids, removed_place_ids, schedule, cost, warnings,
+  created_at, updated_at, saved_at`;
+
+export class PostgresTripRepository implements TripRepository {
+  constructor(private readonly db: Db) {}
+
+  async create(input: CreateTripInput): Promise<Trip> {
+    const rows = await this.db.query<TripRow>(
+      `INSERT INTO trips (id, group_id, title, start_date, end_date, created_by, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       RETURNING id, group_id, title, start_date, end_date, created_by, created_at`,
+      [
+        input.id,
+        input.groupId,
+        input.title,
+        input.startDate,
+        input.endDate,
+        input.createdBy,
+        input.createdAt,
+      ],
+    );
+    const row = rows[0];
+    if (row === undefined) throw new Error('INSERT INTO trips returned no row');
+    return toTrip(row);
+  }
+
+  async findById(id: string): Promise<Trip | null> {
+    const rows = await this.db.query<TripRow>(
+      `SELECT id, group_id, title, start_date, end_date, created_by, created_at
+       FROM trips WHERE id = $1`,
+      [id],
+    );
+    return rows[0] === undefined ? null : toTrip(rows[0]);
+  }
+
+  async listByGroup(groupId: string): Promise<Trip[]> {
+    const rows = await this.db.query<TripRow>(
+      `SELECT id, group_id, title, start_date, end_date, created_by, created_at
+       FROM trips WHERE group_id = $1 ORDER BY created_at ASC`,
+      [groupId],
+    );
+    return rows.map(toTrip);
+  }
+}
+
+export class PostgresPlanRepository implements PlanRepository {
+  constructor(private readonly db: Db) {}
+
+  async create(input: CreatePlanInput): Promise<PlanRecord> {
+    const rows = await this.db.query<PlanRow>(
+      `INSERT INTO plans (
+         id, trip_id, group_id, created_by, status, prompt, idempotency_key, request_hash,
+         proposed_places, day_frame, warnings, created_at, updated_at
+       )
+       VALUES ($1, $2, $3, $4, 'proposed', $5, $6, $7, $8::jsonb, $9, $10, $11, $11)
+       RETURNING ${PLAN_COLUMNS}`,
+      [
+        input.id,
+        input.tripId,
+        input.groupId,
+        input.createdBy,
+        input.prompt,
+        input.idempotencyKey,
+        input.requestHash,
+        JSON.stringify(input.proposedPlaces),
+        input.dayFrame,
+        input.warnings,
+        input.createdAt,
+      ],
+    );
+    const row = rows[0];
+    if (row === undefined) throw new Error('INSERT INTO plans returned no row');
+    return toPlanRecord(row);
+  }
+
+  async findById(id: string): Promise<PlanRecord | null> {
+    const rows = await this.db.query<PlanRow>(`SELECT ${PLAN_COLUMNS} FROM plans WHERE id = $1`, [
+      id,
+    ]);
+    return rows[0] === undefined ? null : toPlanRecord(rows[0]);
+  }
+
+  async findByIdempotencyKey(
+    tripId: string,
+    createdBy: string,
+    idempotencyKey: string,
+  ): Promise<PlanRecord | null> {
+    const rows = await this.db.query<PlanRow>(
+      `SELECT ${PLAN_COLUMNS} FROM plans
+       WHERE trip_id = $1 AND created_by = $2 AND idempotency_key = $3`,
+      [tripId, createdBy, idempotencyKey],
+    );
+    return rows[0] === undefined ? null : toPlanRecord(rows[0]);
+  }
+
+  async listVisibleForUser(tripId: string, userId: string): Promise<PlanRecord[]> {
+    const rows = await this.db.query<PlanRow>(
+      `SELECT ${PLAN_COLUMNS} FROM plans
+       WHERE trip_id = $1 AND (status = 'saved' OR created_by = $2)
+       ORDER BY created_at ASC`,
+      [tripId, userId],
+    );
+    return rows.map(toPlanRecord);
+  }
+
+  async confirmPlaces(id: string, update: ConfirmPlacesUpdate): Promise<PlanRecord | null> {
+    const rows = await this.db.query<PlanRow>(
+      `UPDATE plans
+       SET status = 'draft',
+           pinned_place_ids = $2,
+           removed_place_ids = $3,
+           schedule = $4::jsonb,
+           cost = $5::jsonb,
+           warnings = $6,
+           updated_at = $7
+       WHERE id = $1
+       RETURNING ${PLAN_COLUMNS}`,
+      [
+        id,
+        update.pinnedPlaceIds,
+        update.removedPlaceIds,
+        JSON.stringify(update.schedule),
+        update.cost === null ? null : JSON.stringify(update.cost),
+        update.warnings,
+        update.updatedAt,
+      ],
+    );
+    return rows[0] === undefined ? null : toPlanRecord(rows[0]);
+  }
+
+  async editDraft(id: string, update: EditDraftUpdate): Promise<PlanRecord | null> {
+    const rows = await this.db.query<PlanRow>(
+      `UPDATE plans
+       SET schedule = $2::jsonb,
+           cost = $3::jsonb,
+           updated_at = $4
+       WHERE id = $1
+       RETURNING ${PLAN_COLUMNS}`,
+      [
+        id,
+        JSON.stringify(update.schedule),
+        update.cost === null ? null : JSON.stringify(update.cost),
+        update.updatedAt,
+      ],
+    );
+    return rows[0] === undefined ? null : toPlanRecord(rows[0]);
+  }
+
+  async save(id: string, update: SavePlanUpdate): Promise<PlanRecord | null> {
+    const rows = await this.db.query<PlanRow>(
+      `UPDATE plans
+       SET status = 'saved',
+           schedule = $2::jsonb,
+           cost = $3::jsonb,
+           warnings = '{}',
+           updated_at = $4,
+           saved_at = $4
+       WHERE id = $1
+       RETURNING ${PLAN_COLUMNS}`,
+      [id, JSON.stringify(update.schedule), JSON.stringify(update.cost), update.savedAt],
+    );
+    return rows[0] === undefined ? null : toPlanRecord(rows[0]);
+  }
+}
+
+function toTrip(row: TripRow): Trip {
+  return {
+    id: row.id,
+    groupId: row.group_id,
+    title: row.title,
+    startDate: row.start_date,
+    endDate: row.end_date,
+    createdBy: row.created_by,
+    createdAt: new Date(row.created_at),
+  };
+}
+
+function parseJson<T>(value: T | string): T {
+  return typeof value === 'string' ? (JSON.parse(value) as T) : value;
+}
+
+function toPlanRecord(row: PlanRow): PlanRecord {
+  return {
+    id: row.id,
+    tripId: row.trip_id,
+    groupId: row.group_id,
+    createdBy: row.created_by,
+    status: row.status,
+    prompt: row.prompt,
+    idempotencyKey: row.idempotency_key,
+    requestHash: row.request_hash,
+    proposedPlaces: parseJson(row.proposed_places),
+    dayFrame: row.day_frame,
+    pinnedPlaceIds: [...row.pinned_place_ids],
+    removedPlaceIds: [...row.removed_place_ids],
+    schedule: row.schedule === null ? null : parseJson(row.schedule),
+    cost: row.cost === null ? null : parseJson(row.cost),
+    warnings: [...row.warnings],
+    createdAt: new Date(row.created_at),
+    updatedAt: new Date(row.updated_at),
+    savedAt: row.saved_at === null ? null : new Date(row.saved_at),
+  };
+}

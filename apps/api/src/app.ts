@@ -10,6 +10,16 @@ import { groupsRouter, invitesRouter } from './groups/routes.js';
 import { INTERNAL_DETAIL, sendProblem } from './http/problem.js';
 import type { PlaceRepository } from './places/repository.js';
 import { placesRouter } from './places/routes.js';
+import { FakePlanAgent, type PlanAgent } from './plans/agent.js';
+import type { PlanCatalog } from './plans/catalog.js';
+import type { Forecast } from './plans/forecast.js';
+import {
+  InMemoryPlanRepository,
+  InMemoryTripRepository,
+  type PlanRepository,
+  type TripRepository,
+} from './plans/repository.js';
+import { groupTripsRouter, plansRouter, tripsRouter } from './plans/routes.js';
 import type { UserPlaceRepository } from './users/user-places.js';
 
 export interface Logger {
@@ -25,6 +35,11 @@ export interface AppDeps {
   passwords: PasswordHasher;
   /** Signs paging cursors. At least 32 characters. */
   cursorSecret: string;
+  trips?: TripRepository;
+  plans?: PlanRepository;
+  planCatalog?: PlanCatalog;
+  planAgent?: PlanAgent;
+  forecast?: Forecast | null;
   /** Optional directory containing the built web static bundle (`apps/web/dist`). */
   webDistDir?: string;
   now?: () => Date;
@@ -58,6 +73,24 @@ export function createApp(deps: AppDeps): Express {
   };
   v1.use('/groups', groupsRouter(groups));
   v1.use('/invites', invitesRouter(groups));
+  const planDeps = {
+    trips: deps.trips ?? new InMemoryTripRepository(),
+    plans: deps.plans ?? new InMemoryPlanRepository(),
+    groups: deps.groups,
+    accounts: deps.accounts,
+    sessions: deps.sessions,
+    catalog: deps.planCatalog ?? {
+      place: () => undefined,
+      menuItem: () => undefined,
+      travelTime: () => null,
+    },
+    agent: deps.planAgent ?? new FakePlanAgent(deps.places),
+    forecast: deps.forecast ?? null,
+    now,
+  };
+  v1.use('/groups/:groupId/trips', groupTripsRouter(planDeps));
+  v1.use('/trips', tripsRouter(planDeps));
+  v1.use('/plans', plansRouter(planDeps));
   v1.use(
     placesRouter({
       places: deps.places,

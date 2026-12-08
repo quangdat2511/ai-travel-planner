@@ -240,7 +240,7 @@ export function expectProblem(res: Response, slug: Slug): ProblemBody {
   expect(body.type).toBe(PROBLEM_BASE + slug);
   expect(body.title).toBe(title);
   expect(body.status).toBe(status);
-  if (slug === 'validation') expect(body.errors).toBeDefined();
+  if (slug === 'validation' || slug === 'plan-invalid') expect(body.errors).toBeDefined();
   else expect(body).not.toHaveProperty('errors');
   return body;
 }

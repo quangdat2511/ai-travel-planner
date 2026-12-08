@@ -10,6 +10,13 @@ import { assertMigrated, readMigrations } from './db/migrate.js';
 import { connectPostgres } from './db/postgres.js';
 import { InMemoryGroupRepository, PostgresGroupRepository } from './groups/repository.js';
 import { InMemoryPlaceRepository } from './places/repository.js';
+import { catalogOf } from './plans/catalog.js';
+import {
+  InMemoryPlanRepository,
+  InMemoryTripRepository,
+  PostgresPlanRepository,
+  PostgresTripRepository,
+} from './plans/repository.js';
 import { InMemoryUserPlaceRepository, PostgresUserPlaceRepository } from './users/user-places.js';
 
 const config = loadConfig();
@@ -26,15 +33,20 @@ if (db !== null) await assertMigrated(db, await readMigrations());
 
 const app = createApp({
   places: new InMemoryPlaceRepository(dataset.places),
+  planCatalog: catalogOf(dataset),
   ...(db === null
     ? {
         groups: new InMemoryGroupRepository(),
+        trips: new InMemoryTripRepository(),
+        plans: new InMemoryPlanRepository(),
         userPlaces: new InMemoryUserPlaceRepository(),
         sessions: new InMemorySessionStore(),
         accounts: new InMemoryAccountRepository(),
       }
     : {
         groups: new PostgresGroupRepository(db),
+        trips: new PostgresTripRepository(db),
+        plans: new PostgresPlanRepository(db),
         userPlaces: new PostgresUserPlaceRepository(db),
         sessions: new PostgresSessionStore(db),
         accounts: new PostgresAccountRepository(db),

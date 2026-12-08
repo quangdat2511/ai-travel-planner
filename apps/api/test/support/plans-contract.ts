@@ -3,7 +3,12 @@ import type { Express } from 'express';
 import request, { type Response } from 'supertest';
 import { expect } from 'vitest';
 import { z } from 'zod';
-import { cityInstantSchema, expectNoStore } from './contract.js';
+
+const INSTANT = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+07:00$/);
+
+function expectNoStore(res: Response): void {
+  expect(res.headers['cache-control']).toBe('no-store');
+}
 
 export const tripShape = z
   .object({
@@ -13,7 +18,7 @@ export const tripShape = z
     startDate: z.iso.date(),
     endDate: z.iso.date(),
     createdBy: z.string().regex(/^[a-z0-9-]{1,64}$/),
-    createdAt: cityInstantSchema,
+    createdAt: INSTANT,
   })
   .strict();
 
@@ -81,9 +86,9 @@ export const planShape = z
       .nullable(),
     cost: costBreakdownShape.nullable(),
     warnings: z.array(z.string()),
-    createdAt: cityInstantSchema,
-    updatedAt: cityInstantSchema,
-    savedAt: cityInstantSchema.nullable(),
+    createdAt: INSTANT,
+    updatedAt: INSTANT,
+    savedAt: INSTANT.nullable(),
   })
   .strict();
 
