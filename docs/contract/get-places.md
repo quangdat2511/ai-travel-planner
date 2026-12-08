@@ -370,6 +370,19 @@ Vary: Authorization
 29 Nov 2026 is a Sunday. At 01:30 the street is still open from its Saturday interval, which ends
 at 02:00. The caller is anonymous, so the place has no `me` block.
 
+### 4.8 `GET /v1/places/{placeId}`
+
+Returns one place by its `id`, together with its menu items.
+
+- `200` with the Place object (section 3), plus `menu`: an array of menu items in dataset order.
+  Each item has `itemId` (string), `name` (string), `kind` (`ticket`, `food`, `drink` or
+  `service`), and `priceVnd` (integer, 0 or more).
+- If the `Authorization` header is present and not valid, `401 unauthenticated`.
+- If the place has `status` `incomplete` and the caller is not an `admin`, `403 forbidden`.
+- If no place has `placeId`, `404 not-found`.
+- Any method other than `GET` or `HEAD` gets `405 method-not-allowed` with `Allow: GET, HEAD`.
+- Response headers `Cache-Control` and `Vary` follow section 4.1, rule 5.
+
 ## 5. Versions and changes
 
 - Within `/v1`, only additive changes are made: a new optional query parameter, a new response
@@ -396,6 +409,7 @@ at 02:00. The caller is anonymous, so the place has no `me` block.
 | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 24 Nov 2026 | Version 1, for PA#2. The server read a fictional sample of places                                                                                                                                                                                                                                                                                                    |
 | 5 Dec 2026  | The server reads the shared dataset in `data/`. The type list has the 12 values of the dataset, not 9. The district list has its 20 values, not 22. `source` is now `sources` and `checkedOn`. New fields: `nameEn`, `typeName`, `districtName`, `location.precision`, `description`, `typicalDurationMin`, `openingHoursNote`, `interests`. `q` also reads `nameEn` |
+| 8 Dec 2026  | Add `GET /v1/places/{placeId}` returning a Place and its `menu` items for the detail page (#15)                                                                                                                                                                                                                                                                      |
 
 The rules above make the new lists and `sources` breaking changes, which need `/v2`. They stay in
 `/v1` because no client used `/v1` before 5 Dec 2026: no web app and no deployment existed. The
