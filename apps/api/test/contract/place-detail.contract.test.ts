@@ -31,7 +31,7 @@ describe('GET /v1/places/{placeId}', () => {
       status: 'checked',
       menu: [{ itemId: 'item-1', name: 'Vé vào cổng', kind: 'ticket', priceVnd: 40_000 }],
     });
-    expect(res.body.me).toBeUndefined();
+    expect(res.body).not.toHaveProperty('me');
   });
 
   it('includes `me` and private no-store cache headers for a signed-in caller', async () => {
@@ -44,7 +44,7 @@ describe('GET /v1/places/{placeId}', () => {
     expect(res.status).toBe(200);
     expect(res.headers['cache-control']).toBe('private, no-store');
     expect(res.headers.vary).toBe('Authorization');
-    expect(res.body.me).toBeDefined();
+    expect(res.body).toHaveProperty('me');
   });
 
   it('returns 401 unauthenticated when the Authorization header is invalid', async () => {
@@ -80,8 +80,7 @@ describe('GET /v1/places/{placeId}', () => {
       .get('/v1/places/quan-moi-mo')
       .set('Authorization', `Bearer ${TOKENS.admin}`);
     expect(adminRes.status).toBe(200);
-    expect(adminRes.body.id).toBe('quan-moi-mo');
-    expect(adminRes.body.status).toBe('incomplete');
+    expect(adminRes.body).toMatchObject({ id: 'quan-moi-mo', status: 'incomplete' });
   });
 
   it('returns 405 method-not-allowed for POST /v1/places/{placeId}', async () => {
