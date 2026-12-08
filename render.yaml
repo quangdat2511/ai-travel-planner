@@ -1,0 +1,20 @@
+# Render Blueprint of the public deploy (#18): https://render.com/docs/blueprint-spec
+# The database is a Neon Postgres project. Its URL goes into DATABASE_URL in the Render dashboard,
+# never into this file.
+services:
+  - type: web
+    name: ai-travel-planner
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    region: singapore
+    branch: main
+    # Deploy again after each merge into main, once the six checks of CI pass.
+    autoDeployTrigger: checksPass
+    # GET /v1/places needs no session and no database.
+    healthCheckPath: /v1/places
+    envVars:
+      - key: CURSOR_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false

@@ -8,9 +8,11 @@ coverage/
 .env
 .env.*
 !.env.example
-# A seed file with real passwords (npm run seed:accounts). The example file is committed.
+# A seed file with real passwords (npm run seed:accounts). The example files are committed.
+# groups.example.json holds no password. It is the test group of the deploy.
 apps/api/seed/*
 !apps/api/seed/accounts.example.json
+!apps/api/seed/groups.example.json
 
 # Personal assistant settings. The shared ones are in .claude/settings.json.
 .claude/settings.local.json

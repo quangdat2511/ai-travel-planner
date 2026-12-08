@@ -1,0 +1,13 @@
+[
+  {
+    "name": "Cuối tuần ở Sài Gòn",
+    "budgetVnd": 8000000,
+    "owner": "an@example.test",
+    "members": [
+      { "email": "an@example.test", "spendingCapVnd": 3000000 },
+      { "email": "binh@example.test", "spendingCapVnd": 2000000 },
+      { "email": "chi@example.test", "spendingCapVnd": 1500000 },
+      { "email": "dung@example.test", "spendingCapVnd": 1000000 }
+    ]
+  }
+]

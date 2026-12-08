@@ -101,6 +101,53 @@ spending cap of one member.
 Section 6 of the spending-cap contract holds the team rule for a saved plan above a new cap. This
 rule waits for the answer of the product owners.
 
+## Deploy
+
+The public deploy is one Docker service on Render, built from the `Dockerfile`. It serves the API
+under `/v1` and the web build on the same origin. The database is a Neon Postgres project.
+`render.yaml` holds the configuration of the service.
+
+To make the deploy for the first time:
+
+1. In Neon, make a project in the Singapore region. Copy its connection string.
+2. In Render, choose New, then Blueprint, and select this repository. Render reads `render.yaml`.
+3. When Render asks for `DATABASE_URL`, paste the Neon connection string. Render makes
+   `CURSOR_SECRET` itself.
+4. Wait for the first deploy. The container applies the missing migrations, then starts the
+   server. The log ends with `data in Postgres`.
+5. Write `apps/api/seed/demo-accounts.json` like `accounts.example.json`, with the four emails of
+   `apps/api/seed/groups.example.json`. Git ignores this file, because it holds the passwords.
+6. In your shell, set `DATABASE_URL` to the Neon connection string. Then seed the four test
+   accounts and their group:
+
+```sh
+npm run seed:accounts -- seed/demo-accounts.json
+npm run seed:groups -- seed/groups.example.json
+```
+
+The group seed makes the group of the four accounts, with a different spending cap for each
+member. A second run updates the same group.
+
+When a merge into main passes the CI checks, Render deploys again. If a migration fails,
+the new container stops, and Render keeps the previous deploy.
+
+To restart the server, open the service in the Render dashboard and choose Restart service. To
+read the log, open the Logs tab of the service. The server never writes a secret to the log.
+
+On the free plan, the service stops after 15 minutes without a request, and the next request waits
+about one minute. Before a grading day, set an uptime monitor to request `/v1/places` every 10
+minutes. One service that runs the whole month stays inside the 750 free hours of a month.
+
+The browser code must hold no key. To make sure, download every JavaScript file of the deploy and
+search it for the start of the key. Replace `<host>` with the host of the deploy and `<start>` with
+the first 8 characters of the key. The count must be 0.
+
+```sh
+curl -s https://<host>/ | grep -o 'assets/[^"]*\.js' | while read -r file; do curl -s "https://<host>/$file"; done | grep -c '<start>'
+```
+
+When the model key arrives (#9), add its variable in the Render dashboard, never in `render.yaml`.
+
 ## Checks
 
 Each check is one command. CI runs the same commands, one job each, in
