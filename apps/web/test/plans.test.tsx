@@ -1,0 +1,414 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { type AuthSession } from '../src/api/auth.js';
+import { setAuthToken } from '../src/api/client.js';
+import type { Group } from '../src/api/groups.js';
+import type { PlaceDetail } from '../src/api/places.js';
+import type { Plan, Trip } from '../src/api/plans.js';
+import { PROBLEM_TYPES, type ProblemDetails } from '../src/api/problem.js';
+import { AuthProvider } from '../src/auth/AuthProvider.js';
+import { PlansPage } from '../src/pages/PlansPage.js';
+
+function jsonResponse(body: unknown, status: number): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+const ACCOUNT_AN: AuthSession = {
+  id: 'u-an',
+  email: 'an@example.com',
+  displayName: 'An',
+  role: 'traveler',
+  interests: ['history'],
+  createdAt: '2026-12-05T14:00:00+07:00',
+};
+
+const GROUP_SAIGON: Group = {
+  id: 'g-1',
+  name: 'Nhóm Sài Gòn',
+  budgetVnd: 500_000,
+  ownerId: 'u-an',
+  members: [
+    { userId: 'u-an', displayName: 'An', spendingCapVnd: 250_000, isOwner: true },
+    { userId: 'u-binh', displayName: 'Bình', spendingCapVnd: 300_000, isOwner: false },
+  ],
+  createdAt: '2026-12-05T14:00:00+07:00',
+};
+
+const TRIP_1: Trip = {
+  id: 't-1',
+  groupId: 'g-1',
+  title: 'Cuối tuần Sài Gòn',
+  startDate: '2026-12-12',
+  endDate: '2026-12-13',
+  createdBy: 'u-an',
+  createdAt: '2026-12-08T10:00:00+07:00',
+};
+
+function makePlaceDetail(id: string, name: string): PlaceDetail {
+  return {
+    id,
+    name,
+    nameEn: name,
+    type: 'museum',
+    typeName: 'Bảo tàng',
+    district: 'quan-1',
+    districtName: 'Quận 1',
+    address: '123 Lê Lợi, Quận 1',
+    location: { lat: 10.77, lng: 106.69, precision: 'poi' },
+    description: 'Địa điểm tham quan',
+    setting: 'indoor',
+    priceLevel: 1,
+    ticketPriceVnd: 40_000,
+    typicalDurationMin: 90,
+    openingHours: null,
+    openingHoursNote: null,
+    interests: ['history'],
+    status: 'checked',
+    photo: null,
+    sources: [],
+    checkedOn: '2026-11-24',
+    menu: [
+      { itemId: `${id}-ticket`, name: `Vé ${name}`, kind: 'ticket', priceVnd: 40_000 },
+      { itemId: `${id}-drink`, name: 'Cà phê sữa', kind: 'drink', priceVnd: 35_000 },
+    ],
+  };
+}
+
+const PROPOSED_PLACES = Array.from({ length: 8 }, (_, idx) => ({
+  placeId: `pl-${String(idx + 1)}`,
+  reason: `Phù hợp lịch trình #${String(idx + 1)}`,
+  score: 9 - idx * 0.5,
+}));
+
+const PLAN_PROPOSED: Plan = {
+  id: 'p-1',
+  tripId: 't-1',
+  groupId: 'g-1',
+  createdBy: 'u-an',
+  status: 'proposed',
+  prompt: 'Khung giờ: 08:30–21:00',
+  proposedPlaces: PROPOSED_PLACES,
+  dayFrame: 'Sáng bảo tàng, chiều cà phê',
+  pinnedPlaceIds: [],
+  removedPlaceIds: [],
+  schedule: null,
+  cost: null,
+  warnings: ['Agent đã chạm giới hạn 12 tool call, trả về bản tốt nhất.'],
+  createdAt: '2026-12-08T10:05:00+07:00',
+  updatedAt: '2026-12-08T10:05:00+07:00',
+  savedAt: null,
+};
+
+const PLAN_DRAFT: Plan = {
+  ...PLAN_PROPOSED,
+  status: 'draft',
+  pinnedPlaceIds: ['pl-1'],
+  removedPlaceIds: ['pl-2'],
+  schedule: {
+    days: [
+      {
+        date: '2026-12-12',
+        stops: [
+          {
+            placeId: 'pl-1',
+            arrive: '09:00',
+            leave: '10:30',
+            items: [{ memberId: 'u-an', itemId: 'pl-1-ticket' }],
+          },
+          {
+            placeId: 'pl-3',
+            arrive: '11:00',
+            leave: '12:30',
+            items: [],
+          },
+        ],
+      },
+    ],
+  },
+  cost: {
+    perMember: [
+      { memberId: 'u-an', totalVnd: 40_000 },
+      { memberId: 'u-binh', totalVnd: 0 },
+    ],
+    totalVnd: 40_000,
+    stops: [
+      {
+        dayIndex: 0,
+        stopIndex: 0,
+        date: '2026-12-12',
+        placeId: 'pl-1',
+        perMember: [
+          { memberId: 'u-an', totalVnd: 40_000 },
+          { memberId: 'u-binh', totalVnd: 0 },
+        ],
+        totalVnd: 40_000,
+      },
+      {
+        dayIndex: 0,
+        stopIndex: 1,
+        date: '2026-12-12',
+        placeId: 'pl-3',
+        perMember: [
+          { memberId: 'u-an', totalVnd: 0 },
+          { memberId: 'u-binh', totalVnd: 0 },
+        ],
+        totalVnd: 0,
+      },
+    ],
+  },
+  warnings: ['Agent đã chạm giới hạn 2 vòng sửa.'],
+  updatedAt: '2026-12-08T10:06:00+07:00',
+};
+
+function requestUrl(input: RequestInfo | URL): string {
+  if (typeof input === 'string') return input;
+  if (input instanceof URL) return input.toString();
+  return input.url;
+}
+
+function renderPlansPage() {
+  return render(
+    <AuthProvider loadSession={() => Promise.resolve(ACCOUNT_AN)}>
+      <PlansPage onGoToAuth={vi.fn()} onGoToGroups={vi.fn()} />
+    </AuthProvider>,
+  );
+}
+
+describe('Issue #16 PlansPage', () => {
+  afterEach(() => {
+    setAuthToken(null);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('requires authentication without making network calls when anonymous', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <AuthProvider>
+        <PlansPage onGoToAuth={vi.fn()} onGoToGroups={vi.fn()} />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Bạn cần đăng nhập để tạo chuyến đi/)).toBeInTheDocument();
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('runs the full two-step confirmation flow from request form to Save', async () => {
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      const method = init?.method ?? 'GET';
+
+      if (url === '/v1/groups' && method === 'GET') {
+        return Promise.resolve(jsonResponse({ items: [GROUP_SAIGON] }, 200));
+      }
+      if (url === '/v1/groups/g-1/trips' && method === 'GET') {
+        return Promise.resolve(jsonResponse({ items: [] }, 200));
+      }
+      if (url === '/v1/groups/g-1/trips' && method === 'POST') {
+        return Promise.resolve(jsonResponse(TRIP_1, 201));
+      }
+      if (url === '/v1/trips/t-1/plans' && method === 'GET') {
+        return Promise.resolve(jsonResponse({ items: [PLAN_PROPOSED] }, 200));
+      }
+      if (url === '/v1/trips/t-1/plans' && method === 'POST') {
+        return Promise.resolve(jsonResponse(PLAN_PROPOSED, 201));
+      }
+      if (url.startsWith('/v1/places/')) {
+        const placeId = decodeURIComponent(url.slice('/v1/places/'.length));
+        return Promise.resolve(jsonResponse(makePlaceDetail(placeId, `Địa điểm ${placeId}`), 200));
+      }
+      if (url === '/v1/plans/p-1/confirm-places' && method === 'POST') {
+        return Promise.resolve(jsonResponse(PLAN_DRAFT, 200));
+      }
+      if (url === '/v1/plans/p-1' && method === 'PUT') {
+        return Promise.resolve(
+          jsonResponse(
+            {
+              ...PLAN_DRAFT,
+              updatedAt: '2026-12-08T10:07:00+07:00',
+              cost: {
+                ...PLAN_DRAFT.cost,
+                totalVnd: 75_000,
+                perMember: [
+                  { memberId: 'u-an', totalVnd: 75_000 },
+                  { memberId: 'u-binh', totalVnd: 0 },
+                ],
+              },
+            },
+            200,
+          ),
+        );
+      }
+      if (url === '/v1/plans/p-1/save' && method === 'POST') {
+        return Promise.resolve(
+          jsonResponse(
+            {
+              ...PLAN_DRAFT,
+              status: 'saved',
+              warnings: [],
+              savedAt: '2026-12-08T10:08:00+07:00',
+            },
+            200,
+          ),
+        );
+      }
+      return Promise.resolve(jsonResponse({ detail: `Unexpected ${method} ${url}` }, 500));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderPlansPage();
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Tên chuyến đi')).toBeInTheDocument();
+    });
+
+    // Step 1: Fill request form (dates, times, start point, personal budget)
+    fireEvent.change(screen.getByLabelText('Tên chuyến đi'), {
+      target: { value: 'Cuối tuần Sài Gòn' },
+    });
+    fireEvent.change(screen.getByLabelText('Ngày bắt đầu'), {
+      target: { value: '2026-12-12' },
+    });
+    fireEvent.change(screen.getByLabelText('Ngày kết thúc'), {
+      target: { value: '2026-12-13' },
+    });
+    fireEvent.change(screen.getByLabelText('Giờ bắt đầu'), { target: { value: '08:30' } });
+    fireEvent.change(screen.getByLabelText('Giờ kết thúc'), { target: { value: '20:30' } });
+    fireEvent.change(screen.getByLabelText('Điểm xuất phát'), { target: { value: 'Quận 1' } });
+    fireEvent.change(screen.getByLabelText('Loại ngân sách'), {
+      target: { value: 'personal' },
+    });
+    fireEvent.change(screen.getByLabelText('Ngân sách dự kiến (VNĐ, tùy chọn)'), {
+      target: { value: '250000' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Gợi ý 8–12 địa điểm' }));
+
+    // Step 2: Proposed places (8-12), score 0-10, reason, red warning, NO schedule/Save yet
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: /Bước 2: Đề xuất địa điểm \(8\)/ }),
+      ).toBeInTheDocument();
+    });
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+    expect(screen.getByText(/Agent đã chạm giới hạn 12 tool call/)).toBeInTheDocument();
+    expect(screen.getByText('Điểm: 9.0/10')).toBeInTheDocument();
+    expect(screen.getByText('Phù hợp lịch trình #1')).toBeInTheDocument();
+
+    // Pin first place, remove second place
+    const pinButtons = screen.getAllByRole('button', { name: 'Ghim' });
+    const removeButtons = screen.getAllByRole('button', { name: 'Bỏ' });
+    const firstPin = pinButtons[0];
+    const secondRemove = removeButtons[1];
+    if (firstPin === undefined || secondRemove === undefined) {
+      throw new Error('Expected pin and remove buttons');
+    }
+    fireEvent.click(firstPin);
+    fireEvent.click(secondRemove);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận địa điểm' }));
+
+    // Step 3: Draft schedule, cost from compute_cost, edit time/items/remove stop, Save
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: /Bước 3: Lịch trình dự kiến & Chỉnh sửa/ }),
+      ).toBeInTheDocument();
+    });
+    expect(
+      screen.getByText(/Bản nháp riêng tư — thành viên khác chỉ thấy lịch trình sau khi bạn bấm/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Agent đã chạm giới hạn 2 vòng sửa/)).toBeInTheDocument();
+    expect(screen.getByText(/Tổng cả nhóm:/)).toHaveTextContent('40.000 ₫');
+
+    // Edit time on first stop
+    const arriveInput = screen.getByLabelText(/Giờ đến .* #1/);
+    fireEvent.change(arriveInput, { target: { value: '09:30' } });
+
+    // Add a menu item on first stop
+    const addButtons = screen.getAllByRole('button', { name: 'Thêm món' });
+    const firstAdd = addButtons[0];
+    if (firstAdd === undefined) throw new Error('Expected add item button');
+    fireEvent.click(firstAdd);
+
+    // Update draft
+    fireEvent.click(screen.getByRole('button', { name: 'Cập nhật bản nháp' }));
+    await waitFor(() => {
+      expect(screen.getByText(/Tổng cả nhóm:/)).toHaveTextContent('75.000 ₫');
+    });
+
+    // Remove second stop
+    const removeStopButtons = screen.getAllByRole('button', { name: 'Bỏ điểm' });
+    const secondRemoveStop = removeStopButtons[1];
+    if (secondRemoveStop === undefined) throw new Error('Expected remove stop button');
+    fireEvent.click(secondRemoveStop);
+
+    // Save (Confirmation 2)
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: /Bước 3: Lịch trình đã lưu/ }),
+      ).toBeInTheDocument();
+    });
+    expect(screen.getByText('Đã Save · Công khai nhóm')).toBeInTheDocument();
+  });
+
+  it('displays validator rule name and related stop when Save returns 422 plan-invalid', async () => {
+    const problem: ProblemDetails = {
+      type: PROBLEM_TYPES.planInvalid,
+      title: 'Plan breaks a rule',
+      status: 422,
+      detail: 'The schedule breaks 1 rule(s).',
+      errors: [
+        {
+          parameter: 'days[0].stops[1].arrive',
+          detail: 'V2: Stop at pl-3 is outside opening hours on Saturday.',
+        },
+      ],
+    };
+
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      const method = init?.method ?? 'GET';
+
+      if (url === '/v1/groups' && method === 'GET') {
+        return Promise.resolve(jsonResponse({ items: [GROUP_SAIGON] }, 200));
+      }
+      if (url === '/v1/groups/g-1/trips' && method === 'GET') {
+        return Promise.resolve(jsonResponse({ items: [TRIP_1] }, 200));
+      }
+      if (url === '/v1/trips/t-1/plans' && method === 'GET') {
+        return Promise.resolve(jsonResponse({ items: [PLAN_DRAFT] }, 200));
+      }
+      if (url.startsWith('/v1/places/')) {
+        const placeId = decodeURIComponent(url.slice('/v1/places/'.length));
+        return Promise.resolve(jsonResponse(makePlaceDetail(placeId, `Bảo tàng ${placeId}`), 200));
+      }
+      if (url === '/v1/plans/p-1/save' && method === 'POST') {
+        return Promise.resolve(jsonResponse(problem, 422));
+      }
+      return Promise.resolve(jsonResponse({}, 500));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderPlansPage();
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Lịch trình chưa hợp lệ theo bộ kiểm tra/)).toBeInTheDocument();
+    });
+    expect(screen.getByText('V2')).toBeInTheDocument();
+    expect(screen.getByText(/Ngày 1, Điểm dừng #2/)).toBeInTheDocument();
+    expect(screen.getByText(/outside opening hours/)).toBeInTheDocument();
+  });
+});

@@ -6,6 +6,7 @@ import { GroupsPage } from './pages/GroupsPage.js';
 import { HomePage } from './pages/HomePage.js';
 import { JoinInvitePage } from './pages/JoinInvitePage.js';
 import { PlaceDetailPage } from './pages/PlaceDetailPage.js';
+import { PlansPage } from './pages/PlansPage.js';
 import { SearchPage } from './pages/SearchPage.js';
 
 function currentPathname(): string {
@@ -62,6 +63,20 @@ export function App() {
           initialGroupId={selectedGroupId}
           onGoToAuth={() => {
             navigate('/account');
+          }}
+        />
+      );
+    }
+
+    if (pathname === '/plans') {
+      return (
+        <PlansPage
+          initialGroupId={selectedGroupId}
+          onGoToAuth={() => {
+            navigate('/account');
+          }}
+          onGoToGroups={() => {
+            navigate('/groups');
           }}
         />
       );

@@ -1,0 +1,463 @@
+import { useState } from 'react';
+import type { Group } from '../api/groups.js';
+import { formatVnd, type PlaceDetail } from '../api/places.js';
+import type { Plan, PlanSchedule } from '../api/plans.js';
+import { ApiProblemError } from '../api/problem.js';
+import { ProblemBanner } from './ProblemBanner.js';
+
+export interface PlanScheduleViewProps {
+  plan: Plan;
+  group: Group;
+  placeMap: ReadonlyMap<string, PlaceDetail>;
+  savingDraft: boolean;
+  savingFinal: boolean;
+  validationError: unknown;
+  onUpdateDraft: (schedule: PlanSchedule) => void;
+  onSave: (schedule: PlanSchedule) => void;
+}
+
+function cloneSchedule(schedule: PlanSchedule): PlanSchedule {
+  return {
+    days: schedule.days.map((day) => ({
+      date: day.date,
+      stops: day.stops.map((stop) => ({
+        placeId: stop.placeId,
+        arrive: stop.arrive,
+        leave: stop.leave,
+        items: stop.items.map((item) => ({ ...item })),
+      })),
+    })),
+  };
+}
+
+function parseRuleAndStopLabel(
+  parameter: string,
+  detail: string,
+  schedule: PlanSchedule,
+  placeMap: ReadonlyMap<string, PlaceDetail>,
+): { rule: string | null; stopLabel: string; message: string } {
+  const ruleMatch = /^(V[1-5]):\s*(.*)$/.exec(detail);
+  const rule = ruleMatch?.[1] ?? null;
+  const message = ruleMatch?.[2] ?? detail;
+
+  const pathMatch = /^days\[(\d+)\]\.stops\[(\d+)\]/.exec(parameter);
+  if (pathMatch !== null) {
+    const dayIndex = Number(pathMatch[1]);
+    const stopIndex = Number(pathMatch[2]);
+    const stop = schedule.days[dayIndex]?.stops[stopIndex];
+    const placeName = stop ? (placeMap.get(stop.placeId)?.name ?? stop.placeId) : null;
+    const stopLabel = placeName
+      ? `Ngày ${dayIndex + 1}, Điểm dừng #${stopIndex + 1} (${placeName})`
+      : `Ngày ${dayIndex + 1}, Điểm dừng #${stopIndex + 1}`;
+    return { rule, stopLabel, message };
+  }
+
+  return { rule, stopLabel: parameter, message };
+}
+
+export function PlanScheduleView({
+  plan,
+  group,
+  placeMap,
+  savingDraft,
+  savingFinal,
+  validationError,
+  onUpdateDraft,
+  onSave,
+}: PlanScheduleViewProps) {
+  const [draftSchedule, setDraftSchedule] = useState<PlanSchedule>(() =>
+    plan.schedule ? cloneSchedule(plan.schedule) : { days: [] },
+  );
+  const [selectedMemberByStop, setSelectedMemberByStop] = useState<Record<string, string>>({});
+  const [selectedItemByStop, setSelectedItemByStop] = useState<Record<string, string>>({});
+
+  const isSaved = plan.status === 'saved';
+  const totalStops = draftSchedule.days.reduce((sum, day) => sum + day.stops.length, 0);
+
+  const memberNameById = new Map<string, string>();
+  const memberCapById = new Map<string, number | null>();
+  for (const member of group.members) {
+    memberNameById.set(member.userId, member.displayName);
+    memberCapById.set(member.userId, member.spendingCapVnd);
+  }
+
+  function updateStopTime(
+    dayIndex: number,
+    stopIndex: number,
+    field: 'arrive' | 'leave',
+    value: string,
+  ) {
+    setDraftSchedule((prev) => ({
+      days: prev.days.map((day, dIdx) =>
+        dIdx !== dayIndex
+          ? day
+          : {
+              ...day,
+              stops: day.stops.map((stop, sIdx) =>
+                sIdx !== stopIndex ? stop : { ...stop, [field]: value },
+              ),
+            },
+      ),
+    }));
+  }
+
+  function removeStop(dayIndex: number, stopIndex: number) {
+    if (totalStops <= 1) return;
+    setDraftSchedule((prev) => ({
+      days: prev.days.map((day, dIdx) =>
+        dIdx !== dayIndex
+          ? day
+          : { ...day, stops: day.stops.filter((_, sIdx) => sIdx !== stopIndex) },
+      ),
+    }));
+  }
+
+  function addItemToStop(dayIndex: number, stopIndex: number, stopKey: string) {
+    const placeId = draftSchedule.days[dayIndex]?.stops[stopIndex]?.placeId;
+    if (placeId === undefined) return;
+    const place = placeMap.get(placeId);
+    const defaultMemberId = group.members[0]?.userId ?? '';
+    const memberId = selectedMemberByStop[stopKey] ?? defaultMemberId;
+    const defaultItemId = place?.menu[0]?.itemId ?? '';
+    const itemId = selectedItemByStop[stopKey] ?? defaultItemId;
+    if (memberId === '' || itemId === '') return;
+
+    setDraftSchedule((prev) => ({
+      days: prev.days.map((day, dIdx) =>
+        dIdx !== dayIndex
+          ? day
+          : {
+              ...day,
+              stops: day.stops.map((stop, sIdx) =>
+                sIdx !== stopIndex
+                  ? stop
+                  : { ...stop, items: [...stop.items, { memberId, itemId }] },
+              ),
+            },
+      ),
+    }));
+  }
+
+  function removeItemFromStop(dayIndex: number, stopIndex: number, itemIndex: number) {
+    setDraftSchedule((prev) => ({
+      days: prev.days.map((day, dIdx) =>
+        dIdx !== dayIndex
+          ? day
+          : {
+              ...day,
+              stops: day.stops.map((stop, sIdx) =>
+                sIdx !== stopIndex
+                  ? stop
+                  : { ...stop, items: stop.items.filter((_, iIdx) => iIdx !== itemIndex) },
+              ),
+            },
+      ),
+    }));
+  }
+
+  const isPlanInvalid =
+    validationError instanceof ApiProblemError && validationError.kind === 'planInvalid';
+
+  return (
+    <section className="card planner-step" aria-labelledby="schedule-heading">
+      <div className="step-header">
+        <div>
+          <h2 id="schedule-heading">
+            Bước 3: {isSaved ? 'Lịch trình đã lưu' : 'Lịch trình dự kiến & Chỉnh sửa'}
+          </h2>
+          {isSaved ? (
+            <p className="muted-note">
+              Đã chia sẻ với tất cả thành viên nhóm {plan.savedAt ? `(${plan.savedAt})` : ''}.
+            </p>
+          ) : (
+            <p className="muted-note">
+              Bản nháp riêng tư — thành viên khác chỉ thấy lịch trình sau khi bạn bấm{' '}
+              <strong>Save</strong>.
+            </p>
+          )}
+        </div>
+        <span className={`badge ${isSaved ? 'badge-saved' : 'badge-private'}`}>
+          {isSaved ? 'Đã Save · Công khai nhóm' : 'Bản nháp riêng tư'}
+        </span>
+      </div>
+
+      {plan.warnings.length > 0 && (
+        <div role="alert" className="warning-banner-red">
+          <p className="warning-banner-title">Cảnh báo giới hạn agent</p>
+          <ul>
+            {plan.warnings.map((warning, idx) => (
+              <li key={idx}>{warning}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {isPlanInvalid && (
+        <div role="alert" className="validator-error-box">
+          <p className="validator-error-title">
+            Lịch trình chưa hợp lệ theo bộ kiểm tra (Validator V1–V5)
+          </p>
+          <ul className="validator-error-list">
+            {(validationError.problem.errors ?? []).map((entry, idx) => {
+              const parsed = parseRuleAndStopLabel(
+                entry.parameter,
+                entry.detail,
+                draftSchedule,
+                placeMap,
+              );
+              return (
+                <li key={`${entry.parameter}-${String(idx)}`}>
+                  {parsed.rule !== null && <span className="badge badge-rule">{parsed.rule}</span>}{' '}
+                  <strong>{parsed.stopLabel}</strong>: {parsed.message}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+
+      {!isPlanInvalid && validationError !== null && validationError !== undefined && (
+        <ProblemBanner error={validationError} />
+      )}
+
+      <div className="cost-summary-card" aria-label="Chi tiêu dự kiến">
+        <h3>Chi tiêu (tính từ menu thực tế bởi compute_cost)</h3>
+        {plan.cost === null ? (
+          <p className="muted-note">
+            Chưa thể tính chi tiêu vì có tham chiếu địa điểm hoặc món chưa hợp lệ.
+          </p>
+        ) : (
+          <>
+            <p className="cost-total">
+              Tổng cả nhóm: <strong>{formatVnd(plan.cost.totalVnd)}</strong>
+              {group.budgetVnd !== null && (
+                <span className="muted-note"> / Ngân sách nhóm: {formatVnd(group.budgetVnd)}</span>
+              )}
+            </p>
+            <ul className="cost-member-list">
+              {plan.cost.perMember.map((entry) => {
+                const name = memberNameById.get(entry.memberId) ?? entry.memberId;
+                const cap = memberCapById.get(entry.memberId) ?? null;
+                const overCap = cap !== null && entry.totalVnd > cap;
+                return (
+                  <li key={entry.memberId} className={overCap ? 'over-cap-item' : ''}>
+                    <span>{name}</span>: <strong>{formatVnd(entry.totalVnd)}</strong>
+                    {cap !== null && (
+                      <span className="muted-note"> (mức trần: {formatVnd(cap)})</span>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
+      </div>
+
+      <div className="schedule-days">
+        {draftSchedule.days.map((day, dayIndex) => (
+          <div key={day.date} className="schedule-day">
+            <h3>
+              Ngày {dayIndex + 1} · {day.date}
+            </h3>
+            {day.stops.length === 0 ? (
+              <p className="muted-note">Không có điểm dừng trong ngày này.</p>
+            ) : (
+              <div className="stop-list">
+                {day.stops.map((stop, stopIndex) => {
+                  const stopKey = `${day.date}-${String(stopIndex)}`;
+                  const place = placeMap.get(stop.placeId);
+                  const stopCost = plan.cost?.stops.find(
+                    (s) => s.dayIndex === dayIndex && s.stopIndex === stopIndex,
+                  );
+                  const menuItems = place?.menu ?? [];
+                  const currentMemberId =
+                    selectedMemberByStop[stopKey] ?? group.members[0]?.userId ?? '';
+                  const currentItemId = selectedItemByStop[stopKey] ?? menuItems[0]?.itemId ?? '';
+
+                  return (
+                    <article key={stopKey} className="stop-card">
+                      <div className="stop-card-header">
+                        <div>
+                          <h4>
+                            #{stopIndex + 1} · {place?.name ?? stop.placeId}
+                          </h4>
+                          {place !== undefined && (
+                            <p className="place-meta">
+                              {place.typeName} · {place.districtName}
+                            </p>
+                          )}
+                        </div>
+                        <div className="stop-header-right">
+                          {stopCost !== undefined && (
+                            <span className="badge badge-muted">
+                              Chi phí điểm dừng: {formatVnd(stopCost.totalVnd)}
+                            </span>
+                          )}
+                          {!isSaved && (
+                            <button
+                              type="button"
+                              className="btn-danger btn-sm"
+                              disabled={totalStops <= 1}
+                              title={
+                                totalStops <= 1
+                                  ? 'Lịch trình phải có ít nhất 1 điểm dừng'
+                                  : 'Bỏ điểm dừng này'
+                              }
+                              onClick={() => {
+                                removeStop(dayIndex, stopIndex);
+                              }}
+                            >
+                              Bỏ điểm
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="stop-time-row">
+                        {isSaved ? (
+                          <p className="stop-time-readonly">
+                            Giờ: <strong>{stop.arrive}</strong> – <strong>{stop.leave}</strong>
+                          </p>
+                        ) : (
+                          <>
+                            <label className="field-inline">
+                              <span>Giờ đến</span>
+                              <input
+                                type="time"
+                                aria-label={`Giờ đến ${place?.name ?? stop.placeId} #${String(stopIndex + 1)}`}
+                                value={stop.arrive}
+                                onChange={(e) => {
+                                  updateStopTime(dayIndex, stopIndex, 'arrive', e.target.value);
+                                }}
+                              />
+                            </label>
+                            <label className="field-inline">
+                              <span>Giờ đi</span>
+                              <input
+                                type="time"
+                                aria-label={`Giờ đi ${place?.name ?? stop.placeId} #${String(stopIndex + 1)}`}
+                                value={stop.leave}
+                                onChange={(e) => {
+                                  updateStopTime(dayIndex, stopIndex, 'leave', e.target.value);
+                                }}
+                              />
+                            </label>
+                          </>
+                        )}
+                      </div>
+
+                      <div className="stop-items-section">
+                        <p className="stop-items-title">Món đã chọn:</p>
+                        {stop.items.length === 0 ? (
+                          <p className="muted-note">Chưa chọn món nào tại điểm này.</p>
+                        ) : (
+                          <ul className="stop-items-list">
+                            {stop.items.map((item, itemIndex) => {
+                              const memberName = memberNameById.get(item.memberId) ?? item.memberId;
+                              const menuEntry = menuItems.find((m) => m.itemId === item.itemId);
+                              return (
+                                <li
+                                  key={`${item.memberId}-${item.itemId}-${String(itemIndex)}`}
+                                  className="stop-item-row"
+                                >
+                                  <span>
+                                    <strong>{memberName}</strong>:{' '}
+                                    {menuEntry ? menuEntry.name : item.itemId}
+                                    {menuEntry !== undefined &&
+                                      ` (${formatVnd(menuEntry.priceVnd)})`}
+                                  </span>
+                                  {!isSaved && (
+                                    <button
+                                      type="button"
+                                      className="btn-link-danger"
+                                      onClick={() => {
+                                        removeItemFromStop(dayIndex, stopIndex, itemIndex);
+                                      }}
+                                    >
+                                      Xóa món
+                                    </button>
+                                  )}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        )}
+
+                        {!isSaved && menuItems.length > 0 && (
+                          <div className="add-item-row">
+                            <select
+                              aria-label={`Chọn thành viên thêm món tại ${place?.name ?? stop.placeId}`}
+                              value={currentMemberId}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setSelectedMemberByStop((prev) => ({ ...prev, [stopKey]: val }));
+                              }}
+                            >
+                              {group.members.map((m) => (
+                                <option key={m.userId} value={m.userId}>
+                                  {m.displayName}
+                                </option>
+                              ))}
+                            </select>
+                            <select
+                              aria-label={`Chọn món tại ${place?.name ?? stop.placeId}`}
+                              value={currentItemId}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setSelectedItemByStop((prev) => ({ ...prev, [stopKey]: val }));
+                              }}
+                            >
+                              {menuItems.map((m) => (
+                                <option key={m.itemId} value={m.itemId}>
+                                  {m.name} ({formatVnd(m.priceVnd)})
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              className="btn-secondary btn-sm"
+                              onClick={() => {
+                                addItemToStop(dayIndex, stopIndex, stopKey);
+                              }}
+                            >
+                              Thêm món
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {!isSaved && (
+        <div className="confirm-bar">
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={savingDraft || savingFinal}
+            onClick={() => {
+              onUpdateDraft(draftSchedule);
+            }}
+          >
+            {savingDraft ? 'Đang cập nhật...' : 'Cập nhật bản nháp'}
+          </button>
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={savingDraft || savingFinal}
+            onClick={() => {
+              onSave(draftSchedule);
+            }}
+          >
+            {savingFinal ? 'Đang kiểm tra & Save...' : 'Save'}
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
