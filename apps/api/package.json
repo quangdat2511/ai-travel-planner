@@ -6,12 +6,15 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch --env-file-if-exists=../../.env src/server.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node --env-file-if-exists=../../.env dist/server.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --project unit",
     "test:contract": "vitest run --project contract",
     "migrate": "tsx --env-file-if-exists=../../.env src/db/migrate-cli.ts up",
     "migrate:down": "tsx --env-file-if-exists=../../.env src/db/migrate-cli.ts down",
-    "seed:accounts": "tsx --env-file-if-exists=../../.env src/auth/seed-cli.ts"
+    "seed:accounts": "tsx --env-file-if-exists=../../.env src/auth/seed-cli.ts",
+    "seed:groups": "tsx --env-file-if-exists=../../.env src/groups/seed-cli.ts"
   },
   "dependencies": {
     "express": "^5.3.0",
