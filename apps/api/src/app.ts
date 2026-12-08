@@ -5,6 +5,7 @@ import type { AccountRepository } from './auth/accounts.js';
 import type { PasswordHasher } from './auth/passwords.js';
 import { authRouter, meRouter } from './auth/routes.js';
 import type { SessionStore } from './auth/sessions.js';
+import type { MenuItem } from './data/dataset.js';
 import type { GroupRepository } from './groups/repository.js';
 import { groupsRouter, invitesRouter } from './groups/routes.js';
 import { INTERNAL_DETAIL, sendProblem } from './http/problem.js';
@@ -35,6 +36,7 @@ export interface AppDeps {
   passwords: PasswordHasher;
   /** Signs paging cursors. At least 32 characters. */
   cursorSecret: string;
+  menuOf?: (placeId: string) => readonly MenuItem[];
   trips?: TripRepository;
   plans?: PlanRepository;
   planCatalog?: PlanCatalog;
@@ -94,6 +96,7 @@ export function createApp(deps: AppDeps): Express {
   v1.use(
     placesRouter({
       places: deps.places,
+      ...(deps.menuOf === undefined ? {} : { menuOf: deps.menuOf }),
       groups: deps.groups,
       userPlaces: deps.userPlaces,
       sessions: deps.sessions,

@@ -33,6 +33,7 @@ if (db !== null) await assertMigrated(db, await readMigrations());
 
 const app = createApp({
   places: new InMemoryPlaceRepository(dataset.places),
+  menuOf: dataset.menuOf,
   planCatalog: catalogOf(dataset),
   ...(db === null
     ? {
