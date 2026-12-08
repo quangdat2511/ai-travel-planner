@@ -1,0 +1,262 @@
+# Trips, two-step confirmation and saved plans: contract, version 1
+
+AI Travel Planner API · CSC13114 · 23KTPM1 · written on 8 Dec 2026
+
+This file is the specification of nine endpoints for trips and plans. The tests in
+`apps/api/test/contract/` test the server against it. If the code and this file disagree, the code
+is wrong. To change this file, change it in its own commit that says why, in the same pull request as
+the matching test change.
+
+## 1. Conventions
+
+Sections 1 and 2 of [`get-places.md`](get-places.md), [`auth.md`](auth.md), and
+[`groups.md`](groups.md) apply here too: ids, money in whole dong, instants in city time
+(`Asia/Ho_Chi_Minh`, `+07:00`), JSON bodies, problem details, and `Cache-Control: no-store`. Every
+endpoint of this file needs a session. Without a valid session token, the answer is
+`401 unauthenticated`.
+
+| Endpoint                                 | What it does                                                      |
+| ---------------------------------------- | ----------------------------------------------------------------- |
+| `POST /v1/groups/{groupId}/trips`        | creates a trip for a group                                        |
+| `GET /v1/groups/{groupId}/trips`         | lists the trips of a group                                        |
+| `GET /v1/trips/{tripId}`                 | returns one trip                                                  |
+| `POST /v1/trips/{tripId}/plans`          | starts planning; returns 8–12 proposed places (`proposed` status) |
+| `GET /v1/trips/{tripId}/plans`           | lists saved plans of the trip and the caller's own drafts         |
+| `GET /v1/plans/{planId}`                 | returns one plan (drafts are visible only to their creator)       |
+| `POST /v1/plans/{planId}/confirm-places` | confirmation 1: pins and removes places, builds a draft schedule  |
+| `PUT /v1/plans/{planId}`                 | edits the draft schedule before Save                              |
+| `POST /v1/plans/{planId}/save`           | confirmation 2: validates V1–V5, computes cost, shares with group |
+
+## 2. Privacy of drafts before Save
+
+Nothing reaches other group members before `POST /v1/plans/{planId}/save` succeeds:
+
+- A plan in `proposed` or `draft` status is private to `createdBy`.
+- For any other user—including another member of the same group—`GET /v1/plans/{planId}`,
+  `POST /v1/plans/{planId}/confirm-places`, `PUT /v1/plans/{planId}`, and
+  `POST /v1/plans/{planId}/save` return `404 plan-not-found` with the exact same body as for an id
+  that no plan has.
+- `GET /v1/trips/{tripId}/plans` returns all `saved` plans of the trip plus the caller's own
+  `proposed` and `draft` plans. It never includes another member's `proposed` or `draft` plans.
+
+## 3. Errors
+
+These endpoints use the slugs of `get-places.md`, `auth.md`, and `groups.md`, plus:
+
+| Slug                 | Status | Title              | When                                                                   |
+| -------------------- | ------ | ------------------ | ---------------------------------------------------------------------- |
+| `trip-not-found`     | 404    | Trip not found     | no trip has the id, or the caller is not a member of its group         |
+| `plan-not-found`     | 404    | Plan not found     | no plan has the id, caller is outside group, or private to creator     |
+| `invalid-plan-state` | 409    | Invalid plan state | action is invalid for the plan's status, or `Idempotency-Key` conflict |
+| `plan-invalid`       | 422    | Plan breaks a rule | the schedule breaks one or more of validator rules `V1`–`V5`           |
+
+For `plan-invalid`, each entry in `errors` has `parameter` (the path in the schedule, such as
+`days[0].stops[0].placeId`) and `detail` starting with the rule name (`V1`, `V2`, `V3`, `V4`, or
+`V5`), e.g. `"V2: ..."`.
+
+## 4. Resources
+
+### Trip
+
+```json
+{
+  "id": "t-1a2b3c4d",
+  "groupId": "g-5b0f6f7e",
+  "title": "Saigon Weekend",
+  "startDate": "2026-12-12",
+  "endDate": "2026-12-13",
+  "createdBy": "u-1a2b3c4d",
+  "createdAt": "2026-12-08T14:00:00+07:00"
+}
+```
+
+| Field       | Type   | Meaning                                              |
+| ----------- | ------ | ---------------------------------------------------- |
+| `id`        | string | id of the trip (`[a-z0-9-]{1,64}`)                   |
+| `groupId`   | string | id of the group that owns the trip                   |
+| `title`     | string | 1 to 100 characters                                  |
+| `startDate` | string | first date of the trip (`YYYY-MM-DD`, city time)     |
+| `endDate`   | string | last date of the trip (`YYYY-MM-DD`, `>= startDate`) |
+| `createdBy` | string | user id of the member who created the trip           |
+| `createdAt` | string | instant when the trip was created (`+07:00`)         |
+
+### Plan
+
+```json
+{
+  "id": "p-9e8d7c6b",
+  "tripId": "t-1a2b3c4d",
+  "groupId": "g-5b0f6f7e",
+  "createdBy": "u-1a2b3c4d",
+  "status": "draft",
+  "prompt": "Street food and museums",
+  "proposedPlaces": [{ "placeId": "bao-tang-mau", "reason": "Matches history interest" }],
+  "dayFrame": "Morning culture, afternoon cafe, evening food",
+  "pinnedPlaceIds": ["bao-tang-mau"],
+  "removedPlaceIds": ["cho-dem-vi-du"],
+  "schedule": {
+    "days": [
+      {
+        "date": "2026-12-12",
+        "stops": [
+          {
+            "placeId": "bao-tang-mau",
+            "arrive": "09:00",
+            "leave": "10:30",
+            "items": [{ "memberId": "u-1a2b3c4d", "itemId": "bao-tang-mau-ticket" }]
+          }
+        ]
+      }
+    ]
+  },
+  "cost": {
+    "perMember": [{ "memberId": "u-1a2b3c4d", "totalVnd": 40000 }],
+    "totalVnd": 40000,
+    "stops": [
+      {
+        "dayIndex": 0,
+        "stopIndex": 0,
+        "date": "2026-12-12",
+        "placeId": "bao-tang-mau",
+        "perMember": [{ "memberId": "u-1a2b3c4d", "totalVnd": 40000 }],
+        "totalVnd": 40000
+      }
+    ]
+  },
+  "warnings": [],
+  "createdAt": "2026-12-08T14:05:00+07:00",
+  "updatedAt": "2026-12-08T14:06:00+07:00",
+  "savedAt": null
+}
+```
+
+- `status` is `"proposed"`, `"draft"`, or `"saved"`.
+- `proposedPlaces` has 8 to 12 entries.
+- `schedule` and `cost` are `null` while `status` is `"proposed"`.
+- `cost` is always computed by `compute_cost` from the shared dataset menu; never from model output.
+- `savedAt` is `null` until `POST /v1/plans/{planId}/save` succeeds, then an instant (`+07:00`).
+
+## 5. Endpoints
+
+### 5.1 `POST /v1/groups/{groupId}/trips`
+
+```json
+{ "title": "Saigon Weekend", "startDate": "2026-12-12", "endDate": "2026-12-13" }
+```
+
+- `title`: required string, trimmed, 1 to 100 characters.
+- `startDate`, `endDate`: required `YYYY-MM-DD`, `startDate <= endDate`, span at most 31 days.
+- No unknown fields allowed.
+- Checks: `401 unauthenticated` -> `404 group-not-found` -> `400 validation`.
+- Returns `201` with the Trip.
+
+### 5.2 `GET /v1/groups/{groupId}/trips`
+
+- Checks: `401 unauthenticated` -> `404 group-not-found`.
+- Returns `200` with `{ "items": [Trip, ...] }`, oldest first.
+
+### 5.3 `GET /v1/trips/{tripId}`
+
+- Checks: `401 unauthenticated` -> `404 trip-not-found`.
+- Returns `200` with the Trip.
+
+### 5.4 `POST /v1/trips/{tripId}/plans`
+
+Starts planning for `tripId`. Accepts an optional `Idempotency-Key` header (1 to 128 visible ASCII
+characters).
+
+```json
+{ "prompt": "Street food and museums" }
+```
+
+- `prompt`: optional string, trimmed, 1 to 1000 characters if provided. No unknown fields.
+- Checks: `401 unauthenticated` -> `404 trip-not-found` -> `400 validation`.
+- **Idempotency**: if `Idempotency-Key` is provided and a plan already exists for
+  `(tripId, caller.userId, Idempotency-Key)`:
+  - if the normalized request body matches, returns `200` with the existing Plan without running the
+    agent a second time;
+  - if the normalized request body differs, returns `409 invalid-plan-state`.
+- Otherwise, calls the agent to propose 8–12 places and an optional `dayFrame`, stores a new Plan in
+  `proposed` status, and returns `201` with the Plan.
+
+### 5.5 `GET /v1/trips/{tripId}/plans`
+
+- Checks: `401 unauthenticated` -> `404 trip-not-found`.
+- Returns `200` with `{ "items": [Plan, ...] }`, oldest first, containing all `saved` plans of the
+  trip and the caller's own `proposed`/`draft` plans.
+
+### 5.6 `GET /v1/plans/{planId}`
+
+- Checks: `401 unauthenticated` -> `404 plan-not-found` (if missing, caller not in group, or
+  `status !== "saved"` and `createdBy !== caller.userId`).
+- Returns `200` with the Plan.
+
+### 5.7 `POST /v1/plans/{planId}/confirm-places`
+
+First confirmation: the caller pins and/or removes places from `proposedPlaces` and confirms.
+
+```json
+{
+  "pinnedPlaceIds": ["bao-tang-mau"],
+  "removedPlaceIds": ["cho-dem-vi-du"]
+}
+```
+
+- `pinnedPlaceIds`: optional array of place ids (default `[]`). Each id must be in `proposedPlaces`.
+- `removedPlaceIds`: optional array of place ids (default `[]`). Each id must be in `proposedPlaces`.
+- No id may appear in both `pinnedPlaceIds` and `removedPlaceIds`.
+- At least one place from `proposedPlaces` must remain after removing `removedPlaceIds`.
+- No unknown fields allowed.
+- Checks: `401 unauthenticated` -> `404 plan-not-found` -> `409 invalid-plan-state` (if `saved`) ->
+  `400 validation`.
+- If `status === "draft"` and `pinnedPlaceIds`/`removedPlaceIds` match the already-confirmed sets,
+  returns `200` with the existing draft without running the agent again. If they differ on a `draft`,
+  returns `409 invalid-plan-state`.
+- Otherwise, calls the agent to build a draft schedule with all `pinnedPlaceIds` included and all
+  `removedPlaceIds` excluded, computes cost via `compute_cost` (or `null` if V1 fails), sets
+  `status = "draft"`, and returns `200` with the Plan.
+
+### 5.8 `PUT /v1/plans/{planId}`
+
+Edits the draft schedule before Save.
+
+```json
+{
+  "schedule": { "days": [...] }
+}
+```
+
+- `schedule`: required, must pass `parsePlan` schema validation. No unknown fields.
+- Checks: `401 unauthenticated` -> `404 plan-not-found` -> `409 invalid-plan-state` (if `status !== "draft"`) -> `400 validation`.
+- Recomputes `cost` via `compute_cost` if V1 references pass (otherwise `cost` is `null`), updates
+  `schedule` and `updatedAt`, and returns `200` with the Plan. The plan remains private (`draft`).
+
+### 5.9 `POST /v1/plans/{planId}/save`
+
+Second confirmation (Save): validates the schedule against V1–V5, computes cost, and shares the
+plan with the group.
+
+```json
+{
+  "schedule": { "days": [...] }
+}
+```
+
+- Body is optional. If omitted or `{}` (empty object), the plan's current `schedule` is validated and
+  saved. If `schedule` is provided, it must pass `parsePlan` schema validation and becomes the saved
+  schedule. No unknown fields.
+- Checks:
+  1. `401 unauthenticated`
+  2. `404 plan-not-found` (if missing, caller not in group, or `status !== "saved"` and
+     `createdBy !== caller.userId`)
+  3. `409 invalid-plan-state` (if `status === "proposed"`, because places have not been confirmed)
+  4. If `status === "saved"`:
+     - if `schedule` is omitted or equals the saved `schedule`, returns `200` with the saved Plan
+       (idempotent replay; only one plan is shared);
+     - if `schedule` differs from the saved `schedule`, returns `409 invalid-plan-state`.
+  5. `400 validation` if the body or `schedule` fails schema validation.
+  6. `422 plan-invalid` if `validatePlan` (V1–V5) returns any violation, using the group's current
+     budget and member spending caps from the database. `errors` lists each violation with its rule
+     (`V1`–`V5`) in `detail`.
+- Computes `cost` via `compute_cost`, sets `status = "saved"`, `warnings = []`, `savedAt = now`, and
+  returns `200` with the Plan.
