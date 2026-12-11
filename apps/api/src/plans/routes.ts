@@ -21,6 +21,7 @@ import type { PlanAgent } from './agent.js';
 import type { PlanCatalog } from './catalog.js';
 import { computeCost } from './cost.js';
 import type { Forecast } from './forecast.js';
+import type { DailyPlanLimiter } from './rate-limit.js';
 import type { PlanRecord, PlanRepository, Trip, TripRepository } from './repository.js';
 import { MAX_DAYS, parsePlan, type Plan } from './schedule.js';
 import { memberIdsOf, type SpendingLimits } from './spending.js';
@@ -36,6 +37,7 @@ export interface PlanRouteDeps {
   catalog: PlanCatalog;
   agent: PlanAgent;
   forecast: Forecast | null;
+  planLimiter?: DailyPlanLimiter;
   now: () => Date;
   newId?: () => string;
 }
@@ -195,6 +197,18 @@ async function startPlan(deps: PlanRouteDeps, req: Request, res: Response): Prom
         return;
       }
       res.status(200).json(planView(existing));
+      return;
+    }
+  }
+
+  if (deps.planLimiter !== undefined) {
+    const quota = await deps.planLimiter.consume(caller.session.userId, deps.now());
+    if (!quota.allowed) {
+      sendProblem(
+        res,
+        'rate-limited',
+        `Daily limit of ${quota.limit} new plans per account reached. Try again tomorrow.`,
+      );
       return;
     }
   }

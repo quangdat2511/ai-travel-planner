@@ -25,6 +25,7 @@ export const PROBLEM_TABLE = {
   'plan-not-found': { status: 404, title: 'Plan not found' },
   'invalid-plan-state': { status: 409, title: 'Invalid plan state' },
   'plan-invalid': { status: 422, title: 'Plan breaks a rule' },
+  'rate-limited': { status: 429, title: 'Too many requests' },
 } as const;
 
 export type Slug = keyof typeof PROBLEM_TABLE;

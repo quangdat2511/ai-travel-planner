@@ -414,6 +414,31 @@ describe('5.8-5.9 Manual edit, idempotent Save, and validator V1-V5 at Save', ()
     expectProblem(badBody, 'validation');
     expect(errorFields(badBody)).toEqual(['extra']);
   });
+
+  it('enforces the daily per-account plan limit with 429 rate-limited', async () => {
+    const { app, clock } = makeTestApp({ dailyPlanLimit: 2 });
+    const { an, group } = await world(app);
+    const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
+
+    // First two new plans succeed (Idempotency-Key replay does not consume quota).
+    const first = await startPlan(app, an.token, trip.id, { prompt: 'First' }, 'quota-k1');
+    expect(first.status).toBe(201);
+
+    const replay = await startPlan(app, an.token, trip.id, { prompt: 'First' }, 'quota-k1');
+    expect(replay.status).toBe(200);
+
+    const second = await startPlan(app, an.token, trip.id, { prompt: 'Second' });
+    expect(second.status).toBe(201);
+
+    // Third new plan on the same city day is rejected with 429 rate-limited.
+    const third = await startPlan(app, an.token, trip.id, { prompt: 'Third' });
+    expectProblem(third, 'rate-limited');
+
+    // Advancing to the next city day resets the quota.
+    clock.advance(24 * 60 * 60 * 1000);
+    const nextDay = await startPlan(app, an.token, trip.id, { prompt: 'Next day' });
+    expect(nextDay.status).toBe(201);
+  });
 });
 
 // Keep TypeScript happy about unused import if any.

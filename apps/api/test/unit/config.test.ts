@@ -26,7 +26,36 @@ describe('loadConfig', () => {
 
   it('applies defaults for empty values', () => {
     const config = loadConfig({ CURSOR_SECRET: secret, PORT: '', DATA_DIR: '' });
-    expect(config).toEqual({ CURSOR_SECRET: secret, PORT: 3000, DATA_DIR: '../../data' });
+    expect(config).toEqual({
+      CURSOR_SECRET: secret,
+      PORT: 3000,
+      DATA_DIR: '../../data',
+      OPENCODE_MODE: 'api',
+      OPENCODE_BASE_URL: 'https://opencode.ai/zen/v1',
+      OPENCODE_MODEL: 'opencode/big-pickle',
+      PLAN_DAILY_LIMIT: 20,
+    });
+  });
+
+  it('accepts OpenCode settings and daily plan limit', () => {
+    const config = loadConfig({
+      CURSOR_SECRET: secret,
+      OPENCODE_API_KEY: 'sk-test-key',
+      OPENCODE_MODE: 'headless',
+      OPENCODE_BASE_URL: 'https://opencode.ai/zen/v1',
+      OPENCODE_MODEL: 'gpt-4o-mini',
+      PLAN_DAILY_LIMIT: '5',
+    });
+    expect(config.OPENCODE_API_KEY).toBe('sk-test-key');
+    expect(config.OPENCODE_MODE).toBe('headless');
+    expect(config.OPENCODE_MODEL).toBe('gpt-4o-mini');
+    expect(config.PLAN_DAILY_LIMIT).toBe(5);
+  });
+
+  it('refuses invalid OPENCODE_BASE_URL without printing it', () => {
+    const env = { CURSOR_SECRET: secret, OPENCODE_BASE_URL: 'not-a-secret-url' };
+    expect(() => loadConfig(env)).toThrow(/OPENCODE_BASE_URL/);
+    expect(() => loadConfig(env)).not.toThrow(/not-a-secret-url/);
   });
 
   it('refuses a short cursor secret and does not print it', () => {

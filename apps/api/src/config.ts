@@ -12,6 +12,13 @@ export const envSchema = z.object({
     .string()
     .regex(/^postgres(ql)?:\/\/\S+$/, 'must be a postgres:// or postgresql:// URL')
     .optional(),
+  // OpenCode Zen API key (server-side only, never exposed to browser).
+  OPENCODE_API_KEY: z.string().min(1).optional(),
+  OPENCODE_MODE: z.enum(['api', 'headless']).default('api'),
+  OPENCODE_BASE_URL: z.url().default('https://opencode.ai/zen/v1'),
+  OPENCODE_MODEL: z.string().min(1).default('opencode/big-pickle'),
+  // Daily per-account quota for starting new plans to protect the model key.
+  PLAN_DAILY_LIMIT: z.coerce.number().int().min(1).default(20),
 });
 
 export type Config = z.infer<typeof envSchema>;

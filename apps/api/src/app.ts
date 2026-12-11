@@ -14,6 +14,8 @@ import { placesRouter } from './places/routes.js';
 import { FakePlanAgent, type PlanAgent } from './plans/agent.js';
 import type { PlanCatalog } from './plans/catalog.js';
 import type { Forecast } from './plans/forecast.js';
+import type { ModelClient } from './plans/model-client.js';
+import { type DailyPlanLimiter, InMemoryDailyPlanLimiter } from './plans/rate-limit.js';
 import {
   InMemoryPlanRepository,
   InMemoryTripRepository,
@@ -41,6 +43,9 @@ export interface AppDeps {
   plans?: PlanRepository;
   planCatalog?: PlanCatalog;
   planAgent?: PlanAgent;
+  modelClient?: ModelClient | null;
+  planLimiter?: DailyPlanLimiter;
+  dailyPlanLimit?: number;
   forecast?: Forecast | null;
   /** Optional directory containing the built web static bundle (`apps/web/dist`). */
   webDistDir?: string;
@@ -88,6 +93,7 @@ export function createApp(deps: AppDeps): Express {
     },
     agent: deps.planAgent ?? new FakePlanAgent(deps.places),
     forecast: deps.forecast ?? null,
+    planLimiter: deps.planLimiter ?? new InMemoryDailyPlanLimiter(deps.dailyPlanLimit ?? 20),
     now,
   };
   v1.use('/groups/:groupId/trips', groupTripsRouter(planDeps));
