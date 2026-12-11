@@ -16,6 +16,7 @@ import type { ModelToolDefinition } from './model-client.js';
 import { planSchema } from './schedule.js';
 import type { SpendingLimits } from './spending.js';
 import { dateOfDayNumber, dayNumberOf, hourNumberOf } from './time.js';
+import { validatePlan } from './validator.js';
 
 // The seven JSON tools are the only way a model touches data (issue #12).
 // Every argument is validated with zod, and user/group identity always comes from the session.
@@ -684,6 +685,45 @@ const computeCostSpec = makeTool({
   },
 });
 
+const validatePlanSpec = makeTool({
+  definition: {
+    name: 'validate_plan',
+    description:
+      'Run all five validation rules (V1 references, V2 opening hours, V3 travel time, V4 spending limits, V5 rain risk) on a proposed plan.',
+    parameters: PLAN_JSON_SCHEMA,
+  },
+  schema: planInputSchema,
+  run: async (args, context, deps) => {
+    let forecast = deps.forecast ?? null;
+    if (forecast === null && deps.loadForecast !== undefined) {
+      const dates = args.plan.days.map((d) => d.date).sort(compareCodePoints);
+      const startDate = dates[0];
+      const endDate = dates[dates.length - 1];
+      if (startDate !== undefined && endDate !== undefined) {
+        forecast = await deps.loadForecast(startDate, endDate);
+      }
+    }
+
+    const result = validatePlan(args.plan, {
+      catalog: deps.catalog,
+      spending: context.spending,
+      forecast,
+    });
+    return {
+      ok: true,
+      data: {
+        valid: result.ok,
+        violations: result.violations,
+      },
+    };
+  },
+  summarize: (result) => {
+    if (!result.ok) return `error: ${result.error.code}`;
+    const data = result.data as { valid: boolean; violations: unknown[] };
+    return data.valid ? 'valid (0 violations)' : `invalid (${data.violations.length} violations)`;
+  },
+});
+
 const TOOL_REGISTRY = new Map<string, ToolSpec<z.ZodType>>([
   ['get_profile', getProfileSpec],
   ['search_places', searchPlacesSpec],
@@ -691,6 +731,7 @@ const TOOL_REGISTRY = new Map<string, ToolSpec<z.ZodType>>([
   ['get_travel_time', getTravelTimeSpec],
   ['get_weather', getWeatherSpec],
   ['compute_cost', computeCostSpec],
+  ['validate_plan', validatePlanSpec],
 ]);
 
 export const PLAN_TOOL_DEFINITIONS: readonly ModelToolDefinition[] = [

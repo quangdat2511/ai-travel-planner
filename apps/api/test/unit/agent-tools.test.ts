@@ -9,6 +9,7 @@ import { weatherFixture } from '../support/weather-fixtures.js';
 import {
   executePlanTool,
   PLAN_TOOL_DEFINITIONS,
+  TOOL_NAMES,
   type ToolContext,
   type ToolDeps,
   type ToolLogEntry,
@@ -98,7 +99,8 @@ async function createToolWorld(): Promise<{
 describe('plan tools framework and get_profile', () => {
   it('registers get_profile in PLAN_TOOL_DEFINITIONS', () => {
     const names = PLAN_TOOL_DEFINITIONS.map((d) => d.name);
-    expect(names).toContain('get_profile');
+    expect(names).toEqual([...TOOL_NAMES]);
+    expect(names).toHaveLength(7);
   });
 
   it('returns group member interests and visited places without names or emails', async () => {
@@ -527,6 +529,119 @@ describe('compute_cost tool', () => {
       expect(result.error.code).toBe('invalid_references');
       expect(result.error.issues?.[0]?.message).toContain('u-outsider');
     }
+  });
+});
+
+describe('validate_plan tool', () => {
+  it('validates a compliant plan with zero violations', async () => {
+    const dataset = await loadDataset(DATA_DIR);
+    const { deps, soloContext } = await createToolWorld();
+    const realDeps: ToolDeps = {
+      ...deps,
+      catalog: catalogOf(dataset),
+      menuOf: dataset.menuOf,
+      forecast: weatherFixture('weather-rain.json'),
+    };
+
+    const p001Menu = dataset.menuOf('p001');
+    const firstItem = p001Menu[0];
+    expect(firstItem).toBeDefined();
+    if (firstItem === undefined) return;
+
+    const result = await executePlanTool(
+      'validate_plan',
+      {
+        plan: {
+          days: [
+            {
+              date: '2026-12-07',
+              stops: [
+                {
+                  placeId: 'p001',
+                  arrive: '07:30',
+                  leave: '09:00',
+                  items: [{ memberId: 'u-alice', itemId: firstItem.itemId }],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      soloContext,
+      realDeps,
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data).toEqual({ valid: true, violations: [] });
+  });
+
+  it('reports V4 budget violation using session spending limits and rejects forbidden arguments', async () => {
+    const dataset = await loadDataset(DATA_DIR);
+    const { deps, toolLog } = await createToolWorld();
+    const tightContext: ToolContext = {
+      userId: 'u-alice',
+      groupId: null,
+      spending: solo('u-alice', 1_000),
+      toolLog,
+    };
+    const realDeps: ToolDeps = {
+      ...deps,
+      catalog: catalogOf(dataset),
+      menuOf: dataset.menuOf,
+    };
+
+    const paidItem = dataset.menuOf('p001').find((item) => item.priceVnd > 1_000);
+    expect(paidItem).toBeDefined();
+    if (paidItem === undefined) return;
+
+    const result = await executePlanTool(
+      'validate_plan',
+      {
+        plan: {
+          days: [
+            {
+              date: '2026-12-07',
+              stops: [
+                {
+                  placeId: 'p001',
+                  arrive: '09:00',
+                  leave: '10:00',
+                  items: [{ memberId: 'u-alice', itemId: paidItem.itemId }],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      tightContext,
+      realDeps,
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const data = result.data as { valid: boolean; violations: { rule: string }[] };
+    expect(data.valid).toBe(false);
+    expect(data.violations.some((v) => v.rule === 'V4')).toBe(true);
+
+    const injected = await executePlanTool(
+      'validate_plan',
+      {
+        userId: 'u-outsider',
+        plan: {
+          days: [
+            {
+              date: '2026-12-07',
+              stops: [{ placeId: 'p001', arrive: '09:00', leave: '10:00', items: [] }],
+            },
+          ],
+        },
+      },
+      tightContext,
+      realDeps,
+    );
+    expect(injected.ok).toBe(false);
+    if (!injected.ok) expect(injected.error.code).toBe('forbidden_argument');
   });
 });
 
