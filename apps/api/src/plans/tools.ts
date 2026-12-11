@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { AccountRepository } from '../auth/accounts.js';
 import type { MenuItem } from '../data/dataset.js';
 import type { GroupRepository } from '../groups/repository.js';
-import { DISTRICTS, INTERESTS, PLACE_TYPES, type Interest } from '../places/catalog.js';
+import { DISTRICTS, ID_PATTERN, INTERESTS, PLACE_TYPES, type Interest } from '../places/catalog.js';
 import { isOpenAt } from '../places/hours.js';
 import { placeStatus, type PlaceRecord } from '../places/place.js';
 import type { PlaceRepository } from '../places/repository.js';
@@ -95,6 +95,17 @@ const FORBIDDEN_IDENTITY_KEYS = new Set([
 
 const MAX_SEARCH_LIMIT = 20;
 const DEFAULT_SEARCH_LIMIT = 10;
+const MAX_MENU_ITEMS = 8;
+
+const idSchema = z
+  .string()
+  .regex(ID_PATTERN, 'must be an id of 1 to 64 characters from a-z, 0-9 and -');
+
+const getMenuInputSchema = z
+  .object({
+    placeId: idSchema,
+  })
+  .strict();
 
 const clockSchema = z
   .string()
@@ -350,9 +361,72 @@ const searchPlacesSpec = makeTool({
   },
 });
 
+const getMenuSpec = makeTool({
+  definition: {
+    name: 'get_menu',
+    description: 'Get up to 8 menu items or tickets with integer VND prices for a verified place.',
+    parameters: {
+      type: 'object',
+      properties: {
+        placeId: { type: 'string', pattern: '^[a-z0-9-]{1,64}$' },
+      },
+      required: ['placeId'],
+      additionalProperties: false,
+    },
+  },
+  schema: getMenuInputSchema,
+  run: (args, _context, deps) => {
+    const place = deps.catalog.place(args.placeId);
+    if (place === undefined) {
+      return Promise.resolve({
+        ok: false,
+        error: {
+          code: 'not_found',
+          message: `Place ${args.placeId} does not exist.`,
+        },
+      });
+    }
+    if (placeStatus(place) !== 'checked') {
+      return Promise.resolve({
+        ok: false,
+        error: {
+          code: 'unavailable',
+          message: `Place ${args.placeId} does not have complete hours and menu.`,
+        },
+      });
+    }
+
+    const items = deps
+      .menuOf(place.id)
+      .slice(0, MAX_MENU_ITEMS)
+      .map((item) => ({
+        itemId: item.itemId,
+        name: item.name,
+        kind: item.kind,
+        priceVnd: item.priceVnd,
+      }));
+
+    return Promise.resolve({
+      ok: true,
+      data: {
+        placeId: place.id,
+        placeName: place.name,
+        ticketPriceVnd: place.ticketPriceVnd,
+        items,
+      },
+    });
+  },
+  summarize: (result) => {
+    if (!result.ok) return `error: ${result.error.code}`;
+    const data = result.data as { placeId: string; items: unknown[] };
+    return `${data.placeId}: ${data.items.length} menu items`;
+  },
+});
+
 const TOOL_REGISTRY = new Map<string, ToolSpec<z.ZodType>>([
   ['get_profile', getProfileSpec],
   ['search_places', searchPlacesSpec],
+  ['get_menu', getMenuSpec],
 ]);
 
 export const PLAN_TOOL_DEFINITIONS: readonly ModelToolDefinition[] = [

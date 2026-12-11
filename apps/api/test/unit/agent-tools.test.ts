@@ -3,6 +3,7 @@ import { InMemoryAccountRepository } from '../../src/auth/accounts.js';
 import { loadDataset } from '../../src/data/dataset.js';
 import { InMemoryGroupRepository } from '../../src/groups/repository.js';
 import { InMemoryPlaceRepository } from '../../src/places/repository.js';
+import { catalogOf } from '../../src/plans/catalog.js';
 import {
   executePlanTool,
   PLAN_TOOL_DEFINITIONS,
@@ -302,5 +303,57 @@ describe('search_places tool', () => {
     const ids = data.places.map((p) => p.id);
     expect(ids).not.toContain('p001');
     expect(ids).not.toContain('p002');
+  });
+});
+
+describe('get_menu tool', () => {
+  it('returns menu items and tickets with integer VND prices for a valid place', async () => {
+    const dataset = await loadDataset(DATA_DIR);
+    const { deps, soloContext } = await createToolWorld();
+    const realDeps: ToolDeps = {
+      ...deps,
+      places: new InMemoryPlaceRepository(dataset.places),
+      catalog: catalogOf(dataset),
+      menuOf: dataset.menuOf,
+    };
+
+    const result = await executePlanTool('get_menu', { placeId: 'p001' }, soloContext, realDeps);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const data = result.data as {
+      placeId: string;
+      ticketPriceVnd: number;
+      items: { itemId: string; name: string; kind: string; priceVnd: number }[];
+    };
+    expect(data.placeId).toBe('p001');
+    expect(data.items.length).toBeGreaterThanOrEqual(1);
+    expect(data.items.length).toBeLessThanOrEqual(8);
+    for (const item of data.items) {
+      expect(Number.isInteger(item.priceVnd)).toBe(true);
+      expect(item.priceVnd).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it('returns not_found for unknown placeId and rejects forbidden userId', async () => {
+    const dataset = await loadDataset(DATA_DIR);
+    const { deps, soloContext } = await createToolWorld();
+    const realDeps: ToolDeps = {
+      ...deps,
+      catalog: catalogOf(dataset),
+      menuOf: dataset.menuOf,
+    };
+
+    const missing = await executePlanTool('get_menu', { placeId: 'p999' }, soloContext, realDeps);
+    expect(missing.ok).toBe(false);
+    if (!missing.ok) expect(missing.error.code).toBe('not_found');
+
+    const injected = await executePlanTool(
+      'get_menu',
+      { placeId: 'p001', userId: 'u-outsider' },
+      soloContext,
+      realDeps,
+    );
+    expect(injected.ok).toBe(false);
+    if (!injected.ok) expect(injected.error.code).toBe('forbidden_argument');
   });
 });
