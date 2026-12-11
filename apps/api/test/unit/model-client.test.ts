@@ -227,6 +227,32 @@ describe('OpenCodeHeadlessModelClient', () => {
       client.generate({ messages: [{ role: 'user', content: 'hi' }] }),
     ).rejects.toMatchObject({ name: 'ModelClientError', code: 'process_error' });
   });
+
+  it('parses text-based tool calls in headless mode when tools are provided', async () => {
+    const runner: HeadlessCommandRunner = (opts) => {
+      expect(opts.stdin).toContain('search_places');
+      const stdout = JSON.stringify({
+        type: 'text',
+        part: {
+          text: '```json\n{"toolCalls":[{"name":"search_places","arguments":{"limit":5}}]}\n```',
+        },
+      });
+      return Promise.resolve({ exitCode: 0, stdout, stderr: '' });
+    };
+
+    const client = new OpenCodeHeadlessModelClient({ runner });
+    const res = await client.generate({
+      messages: [{ role: 'user', content: 'Find places' }],
+      tools: [
+        { name: 'search_places', description: 'Search places', parameters: { type: 'object' } },
+      ],
+    });
+
+    expect(res.finishReason).toBe('tool_calls');
+    expect(res.toolCalls).toHaveLength(1);
+    expect(res.toolCalls[0]?.name).toBe('search_places');
+    expect(JSON.parse(res.toolCalls[0]?.arguments ?? '{}')).toEqual({ limit: 5 });
+  });
 });
 
 describe('createModelClient and pricing', () => {

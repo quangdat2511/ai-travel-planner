@@ -216,6 +216,7 @@ async function startPlan(deps: PlanRouteDeps, req: Request, res: Response): Prom
   const memberInterests = await collectMemberInterests(deps, found.group);
   const proposal = await deps.agent.proposePlaces({
     trip: found.trip,
+    userId: caller.session.userId,
     prompt,
     memberInterests,
     catalog: deps.catalog,
@@ -313,6 +314,7 @@ async function confirmPlaces(deps: PlanRouteDeps, req: Request, res: Response): 
   const spending = spendingFromGroup(found.group);
   const built = await deps.agent.buildSchedule({
     trip: found.trip,
+    userId: caller.session.userId,
     prompt: found.plan.prompt,
     keptPlaceIds,
     pinnedPlaceIds: pinned,

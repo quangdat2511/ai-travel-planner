@@ -416,20 +416,96 @@ const headlessEventSchema = z.object({
 });
 
 function formatMessagesForHeadless(request: ModelGenerateRequest): string {
-  const sections = request.messages.map((msg) => `[${msg.role}]\n${msg.content ?? ''}`);
+  const sections = request.messages.map((msg) => {
+    const header =
+      msg.role === 'tool' && msg.toolCallId !== undefined
+        ? `[tool:${msg.toolCallId}${msg.name === undefined ? '' : `:${msg.name}`}]`
+        : `[${msg.role}]`;
+    const parts: string[] = [];
+    if (msg.content !== null && msg.content !== '') {
+      parts.push(msg.content);
+    }
+    if (msg.toolCalls !== undefined && msg.toolCalls.length > 0) {
+      parts.push(
+        `toolCalls: ${JSON.stringify(
+          msg.toolCalls.map((c) => ({ id: c.id, name: c.name, arguments: c.arguments })),
+        )}`,
+      );
+    }
+    return `${header}\n${parts.join('\n')}`;
+  });
   if (request.tools !== undefined && request.tools.length > 0) {
     sections.push(
       `[tools]\n${JSON.stringify(
-        request.tools.map((t) => ({ name: t.name, description: t.description })),
-      )}`,
+        request.tools.map((t) => ({
+          name: t.name,
+          description: t.description,
+          parameters: t.parameters,
+        })),
+      )}\nTo call tools, reply with JSON ONLY: {"toolCalls":[{"name":"<tool_name>","arguments":{...}}]}. Otherwise reply with your final JSON answer.`,
     );
   }
   return sections.join('\n\n');
 }
 
+const headlessToolCallItemSchema = z.object({
+  id: z.string().optional(),
+  name: z.string().min(1),
+  arguments: z.union([z.string(), z.record(z.string(), z.unknown())]).default({}),
+});
+
+const headlessToolCallsEnvelopeSchema = z.object({
+  toolCalls: z.array(headlessToolCallItemSchema).min(1),
+});
+
+const headlessSingleToolCallSchema = z.object({
+  tool: z.string().min(1),
+  arguments: z.union([z.string(), z.record(z.string(), z.unknown())]).default({}),
+});
+
+function stripJsonCodeFence(raw: string): string {
+  const trimmed = raw.trim();
+  const match = /^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i.exec(trimmed);
+  return match?.[1]?.trim() ?? trimmed;
+}
+
+function normalizeToolCallArgs(args: string | Record<string, unknown>): string {
+  return typeof args === 'string' ? args : JSON.stringify(args);
+}
+
+function parseHeadlessToolCalls(content: string | null): ModelToolCall[] {
+  if (content === null) return [];
+  const candidate = stripJsonCodeFence(content);
+  if (!candidate.startsWith('{')) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(candidate);
+  } catch {
+    return [];
+  }
+  const multi = headlessToolCallsEnvelopeSchema.safeParse(parsed);
+  if (multi.success) {
+    return multi.data.toolCalls.map((tc, index) => ({
+      id: tc.id ?? `headless-tc-${index + 1}`,
+      name: tc.name,
+      arguments: normalizeToolCallArgs(tc.arguments),
+    }));
+  }
+  const single = headlessSingleToolCallSchema.safeParse(parsed);
+  if (single.success) {
+    return [
+      {
+        id: 'headless-tc-1',
+        name: single.data.tool,
+        arguments: normalizeToolCallArgs(single.data.arguments),
+      },
+    ];
+  }
+  return [];
+}
+
 /**
- * Calls `opencode run --format json --model <model>` in headless mode so local/free OpenCode
- * models can be used without a separate API key.
+ * Calls `opencode run --format json --model <model>` in headless mode.
  */
 export class OpenCodeHeadlessModelClient implements ModelClient {
   readonly model: string;
@@ -487,10 +563,14 @@ export class OpenCodeHeadlessModelClient implements ModelClient {
       }
 
       const content = texts.length > 0 ? texts.join('') : result.stdout.trim() || null;
+      const toolCalls =
+        request.tools !== undefined && request.tools.length > 0
+          ? parseHeadlessToolCalls(content)
+          : [];
       return {
-        content,
-        toolCalls: [],
-        finishReason: 'stop',
+        content: toolCalls.length > 0 ? null : content,
+        toolCalls,
+        finishReason: toolCalls.length > 0 ? 'tool_calls' : 'stop',
         usage: {
           inputTokens,
           outputTokens,
