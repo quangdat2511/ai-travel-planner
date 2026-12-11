@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { InMemoryAccountRepository } from '../../src/auth/accounts.js';
+import { loadDataset } from '../../src/data/dataset.js';
 import { InMemoryGroupRepository } from '../../src/groups/repository.js';
 import { InMemoryPlaceRepository } from '../../src/places/repository.js';
 import {
@@ -10,7 +11,7 @@ import {
   type ToolLogEntry,
 } from '../../src/plans/tools.js';
 import { InMemoryUserPlaceRepository } from '../../src/users/user-places.js';
-import { catalogOfPlaces, solo } from '../support/plan-fixtures.js';
+import { catalogOfPlaces, DATA_DIR, solo } from '../support/plan-fixtures.js';
 
 async function createToolWorld(): Promise<{
   deps: ToolDeps;
@@ -202,5 +203,104 @@ describe('plan tools framework and get_profile', () => {
     }
 
     expect(toolLog).toHaveLength(3);
+  });
+});
+
+describe('search_places tool', () => {
+  it('filters by type, district, priceLevels, and openAt and caps returned count', async () => {
+    const dataset = await loadDataset(DATA_DIR);
+    const { deps, groupContext } = await createToolWorld();
+    const realDeps: ToolDeps = {
+      ...deps,
+      places: new InMemoryPlaceRepository(dataset.places),
+      menuOf: dataset.menuOf,
+    };
+
+    const result = await executePlanTool(
+      'search_places',
+      {
+        types: ['museum'],
+        districts: ['quan-1', 'quan-3'],
+        priceLevels: [1, 2],
+        openAt: { date: '2026-12-07', time: '09:30' },
+        limit: 5,
+      },
+      groupContext,
+      realDeps,
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const data = result.data as {
+      totalMatched: number;
+      returnedCount: number;
+      places: { id: string; type: string; district: string; priceLevel: number }[];
+    };
+    expect(data.returnedCount).toBeGreaterThan(0);
+    expect(data.returnedCount).toBeLessThanOrEqual(5);
+    for (const p of data.places) {
+      expect(p.type).toBe('museum');
+      expect(['quan-1', 'quan-3']).toContain(p.district);
+      expect([1, 2]).toContain(p.priceLevel);
+    }
+  });
+
+  it('never returns all 150 places at once and never returns incomplete places (rule P4)', async () => {
+    const dataset = await loadDataset(DATA_DIR);
+    const sample = dataset.places[0];
+    expect(sample).toBeDefined();
+    if (sample === undefined) return;
+
+    const incompleteNoHours = { ...sample, id: 'p-no-hours', openingHours: null };
+    const incompleteNoMenu = { ...sample, id: 'p-no-menu', menuItemCount: 0 };
+
+    const { deps, soloContext } = await createToolWorld();
+    const realDeps: ToolDeps = {
+      ...deps,
+      places: new InMemoryPlaceRepository([incompleteNoHours, incompleteNoMenu, ...dataset.places]),
+      menuOf: dataset.menuOf,
+    };
+
+    const result = await executePlanTool('search_places', {}, soloContext, realDeps);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const data = result.data as {
+      totalMatched: number;
+      returnedCount: number;
+      places: { id: string }[];
+    };
+    expect(data.returnedCount).toBe(10);
+    expect(data.totalMatched).toBe(150);
+
+    const overLimit = await executePlanTool('search_places', { limit: 150 }, soloContext, realDeps);
+    expect(overLimit.ok).toBe(false);
+    if (!overLimit.ok) expect(overLimit.error.code).toBe('invalid_arguments');
+
+    const ids = data.places.map((p) => p.id);
+    expect(ids).not.toContain('p-no-hours');
+    expect(ids).not.toContain('p-no-menu');
+  });
+
+  it('excludes places visited by session group members when excludeVisited is true', async () => {
+    const dataset = await loadDataset(DATA_DIR);
+    const { deps, groupContext } = await createToolWorld();
+    const realDeps: ToolDeps = {
+      ...deps,
+      places: new InMemoryPlaceRepository(dataset.places.slice(0, 5)),
+      menuOf: dataset.menuOf,
+    };
+
+    const result = await executePlanTool(
+      'search_places',
+      { excludeVisited: true, limit: 10 },
+      groupContext,
+      realDeps,
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const data = result.data as { places: { id: string }[] };
+    const ids = data.places.map((p) => p.id);
+    expect(ids).not.toContain('p001');
+    expect(ids).not.toContain('p002');
   });
 });

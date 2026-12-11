@@ -2,9 +2,11 @@ import { z } from 'zod';
 import type { AccountRepository } from '../auth/accounts.js';
 import type { MenuItem } from '../data/dataset.js';
 import type { GroupRepository } from '../groups/repository.js';
-import type { Interest } from '../places/catalog.js';
+import { DISTRICTS, INTERESTS, PLACE_TYPES, type Interest } from '../places/catalog.js';
+import { isOpenAt } from '../places/hours.js';
+import { placeStatus, type PlaceRecord } from '../places/place.js';
 import type { PlaceRepository } from '../places/repository.js';
-import { compareCodePoints } from '../places/text.js';
+import { compareCodePoints, foldText } from '../places/text.js';
 import { travelerProfile } from '../users/profile.js';
 import type { UserPlaceRepository } from '../users/user-places.js';
 import type { PlanCatalog } from './catalog.js';
@@ -90,6 +92,31 @@ const FORBIDDEN_IDENTITY_KEYS = new Set([
   'groupId',
   'group_id',
 ]);
+
+const MAX_SEARCH_LIMIT = 20;
+const DEFAULT_SEARCH_LIMIT = 10;
+
+const clockSchema = z
+  .string()
+  .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'must be HH:MM from 00:00 to 23:59');
+
+const openAtSchema = z.union([
+  z.iso.datetime({ offset: true }),
+  z.object({ date: z.iso.date(), time: clockSchema }).strict(),
+]);
+
+const searchPlacesInputSchema = z
+  .object({
+    types: z.array(z.enum(PLACE_TYPES)).min(1).max(PLACE_TYPES.length).optional(),
+    districts: z.array(z.enum(DISTRICTS)).min(1).max(DISTRICTS.length).optional(),
+    priceLevels: z.array(z.int().min(1).max(4)).min(1).max(4).optional(),
+    interests: z.array(z.enum(INTERESTS)).min(1).max(INTERESTS.length).optional(),
+    q: z.string().trim().min(1).max(100).optional(),
+    openAt: openAtSchema.optional(),
+    excludeVisited: z.boolean().optional(),
+    limit: z.int().min(1).max(MAX_SEARCH_LIMIT).default(DEFAULT_SEARCH_LIMIT),
+  })
+  .strict();
 
 const getProfileInputSchema = z.object({}).strict();
 
@@ -205,7 +232,128 @@ const getProfileSpec = makeTool({
   },
 });
 
-const TOOL_REGISTRY = new Map<string, ToolSpec<z.ZodType>>([['get_profile', getProfileSpec]]);
+function openAtInstantMs(openAt: z.output<typeof openAtSchema>): number {
+  if (typeof openAt === 'string') return Date.parse(openAt);
+  return Date.parse(`${openAt.date}T${openAt.time}:00+07:00`);
+}
+
+function summarizePlace(place: PlaceRecord) {
+  return {
+    id: place.id,
+    name: place.name,
+    nameEn: place.nameEn,
+    type: place.type,
+    district: place.district,
+    setting: place.setting,
+    priceLevel: place.priceLevel,
+    ticketPriceVnd: place.ticketPriceVnd,
+    typicalDurationMin: place.typicalDurationMin,
+    interests: place.interests,
+    openingHours: place.openingHours,
+    description: place.description,
+  };
+}
+
+async function sessionVisitedPlaceIds(
+  context: ToolContext,
+  deps: ToolDeps,
+): Promise<ReadonlySet<string>> {
+  if (context.groupId === null) {
+    return deps.userPlaces.visitedPlaceIds(context.userId);
+  }
+  const memberIds = await deps.groups.memberIds(context.groupId);
+  if (!memberIds?.includes(context.userId)) {
+    return new Set();
+  }
+  const visited = new Set<string>();
+  for (const memberId of memberIds) {
+    for (const placeId of await deps.userPlaces.visitedPlaceIds(memberId)) {
+      visited.add(placeId);
+    }
+  }
+  return visited;
+}
+
+const searchPlacesSpec = makeTool({
+  definition: {
+    name: 'search_places',
+    description:
+      'Search verified places by type, district, priceLevel (1-4), opening time, interests, or keyword. Returns at most 20 complete places.',
+    parameters: {
+      type: 'object',
+      properties: {
+        types: { type: 'array', items: { type: 'string', enum: [...PLACE_TYPES] } },
+        districts: { type: 'array', items: { type: 'string', enum: [...DISTRICTS] } },
+        priceLevels: { type: 'array', items: { type: 'integer', minimum: 1, maximum: 4 } },
+        interests: { type: 'array', items: { type: 'string', enum: [...INTERESTS] } },
+        q: { type: 'string', minLength: 1, maxLength: 100 },
+        openAt: {
+          description: 'ISO datetime with offset or { date: YYYY-MM-DD, time: HH:MM } in city time',
+        },
+        excludeVisited: { type: 'boolean' },
+        limit: { type: 'integer', minimum: 1, maximum: MAX_SEARCH_LIMIT },
+      },
+      additionalProperties: false,
+    },
+  },
+  schema: searchPlacesInputSchema,
+  run: async (args, context, deps) => {
+    const all = await deps.places.list();
+    const visited = args.excludeVisited ? await sessionVisitedPlaceIds(context, deps) : null;
+    const typeSet = args.types ? new Set(args.types) : null;
+    const districtSet = args.districts ? new Set(args.districts) : null;
+    const priceSet = args.priceLevels ? new Set(args.priceLevels) : null;
+    const interestSet = args.interests ? new Set(args.interests) : null;
+    const needle = args.q !== undefined ? foldText(args.q) : null;
+    const openMs = args.openAt !== undefined ? openAtInstantMs(args.openAt) : null;
+
+    const matched = all.filter((place) => {
+      // Rule P4: never return places missing opening hours, ticket price, or menu items.
+      if (placeStatus(place) !== 'checked') return false;
+      if (place.openingHours === null) return false;
+      if (typeSet !== null && !typeSet.has(place.type)) return false;
+      if (districtSet !== null && !districtSet.has(place.district)) return false;
+      if (priceSet !== null && !priceSet.has(place.priceLevel)) return false;
+      if (interestSet !== null && !place.interests.some((i) => interestSet.has(i))) return false;
+      if (visited?.has(place.id)) return false;
+      if (openMs !== null && !isOpenAt(place.openingHours, openMs)) return false;
+      if (needle !== null) {
+        const haystack = foldText(`${place.name} ${place.nameEn ?? ''} ${place.description}`);
+        if (!haystack.includes(needle)) return false;
+      }
+      return true;
+    });
+
+    const sorted = [...matched].sort((a, b) => {
+      if (interestSet !== null) {
+        const aScore = a.interests.filter((i) => interestSet.has(i)).length;
+        const bScore = b.interests.filter((i) => interestSet.has(i)).length;
+        if (aScore !== bScore) return bScore - aScore;
+      }
+      return compareCodePoints(a.id, b.id);
+    });
+
+    const limited = sorted.slice(0, args.limit);
+    return {
+      ok: true,
+      data: {
+        totalMatched: sorted.length,
+        returnedCount: limited.length,
+        places: limited.map(summarizePlace),
+      },
+    };
+  },
+  summarize: (result) => {
+    if (!result.ok) return `error: ${result.error.code}`;
+    const data = result.data as { returnedCount: number; totalMatched: number };
+    return `returned ${data.returnedCount} of ${data.totalMatched} places`;
+  },
+});
+
+const TOOL_REGISTRY = new Map<string, ToolSpec<z.ZodType>>([
+  ['get_profile', getProfileSpec],
+  ['search_places', searchPlacesSpec],
+]);
 
 export const PLAN_TOOL_DEFINITIONS: readonly ModelToolDefinition[] = [
   ...TOOL_REGISTRY.values(),
