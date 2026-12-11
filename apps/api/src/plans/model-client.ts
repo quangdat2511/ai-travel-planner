@@ -78,8 +78,13 @@ export interface ModelPricing {
  * Free models on OpenCode Zen / headless CLI cost $0.00.
  */
 export const MODEL_PRICING: Readonly<Record<string, ModelPricing>> = {
+  'big-pickle': { inputPerMillionUsd: 0, outputPerMillionUsd: 0 },
   'opencode/big-pickle': { inputPerMillionUsd: 0, outputPerMillionUsd: 0 },
-  'opencode/deepseek-v4.1-flash-free': { inputPerMillionUsd: 0, outputPerMillionUsd: 0 },
+  'deepseek-v4.1-flash-free': { inputPerMillionUsd: 0, outputPerMillionUsd: 0 },
+  'mimo-v2.6-flash-free': { inputPerMillionUsd: 0, outputPerMillionUsd: 0 },
+  'claude-haiku-5-5': { inputPerMillionUsd: 0.1, outputPerMillionUsd: 0.5 },
+  'gpt-6-luna': { inputPerMillionUsd: 0.1, outputPerMillionUsd: 0.5 },
+  'deepseek-v4.1-flash': { inputPerMillionUsd: 0.12, outputPerMillionUsd: 0.48 },
   'gpt-4o-mini': { inputPerMillionUsd: 0.15, outputPerMillionUsd: 0.6 },
   'claude-haiku-4-5': { inputPerMillionUsd: 1.0, outputPerMillionUsd: 5.0 },
 };
@@ -251,7 +256,8 @@ export class OpenCodeModelClient implements ModelClient {
     this.apiKey = trimmedKey;
     const base = (options.baseUrl ?? 'https://opencode.ai/zen/v1').replace(/\/+$/, '');
     this.endpoint = `${base}/chat/completions`;
-    this.model = options.model ?? 'opencode/big-pickle';
+    // OpenCode Zen HTTP API expects bare model ids (e.g. `big-pickle`), whereas the CLI uses `opencode/big-pickle`.
+    this.model = (options.model ?? 'big-pickle').replace(/^opencode\//, '');
     this.defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.fetchImpl = options.fetchImpl ?? ((url, init) => globalThis.fetch(url, init));
   }
@@ -431,7 +437,8 @@ export class OpenCodeHeadlessModelClient implements ModelClient {
   private readonly runner: HeadlessCommandRunner;
 
   constructor(options: OpenCodeHeadlessModelClientOptions = {}) {
-    this.model = options.model ?? 'opencode/big-pickle';
+    const raw = options.model ?? 'opencode/big-pickle';
+    this.model = raw.includes('/') ? raw : `opencode/${raw}`;
     this.defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.runner = options.runner ?? defaultHeadlessRunner;
   }

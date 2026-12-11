@@ -32,7 +32,7 @@ describe('loadConfig', () => {
       DATA_DIR: '../../data',
       OPENCODE_MODE: 'api',
       OPENCODE_BASE_URL: 'https://opencode.ai/zen/v1',
-      OPENCODE_MODEL: 'opencode/big-pickle',
+      OPENCODE_MODEL: 'big-pickle',
       PLAN_DAILY_LIMIT: 20,
     });
   });
