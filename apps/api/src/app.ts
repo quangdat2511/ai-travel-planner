@@ -11,7 +11,12 @@ import { groupsRouter, invitesRouter } from './groups/routes.js';
 import { INTERNAL_DETAIL, sendProblem } from './http/problem.js';
 import type { PlaceRepository } from './places/repository.js';
 import { placesRouter } from './places/routes.js';
-import { FakePlanAgent, type PlanAgent } from './plans/agent.js';
+import {
+  FakePlanAgent,
+  ModelPlanAgent,
+  type PlanAgent,
+  type PlanAgentRunLog,
+} from './plans/agent.js';
 import type { PlanCatalog } from './plans/catalog.js';
 import type { Forecast } from './plans/forecast.js';
 import type { ModelClient } from './plans/model-client.js';
@@ -44,6 +49,7 @@ export interface AppDeps {
   planCatalog?: PlanCatalog;
   planAgent?: PlanAgent;
   modelClient?: ModelClient | null;
+  onPlanRunLog?: (log: PlanAgentRunLog) => void;
   planLimiter?: DailyPlanLimiter;
   dailyPlanLimit?: number;
   forecast?: Forecast | null;
@@ -91,7 +97,22 @@ export function createApp(deps: AppDeps): Express {
       menuItem: () => undefined,
       travelTime: () => null,
     },
-    agent: deps.planAgent ?? new FakePlanAgent(deps.places),
+    agent:
+      deps.planAgent ??
+      (deps.modelClient != null
+        ? new ModelPlanAgent({
+            modelClient: deps.modelClient,
+            toolDeps: {
+              accounts: deps.accounts,
+              userPlaces: deps.userPlaces,
+              groups: deps.groups,
+              places: deps.places,
+              menuOf: deps.menuOf ?? (() => []),
+            },
+            now,
+            ...(deps.onPlanRunLog === undefined ? {} : { onRunLog: deps.onPlanRunLog }),
+          })
+        : new FakePlanAgent(deps.places)),
     forecast: deps.forecast ?? null,
     planLimiter: deps.planLimiter ?? new InMemoryDailyPlanLimiter(deps.dailyPlanLimit ?? 20),
     now,
