@@ -10,9 +10,10 @@ import { compareCodePoints, foldText } from '../places/text.js';
 import { travelerProfile } from '../users/profile.js';
 import type { UserPlaceRepository } from '../users/user-places.js';
 import type { PlanCatalog } from './catalog.js';
-import type { Forecast } from './forecast.js';
+import { RAIN_LIMIT_PERCENT, vietnamHolidaysInRange, type Forecast } from './forecast.js';
 import type { ModelToolDefinition } from './model-client.js';
 import type { SpendingLimits } from './spending.js';
+import { dateOfDayNumber, dayNumberOf, hourNumberOf } from './time.js';
 
 // The seven JSON tools are the only way a model touches data (issue #12).
 // Every argument is validated with zod, and user/group identity always comes from the session.
@@ -81,6 +82,7 @@ export interface ToolDeps {
   catalog: PlanCatalog;
   menuOf: (placeId: string) => readonly MenuItem[];
   forecast?: Forecast | null;
+  loadForecast?: (startDate: string, endDate: string) => Promise<Forecast | null>;
   now?: () => Date;
 }
 
@@ -97,6 +99,7 @@ const MAX_SEARCH_LIMIT = 20;
 const DEFAULT_SEARCH_LIMIT = 10;
 const MAX_MENU_ITEMS = 8;
 const MAX_TRAVEL_PLACE_IDS = 10;
+const MAX_WEATHER_DAYS = 14;
 
 const idSchema = z
   .string()
@@ -114,6 +117,30 @@ const getTravelTimeInputSchema = z
     allPairs: z.boolean().optional(),
   })
   .strict();
+
+const getWeatherInputSchema = z
+  .object({
+    startDate: z.iso.date(),
+    endDate: z.iso.date().optional(),
+  })
+  .strict()
+  .superRefine((val, ctx) => {
+    const start = dayNumberOf(val.startDate);
+    const end = dayNumberOf(val.endDate ?? val.startDate);
+    if (end < start) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['endDate'],
+        message: 'must be on or after startDate',
+      });
+    } else if (end - start + 1 > MAX_WEATHER_DAYS) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['endDate'],
+        message: `must be at most ${MAX_WEATHER_DAYS} days`,
+      });
+    }
+  });
 
 const clockSchema = z
   .string()
@@ -498,11 +525,79 @@ const getTravelTimeSpec = makeTool({
   },
 });
 
+const getWeatherSpec = makeTool({
+  definition: {
+    name: 'get_weather',
+    description:
+      'Get hourly rain probability (percent) and Vietnam public holidays for a date range (YYYY-MM-DD, city time UTC+7).',
+    parameters: {
+      type: 'object',
+      properties: {
+        startDate: { type: 'string', format: 'date' },
+        endDate: { type: 'string', format: 'date' },
+      },
+      required: ['startDate'],
+      additionalProperties: false,
+    },
+  },
+  schema: getWeatherInputSchema,
+  run: async (args, _context, deps) => {
+    const endDate = args.endDate ?? args.startDate;
+    const forecast =
+      deps.forecast ??
+      (deps.loadForecast !== undefined ? await deps.loadForecast(args.startDate, endDate) : null);
+
+    const startDay = dayNumberOf(args.startDate);
+    const endDay = dayNumberOf(endDate);
+    const hours: {
+      date: string;
+      hour: number;
+      probabilityPercent: number | null;
+      rainRisk: boolean;
+    }[] = [];
+
+    if (forecast !== null) {
+      for (let day = startDay; day <= endDay; day++) {
+        const date = dateOfDayNumber(day);
+        for (let hour = 0; hour < 24; hour++) {
+          const key = hourNumberOf(date, hour);
+          if (!forecast.rainPercentByHour.has(key)) continue;
+          const probabilityPercent = forecast.rainPercentByHour.get(key) ?? null;
+          hours.push({
+            date,
+            hour,
+            probabilityPercent,
+            rainRisk: probabilityPercent !== null && probabilityPercent > RAIN_LIMIT_PERCENT,
+          });
+        }
+      }
+    }
+
+    const holidays = vietnamHolidaysInRange(args.startDate, endDate);
+    return {
+      ok: true,
+      data: {
+        startDate: args.startDate,
+        endDate,
+        rainLimitPercent: RAIN_LIMIT_PERCENT,
+        hours,
+        holidays,
+      },
+    };
+  },
+  summarize: (result) => {
+    if (!result.ok) return `error: ${result.error.code}`;
+    const data = result.data as { hours: unknown[]; holidays: unknown[] };
+    return `${data.hours.length} hours, ${data.holidays.length} holidays`;
+  },
+});
+
 const TOOL_REGISTRY = new Map<string, ToolSpec<z.ZodType>>([
   ['get_profile', getProfileSpec],
   ['search_places', searchPlacesSpec],
   ['get_menu', getMenuSpec],
   ['get_travel_time', getTravelTimeSpec],
+  ['get_weather', getWeatherSpec],
 ]);
 
 export const PLAN_TOOL_DEFINITIONS: readonly ModelToolDefinition[] = [

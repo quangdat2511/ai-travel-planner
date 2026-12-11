@@ -4,6 +4,8 @@ import { loadDataset } from '../../src/data/dataset.js';
 import { InMemoryGroupRepository } from '../../src/groups/repository.js';
 import { InMemoryPlaceRepository } from '../../src/places/repository.js';
 import { catalogOf } from '../../src/plans/catalog.js';
+import { fetchOpenMeteoForecast } from '../../src/plans/forecast.js';
+import { weatherFixture } from '../support/weather-fixtures.js';
 import {
   executePlanTool,
   PLAN_TOOL_DEFINITIONS,
@@ -427,5 +429,84 @@ describe('get_travel_time tool', () => {
     );
     expect(tooShort.ok).toBe(false);
     if (!tooShort.ok) expect(tooShort.error.code).toBe('invalid_arguments');
+  });
+});
+
+describe('get_weather tool', () => {
+  it('reads hourly rain from static forecast fixture and flags rainRisk > 60%', async () => {
+    const { deps, soloContext } = await createToolWorld();
+    const weatherDeps: ToolDeps = {
+      ...deps,
+      forecast: weatherFixture('weather-rain.json'),
+    };
+
+    const result = await executePlanTool(
+      'get_weather',
+      { startDate: '2026-12-07', endDate: '2026-12-08' },
+      soloContext,
+      weatherDeps,
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const data = result.data as {
+      rainLimitPercent: number;
+      hours: { date: string; hour: number; probabilityPercent: number | null; rainRisk: boolean }[];
+      holidays: { date: string; name: string }[];
+    };
+    expect(data.rainLimitPercent).toBe(60);
+    const hour8 = data.hours.find((h) => h.date === '2026-12-07' && h.hour === 8);
+    const hour9 = data.hours.find((h) => h.date === '2026-12-07' && h.hour === 9);
+    expect(hour8).toMatchObject({ probabilityPercent: 60, rainRisk: false });
+    expect(hour9).toMatchObject({ probabilityPercent: 61, rainRisk: true });
+    expect(data.holidays).toEqual([]);
+  });
+
+  it('loads Open-Meteo forecast via loadForecast and returns Vietnam public holidays', async () => {
+    const { deps, soloContext } = await createToolWorld();
+    const fakeFetch = () =>
+      Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () =>
+          Promise.resolve({
+            hourly: {
+              time: ['2026-04-30T09:00', '2026-04-30T10:00'],
+              precipitation_probability: [15, 80],
+            },
+          }),
+      });
+
+    const weatherDeps: ToolDeps = {
+      ...deps,
+      loadForecast: (start, end) => fetchOpenMeteoForecast(start, end, fakeFetch),
+    };
+
+    const result = await executePlanTool(
+      'get_weather',
+      { startDate: '2026-04-30', endDate: '2026-05-01' },
+      soloContext,
+      weatherDeps,
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const data = result.data as {
+      hours: { date: string; hour: number; rainRisk: boolean }[];
+      holidays: { date: string; nameEn: string }[];
+    };
+    expect(data.hours).toHaveLength(2);
+    expect(data.hours[1]).toMatchObject({ date: '2026-04-30', hour: 10, rainRisk: true });
+    expect(data.holidays.map((h) => h.date)).toEqual(['2026-04-30', '2026-05-01']);
+  });
+
+  it('rejects endDate earlier than startDate', async () => {
+    const { deps, soloContext } = await createToolWorld();
+    const result = await executePlanTool(
+      'get_weather',
+      { startDate: '2026-12-10', endDate: '2026-12-07' },
+      soloContext,
+      deps,
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe('invalid_arguments');
   });
 });

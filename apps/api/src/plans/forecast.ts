@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { hourNumberOf } from './time.js';
+import { dateOfDayNumber, dayNumberOf, hourNumberOf } from './time.js';
 
 // The chance of rain for one hour of city time. The class publishes `travel-eval/README.md` on
 // 7 Dec 2026, and the CLI of #17 maps its weather file to `HourlyRain[]`. The validator takes the
@@ -69,4 +69,109 @@ export function parseForecastFile(value: unknown): Forecast {
     throw new ForecastError(`the weather file is invalid: ${detail}`);
   }
   return buildForecast(result.data.hours);
+}
+
+export interface Holiday {
+  date: string;
+  name: string;
+  nameEn: string;
+}
+
+const FIXED_HOLIDAYS: readonly { monthDay: string; name: string; nameEn: string }[] = [
+  { monthDay: '01-01', name: 'Tết Dương lịch', nameEn: "New Year's Day" },
+  { monthDay: '04-30', name: 'Ngày Giải phóng miền Nam', nameEn: 'Reunification Day' },
+  { monthDay: '05-01', name: 'Quốc tế Lao động', nameEn: 'International Workers Day' },
+  { monthDay: '09-02', name: 'Quốc khánh', nameEn: 'National Day' },
+];
+
+const LUNAR_HOLIDAYS: readonly Holiday[] = [
+  { date: '2026-02-16', name: 'Tết Nguyên Đán', nameEn: 'Lunar New Year' },
+  { date: '2026-02-17', name: 'Tết Nguyên Đán', nameEn: 'Lunar New Year' },
+  { date: '2026-02-18', name: 'Tết Nguyên Đán', nameEn: 'Lunar New Year' },
+  { date: '2026-02-19', name: 'Tết Nguyên Đán', nameEn: 'Lunar New Year' },
+  { date: '2026-02-20', name: 'Tết Nguyên Đán', nameEn: 'Lunar New Year' },
+  { date: '2026-04-26', name: 'Giỗ Tổ Hùng Vương', nameEn: 'Hung Kings Commemoration Day' },
+  { date: '2027-02-05', name: 'Tết Nguyên Đán', nameEn: 'Lunar New Year' },
+  { date: '2027-02-06', name: 'Tết Nguyên Đán', nameEn: 'Lunar New Year' },
+  { date: '2027-02-07', name: 'Tết Nguyên Đán', nameEn: 'Lunar New Year' },
+  { date: '2027-02-08', name: 'Tết Nguyên Đán', nameEn: 'Lunar New Year' },
+  { date: '2027-02-09', name: 'Tết Nguyên Đán', nameEn: 'Lunar New Year' },
+  { date: '2027-04-16', name: 'Giỗ Tổ Hùng Vương', nameEn: 'Hung Kings Commemoration Day' },
+];
+
+/** Returns Vietnam public holidays falling within `[startDate, endDate]` (inclusive). */
+export function vietnamHolidaysInRange(startDate: string, endDate: string): readonly Holiday[] {
+  const startDay = dayNumberOf(startDate);
+  const endDay = dayNumberOf(endDate);
+  if (endDay < startDay) return [];
+
+  const lunarByDate = new Map(LUNAR_HOLIDAYS.map((h) => [h.date, h]));
+  const holidays: Holiday[] = [];
+  for (let day = startDay; day <= endDay; day++) {
+    const date = dateOfDayNumber(day);
+    const fixed = FIXED_HOLIDAYS.find((h) => h.monthDay === date.slice(5));
+    if (fixed !== undefined) {
+      holidays.push({ date, name: fixed.name, nameEn: fixed.nameEn });
+      continue;
+    }
+    const lunar = lunarByDate.get(date);
+    if (lunar !== undefined) holidays.push(lunar);
+  }
+  return holidays;
+}
+
+const openMeteoResponseSchema = z.object({
+  hourly: z.object({
+    time: z.array(z.string()),
+    precipitation_probability: z.array(z.number().min(0).max(100).nullable()),
+  }),
+});
+
+export type WeatherFetchLike = (
+  url: string,
+  init: { signal?: AbortSignal },
+) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
+
+const HCMC_LAT = 10.7769;
+const HCMC_LON = 106.7009;
+
+/** Fetches hourly precipitation probability for Ho Chi Minh City from Open-Meteo. */
+export async function fetchOpenMeteoForecast(
+  startDate: string,
+  endDate: string,
+  fetchFn: WeatherFetchLike = fetch,
+  signal?: AbortSignal,
+): Promise<Forecast> {
+  const url =
+    `https://api.open-meteo.com/v1/forecast?latitude=${HCMC_LAT}&longitude=${HCMC_LON}` +
+    `&hourly=precipitation_probability&timezone=Asia%2FHo_Chi_Minh` +
+    `&start_date=${encodeURIComponent(startDate)}&end_date=${encodeURIComponent(endDate)}`;
+  const response = await fetchFn(url, signal !== undefined ? { signal } : {});
+  if (!response.ok) {
+    throw new ForecastError(`Open-Meteo returned HTTP ${response.status}`);
+  }
+  const parsed = openMeteoResponseSchema.safeParse(await response.json());
+  if (!parsed.success) {
+    throw new ForecastError('Open-Meteo returned an unexpected payload shape');
+  }
+  const { time, precipitation_probability: probs } = parsed.data.hourly;
+  if (time.length !== probs.length) {
+    throw new ForecastError('Open-Meteo hourly arrays have mismatched lengths');
+  }
+  const hours: HourlyRain[] = [];
+  for (let i = 0; i < time.length; i++) {
+    const stamp = time[i];
+    if (stamp === undefined) continue;
+    const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}):\d{2}/.exec(stamp);
+    if (match === null) continue;
+    const date = match[1];
+    const hour = Number(match[2]);
+    if (date === undefined) continue;
+    hours.push({
+      date,
+      hour,
+      probabilityPercent: probs[i] ?? null,
+    });
+  }
+  return buildForecast(hours);
 }
