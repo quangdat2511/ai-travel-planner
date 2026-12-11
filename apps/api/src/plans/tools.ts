@@ -96,6 +96,7 @@ const FORBIDDEN_IDENTITY_KEYS = new Set([
 const MAX_SEARCH_LIMIT = 20;
 const DEFAULT_SEARCH_LIMIT = 10;
 const MAX_MENU_ITEMS = 8;
+const MAX_TRAVEL_PLACE_IDS = 10;
 
 const idSchema = z
   .string()
@@ -104,6 +105,13 @@ const idSchema = z
 const getMenuInputSchema = z
   .object({
     placeId: idSchema,
+  })
+  .strict();
+
+const getTravelTimeInputSchema = z
+  .object({
+    placeIds: z.array(idSchema).min(2).max(MAX_TRAVEL_PLACE_IDS),
+    allPairs: z.boolean().optional(),
   })
   .strict();
 
@@ -423,10 +431,78 @@ const getMenuSpec = makeTool({
   },
 });
 
+function lookupTravelLeg(catalog: PlanCatalog, fromPlaceId: string, toPlaceId: string) {
+  const travel = catalog.travelTime(fromPlaceId, toPlaceId);
+  if (travel === null) {
+    return { fromPlaceId, toPlaceId, known: false, minutes: null, distanceM: null };
+  }
+  return {
+    fromPlaceId,
+    toPlaceId,
+    known: true,
+    minutes: travel.minutes,
+    distanceM: travel.distanceM,
+  };
+}
+
+const getTravelTimeSpec = makeTool({
+  definition: {
+    name: 'get_travel_time',
+    description:
+      'Look up motorbike travel time (minutes, including 3 min parking) and road distance (meters) between placeIds.',
+    parameters: {
+      type: 'object',
+      properties: {
+        placeIds: {
+          type: 'array',
+          minItems: 2,
+          maxItems: MAX_TRAVEL_PLACE_IDS,
+          items: { type: 'string', pattern: '^[a-z0-9-]{1,64}$' },
+        },
+        allPairs: { type: 'boolean' },
+      },
+      required: ['placeIds'],
+      additionalProperties: false,
+    },
+  },
+  schema: getTravelTimeInputSchema,
+  run: (args, _context, deps) => {
+    const legs = [];
+    for (let i = 0; i < args.placeIds.length - 1; i++) {
+      const fromId = args.placeIds[i];
+      const toId = args.placeIds[i + 1];
+      if (fromId !== undefined && toId !== undefined) {
+        legs.push(lookupTravelLeg(deps.catalog, fromId, toId));
+      }
+    }
+
+    const pairs = args.allPairs
+      ? args.placeIds.flatMap((fromId, i) =>
+          args.placeIds
+            .filter((_, j) => i !== j)
+            .map((toId) => lookupTravelLeg(deps.catalog, fromId, toId)),
+        )
+      : undefined;
+
+    return Promise.resolve({
+      ok: true,
+      data: pairs !== undefined ? { legs, pairs } : { legs },
+    });
+  },
+  summarize: (result) => {
+    if (!result.ok) return `error: ${result.error.code}`;
+    const data = result.data as { legs: unknown[]; pairs?: unknown[] };
+    return data.pairs !== undefined
+      ? `${data.legs.length} legs, ${data.pairs.length} pairs`
+      : `${data.legs.length} legs`;
+  },
+});
+
 const TOOL_REGISTRY = new Map<string, ToolSpec<z.ZodType>>([
   ['get_profile', getProfileSpec],
   ['search_places', searchPlacesSpec],
   ['get_menu', getMenuSpec],
+  ['get_travel_time', getTravelTimeSpec],
 ]);
 
 export const PLAN_TOOL_DEFINITIONS: readonly ModelToolDefinition[] = [

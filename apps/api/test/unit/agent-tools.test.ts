@@ -357,3 +357,75 @@ describe('get_menu tool', () => {
     if (!injected.ok) expect(injected.error.code).toBe('forbidden_argument');
   });
 });
+
+describe('get_travel_time tool', () => {
+  it('looks up motorbike travel times and distances from the dataset matrix', async () => {
+    const dataset = await loadDataset(DATA_DIR);
+    const { deps, soloContext } = await createToolWorld();
+    const realDeps: ToolDeps = {
+      ...deps,
+      catalog: catalogOf(dataset),
+      menuOf: dataset.menuOf,
+    };
+
+    const result = await executePlanTool(
+      'get_travel_time',
+      { placeIds: ['p001', 'p002', 'p003'], allPairs: true },
+      soloContext,
+      realDeps,
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const data = result.data as {
+      legs: {
+        fromPlaceId: string;
+        toPlaceId: string;
+        known: boolean;
+        minutes: number | null;
+        distanceM: number | null;
+      }[];
+      pairs: {
+        fromPlaceId: string;
+        toPlaceId: string;
+        known: boolean;
+        minutes: number | null;
+        distanceM: number | null;
+      }[];
+    };
+    expect(data.legs).toHaveLength(2);
+    expect(data.legs[0]?.known).toBe(true);
+    expect(typeof data.legs[0]?.minutes).toBe('number');
+    expect(typeof data.legs[0]?.distanceM).toBe('number');
+    expect(data.pairs).toHaveLength(6);
+  });
+
+  it('reports known: false for unknown place IDs and validates array length', async () => {
+    const dataset = await loadDataset(DATA_DIR);
+    const { deps, soloContext } = await createToolWorld();
+    const realDeps: ToolDeps = {
+      ...deps,
+      catalog: catalogOf(dataset),
+      menuOf: dataset.menuOf,
+    };
+
+    const unknownLeg = await executePlanTool(
+      'get_travel_time',
+      { placeIds: ['p001', 'p999'] },
+      soloContext,
+      realDeps,
+    );
+    expect(unknownLeg.ok).toBe(true);
+    if (!unknownLeg.ok) return;
+    const data = unknownLeg.data as { legs: { known: boolean; minutes: number | null }[] };
+    expect(data.legs[0]).toMatchObject({ known: false, minutes: null });
+
+    const tooShort = await executePlanTool(
+      'get_travel_time',
+      { placeIds: ['p001'] },
+      soloContext,
+      realDeps,
+    );
+    expect(tooShort.ok).toBe(false);
+    if (!tooShort.ok) expect(tooShort.error.code).toBe('invalid_arguments');
+  });
+});
