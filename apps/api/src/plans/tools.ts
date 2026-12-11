@@ -10,8 +10,10 @@ import { compareCodePoints, foldText } from '../places/text.js';
 import { travelerProfile } from '../users/profile.js';
 import type { UserPlaceRepository } from '../users/user-places.js';
 import type { PlanCatalog } from './catalog.js';
+import { computeCost } from './cost.js';
 import { RAIN_LIMIT_PERCENT, vietnamHolidaysInRange, type Forecast } from './forecast.js';
 import type { ModelToolDefinition } from './model-client.js';
+import { planSchema } from './schedule.js';
 import type { SpendingLimits } from './spending.js';
 import { dateOfDayNumber, dayNumberOf, hourNumberOf } from './time.js';
 
@@ -117,6 +119,64 @@ const getTravelTimeInputSchema = z
     allPairs: z.boolean().optional(),
   })
   .strict();
+
+const planInputSchema = z
+  .object({
+    plan: planSchema,
+  })
+  .strict();
+
+const PLAN_JSON_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    plan: {
+      type: 'object',
+      properties: {
+        days: {
+          type: 'array',
+          minItems: 1,
+          items: {
+            type: 'object',
+            properties: {
+              date: { type: 'string', format: 'date' },
+              stops: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    placeId: { type: 'string' },
+                    arrive: { type: 'string' },
+                    leave: { type: 'string' },
+                    items: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        properties: {
+                          memberId: { type: 'string' },
+                          itemId: { type: 'string' },
+                        },
+                        required: ['memberId', 'itemId'],
+                        additionalProperties: false,
+                      },
+                    },
+                  },
+                  required: ['placeId', 'arrive', 'leave', 'items'],
+                  additionalProperties: false,
+                },
+              },
+            },
+            required: ['date', 'stops'],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ['days'],
+      additionalProperties: false,
+    },
+  },
+  required: ['plan'],
+  additionalProperties: false,
+};
 
 const getWeatherInputSchema = z
   .object({
@@ -592,12 +652,45 @@ const getWeatherSpec = makeTool({
   },
 });
 
+const computeCostSpec = makeTool({
+  definition: {
+    name: 'compute_cost',
+    description:
+      'Compute exact per-member and total cost in integer VND from the dataset menu for a proposed plan.',
+    parameters: PLAN_JSON_SCHEMA,
+  },
+  schema: planInputSchema,
+  run: (args, context, deps) => {
+    const result = computeCost(args.plan, deps.catalog, context.spending);
+    if (!result.ok) {
+      return Promise.resolve({
+        ok: false,
+        error: {
+          code: 'invalid_references',
+          message: 'Plan references an unknown place, menu item, or non-session member.',
+          issues: result.issues.map((issue) => ({
+            path: issue.path,
+            message: issue.message,
+          })),
+        },
+      });
+    }
+    return Promise.resolve({ ok: true, data: result.cost });
+  },
+  summarize: (result) => {
+    if (!result.ok) return `error: ${result.error.code}`;
+    const data = result.data as { totalVnd: number };
+    return `total ${data.totalVnd} VND`;
+  },
+});
+
 const TOOL_REGISTRY = new Map<string, ToolSpec<z.ZodType>>([
   ['get_profile', getProfileSpec],
   ['search_places', searchPlacesSpec],
   ['get_menu', getMenuSpec],
   ['get_travel_time', getTravelTimeSpec],
   ['get_weather', getWeatherSpec],
+  ['compute_cost', computeCostSpec],
 ]);
 
 export const PLAN_TOOL_DEFINITIONS: readonly ModelToolDefinition[] = [

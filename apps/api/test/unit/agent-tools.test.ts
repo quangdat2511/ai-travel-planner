@@ -432,6 +432,104 @@ describe('get_travel_time tool', () => {
   });
 });
 
+describe('compute_cost tool', () => {
+  it('computes exact integer VND cost from dataset menu for session members', async () => {
+    const dataset = await loadDataset(DATA_DIR);
+    const { deps, groupContext } = await createToolWorld();
+    const realDeps: ToolDeps = {
+      ...deps,
+      catalog: catalogOf(dataset),
+      menuOf: dataset.menuOf,
+    };
+
+    const p001Menu = dataset.menuOf('p001');
+    const firstItem = p001Menu[0];
+    expect(firstItem).toBeDefined();
+    if (firstItem === undefined) return;
+
+    const result = await executePlanTool(
+      'compute_cost',
+      {
+        plan: {
+          days: [
+            {
+              date: '2026-12-07',
+              stops: [
+                {
+                  placeId: 'p001',
+                  arrive: '09:00',
+                  leave: '10:30',
+                  items: [
+                    { memberId: 'u-alice', itemId: firstItem.itemId },
+                    { memberId: 'u-bob', itemId: firstItem.itemId },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      groupContext,
+      realDeps,
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const data = result.data as {
+      totalVnd: number;
+      perMember: { memberId: string; totalVnd: number }[];
+    };
+    expect(data.totalVnd).toBe(firstItem.priceVnd * 2);
+    expect(data.perMember).toEqual([
+      { memberId: 'u-alice', totalVnd: firstItem.priceVnd },
+      { memberId: 'u-bob', totalVnd: firstItem.priceVnd },
+    ]);
+  });
+
+  it('rejects outsider memberId inside plan items using session spending limits', async () => {
+    const dataset = await loadDataset(DATA_DIR);
+    const { deps, groupContext } = await createToolWorld();
+    const realDeps: ToolDeps = {
+      ...deps,
+      catalog: catalogOf(dataset),
+      menuOf: dataset.menuOf,
+    };
+
+    const firstItem = dataset.menuOf('p001')[0];
+    expect(firstItem).toBeDefined();
+    if (firstItem === undefined) return;
+
+    const result = await executePlanTool(
+      'compute_cost',
+      {
+        plan: {
+          days: [
+            {
+              date: '2026-12-07',
+              stops: [
+                {
+                  placeId: 'p001',
+                  arrive: '09:00',
+                  leave: '10:30',
+                  items: [{ memberId: 'u-outsider', itemId: firstItem.itemId }],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      groupContext,
+      realDeps,
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.code).toBe('invalid_references');
+      expect(result.error.issues?.[0]?.message).toContain('u-outsider');
+    }
+  });
+});
+
 describe('get_weather tool', () => {
   it('reads hourly rain from static forecast fixture and flags rainRisk > 60%', async () => {
     const { deps, soloContext } = await createToolWorld();
