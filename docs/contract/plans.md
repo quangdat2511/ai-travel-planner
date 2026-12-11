@@ -49,6 +49,7 @@ These endpoints use the slugs of `get-places.md`, `auth.md`, and `groups.md`, pl
 | `plan-not-found`     | 404    | Plan not found     | no plan has the id, caller is outside group, or private to creator     |
 | `invalid-plan-state` | 409    | Invalid plan state | action is invalid for the plan's status, or `Idempotency-Key` conflict |
 | `plan-invalid`       | 422    | Plan breaks a rule | the schedule breaks one or more of validator rules `V1`–`V5`           |
+| `rate-limited`       | 429    | Too many requests  | caller has reached the daily limit of new plans                        |
 
 For `plan-invalid`, each entry in `errors` has `parameter` (the path in the schedule, such as
 `days[0].stops[0].placeId`) and `detail` starting with the rule name (`V1`, `V2`, `V3`, `V4`, or
@@ -170,7 +171,7 @@ characters).
 ```
 
 - `prompt`: optional string, trimmed, 1 to 1000 characters if provided. No unknown fields.
-- Checks: `401 unauthenticated` -> `404 trip-not-found` -> `400 validation`.
+- Checks: `401 unauthenticated` -> `404 trip-not-found` -> `400 validation` -> `429 rate-limited` (only when creating a new plan, not on `Idempotency-Key` replay).
 - **Idempotency**: if `Idempotency-Key` is provided and a plan already exists for
   `(tripId, caller.userId, Idempotency-Key)`:
   - if the normalized request body matches, returns `200` with the existing Plan without running the

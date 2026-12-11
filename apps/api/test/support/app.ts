@@ -34,6 +34,7 @@ export interface TestAppOptions {
   menuOf?: (placeId: string) => readonly MenuItem[];
   forecast?: Forecast | null;
   planAgentFactory?: (defaultAgent: PlanAgent) => PlanAgent;
+  dailyPlanLimit?: number;
 }
 
 // One app per test: the fixture world, a clock the test controls, and a logger
@@ -82,6 +83,7 @@ export function makeTestApp(options: TestAppOptions = {}): TestApp {
     cursorSecret: 'contract-test-cursor-secret-0123456789abcdef',
     planCatalog: fixtureCatalog(),
     planAgent,
+    ...(options.dailyPlanLimit === undefined ? {} : { dailyPlanLimit: options.dailyPlanLimit }),
     forecast: options.forecast ?? null,
     now: clock.now,
     logger,

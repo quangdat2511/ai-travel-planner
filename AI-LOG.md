@@ -126,6 +126,18 @@ a real event of this session.
   hour outside the supplied forecast, or a `null` probability, is unknown: the validator does not
   invent a value for it. The tests use `apps/api/test/fixtures/weather-rain.json`, never the
   network.
+- D9. Model client & OpenCode integration (#9): `apps/api/src/plans/model-client.ts` defines
+  `ModelClient`, `OpenCodeModelClient` (OpenCode Zen HTTP API via `OPENCODE_API_KEY` read only in
+  `src/config.ts`), `OpenCodeHeadlessModelClient` (`opencode run --format json` for free CLI
+  models), and `FakeModelClient` (scripted, zero network). Every call supports `AbortSignal` and a
+  per-call timeout (`30s` default) so the 90s agent limit can cancel in-flight requests.
+- D10. Model choice, cost per plan & daily quota (#9): Default model is `opencode/big-pickle`
+  (\$0.00 / 1M tokens -> **\$0.0000 per plan**). For paid tool-calling on the US\$10/month OpenCode
+  key, `gpt-4o-mini` (\$0.15 / 1M input, \$0.60 / 1M output) costs
+  `15,000 × $0.15 / 1,000,000 + 2,000 × $0.60 / 1,000,000 = $0.00225 + $0.00120 = $0.00345` per
+  plan (~2,898 plans/month under US\$10). `InMemoryDailyPlanLimiter` (`PLAN_DAILY_LIMIT=20` per
+  account per city day UTC+7) enforces `429 rate-limited` on `POST /v1/trips/:tripId/plans` (not on
+  `Idempotency-Key` replays).
 
 ## Changed
 

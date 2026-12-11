@@ -174,13 +174,29 @@ whole git history with gitleaks on every pull request.
 
 ## Model and spending cap
 
-The team's model API key is an OpenCode key. The account of that key has a spending cap of US$10
-per month, set at the provider. The key stays in `.env` on the backend and never reaches the
-browser.
+The team's model API key is an OpenCode key (`OPENCODE_API_KEY`). The account of that key has a
+spending cap of US\$10 per month, set at the provider. The key stays in `.env` on the backend (and
+in Render's environment variables for deploy) and never reaches the browser.
 
-The PA#2 code makes no model call and does not read the key. In PA#3, the variable for the key goes
-into `.env.example` and `src/config.ts` together with the code that reads it. The model, and the
-cost of one plan, are recorded here and in `AI-LOG.md` at that time.
+- **Client**: `apps/api/src/plans/model-client.ts` (`ModelClient` interface) is the single place
+  that calls the model:
+  - `OpenCodeModelClient` (`OPENCODE_MODE=api`, default): calls OpenCode Zen
+    (`https://opencode.ai/zen/v1/chat/completions`) with `AbortSignal` + per-call timeout (`30s`
+    default) and counts input/output tokens per call.
+  - `OpenCodeHeadlessModelClient` (`OPENCODE_MODE=headless`): runs `opencode run --format json` in
+    headless mode for local/CLI free models without an API key.
+  - `FakeModelClient`: deterministic scripted client for unit and contract tests (zero network).
+- **Selected model & cost per plan**:
+  - **Default / free tier**: `opencode/big-pickle` on OpenCode Zen (or via `opencode run` headless
+    mode) at \$0.00 / 1M input and \$0.00 / 1M output = **\$0.0000 per plan**.
+  - **Paid tool-calling fallback**: `gpt-4o-mini` via OpenCode Zen at \$0.15 / 1M input tokens and
+    \$0.60 / 1M output tokens. For one plan (propose places + build schedule + up to 2 repair
+    rounds, ~15,000 input tokens and ~2,000 output tokens):
+    `15,000 × $0.15 / 1,000,000 + 2,000 × $0.60 / 1,000,000 = $0.00225 + $0.00120 = $0.00345` per
+    plan (~2,898 plans within the US\$10/month cap).
+- **Daily quota**: `InMemoryDailyPlanLimiter` (`PLAN_DAILY_LIMIT`, default `20` new plans per
+  account per city day in `Asia/Ho_Chi_Minh`) returns `429 rate-limited` when exceeded, protecting
+  the key against abuse on public test accounts.
 
 ## Assistant permissions
 

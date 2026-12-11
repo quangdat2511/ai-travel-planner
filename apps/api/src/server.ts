@@ -11,6 +11,7 @@ import { connectPostgres } from './db/postgres.js';
 import { InMemoryGroupRepository, PostgresGroupRepository } from './groups/repository.js';
 import { InMemoryPlaceRepository } from './places/repository.js';
 import { catalogOf } from './plans/catalog.js';
+import { createModelClient } from './plans/model-client.js';
 import {
   InMemoryPlanRepository,
   InMemoryTripRepository,
@@ -54,6 +55,8 @@ const app = createApp({
       }),
   passwords: scryptHasher(),
   cursorSecret: config.CURSOR_SECRET,
+  modelClient: createModelClient(config),
+  dailyPlanLimit: config.PLAN_DAILY_LIMIT,
   webDistDir,
 });
 
