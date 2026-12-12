@@ -12,6 +12,7 @@ import { InMemoryGroupRepository, PostgresGroupRepository } from './groups/repos
 import { InMemoryPlaceRepository } from './places/repository.js';
 import { catalogOf } from './plans/catalog.js';
 import { createModelClient } from './plans/model-client.js';
+import { RetryingModelClient } from './plans/model-retry.js';
 import {
   InMemoryPlanRepository,
   InMemoryTripRepository,
@@ -31,6 +32,11 @@ const dataset = await loadDataset(resolve(apiDir, config.DATA_DIR));
 // Without it, the data is in memory, and a restart loses it (docs/decisions/0001-database.md).
 const db = config.DATABASE_URL === undefined ? null : connectPostgres(config.DATABASE_URL);
 if (db !== null) await assertMigrated(db, await readMigrations());
+
+// The web agent calls the model again after HTTP 429 and 5xx (docs/contract/plans.md, section 3).
+// The eval CLI has its own retries, so it uses createModelClient without this wrapper.
+const model = createModelClient(config);
+const modelClient = model === null ? null : new RetryingModelClient(model);
 
 const app = createApp({
   places: new InMemoryPlaceRepository(dataset.places),
@@ -55,7 +61,7 @@ const app = createApp({
       }),
   passwords: scryptHasher(),
   cursorSecret: config.CURSOR_SECRET,
-  modelClient: createModelClient(config),
+  modelClient,
   dailyPlanLimit: config.PLAN_DAILY_LIMIT,
   webDistDir,
 });

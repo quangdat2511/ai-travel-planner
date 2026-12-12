@@ -21,6 +21,7 @@ export const PROBLEMS = {
   'invalid-plan-state': { status: 409, title: 'Invalid plan state' },
   'plan-invalid': { status: 422, title: 'Plan breaks a rule' },
   'rate-limited': { status: 429, title: 'Too many requests' },
+  'model-unavailable': { status: 503, title: 'Model unavailable' },
 } as const;
 
 export type ProblemSlug = keyof typeof PROBLEMS;
