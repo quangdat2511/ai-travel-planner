@@ -50,6 +50,15 @@ These endpoints use the slugs of `get-places.md`, `auth.md`, and `groups.md`, pl
 | `invalid-plan-state` | 409    | Invalid plan state | action is invalid for the plan's status, or `Idempotency-Key` conflict |
 | `plan-invalid`       | 422    | Plan breaks a rule | the schedule breaks one or more of validator rules `V1`–`V5`           |
 | `rate-limited`       | 429    | Too many requests  | caller has reached the daily limit of new plans                        |
+| `model-unavailable`  | 503    | Model unavailable  | the model provider refused or failed a call, after the retries below   |
+
+A model provider can refuse a call for a short time. For example, a free tier answers HTTP 429
+after a few calls in one minute. If a model call answers HTTP 429, 500, 502, 503 or 504, the server
+waits and calls again. It calls again up to 4 times, after waits of 10, 15, 20 and 20 seconds. If
+less than 5 seconds of the 90-second agent limit remain after a wait, the server does not wait. If
+the call still fails, or fails in another way, the endpoint answers `503 model-unavailable`. If the
+provider gave an HTTP status, the `detail` names it. The `detail` never holds the text of the
+provider or a key.
 
 For `plan-invalid`, each entry in `errors` has `parameter` (the path in the schedule, such as
 `days[0].stops[0].placeId`) and `detail` starting with the rule name (`V1`, `V2`, `V3`, `V4`, or
@@ -171,7 +180,9 @@ characters).
 ```
 
 - `prompt`: optional string, trimmed, 1 to 1000 characters if provided. No unknown fields.
-- Checks: `401 unauthenticated` -> `404 trip-not-found` -> `400 validation` -> `429 rate-limited` (only when creating a new plan, not on `Idempotency-Key` replay).
+- Checks: `401 unauthenticated` -> `404 trip-not-found` -> `400 validation` -> `429 rate-limited` (only when creating a new plan, not on `Idempotency-Key` replay) -> `503 model-unavailable`.
+- With `503 model-unavailable`, no plan is stored. The attempt still counts toward the daily limit,
+  because the server called the model.
 - **Idempotency**: if `Idempotency-Key` is provided and a plan already exists for
   `(tripId, caller.userId, Idempotency-Key)`:
   - if the normalized request body matches, returns `200` with the existing Plan without running the
@@ -209,7 +220,9 @@ First confirmation: the caller pins and/or removes places from `proposedPlaces` 
 - At least one place from `proposedPlaces` must remain after removing `removedPlaceIds`.
 - No unknown fields allowed.
 - Checks: `401 unauthenticated` -> `404 plan-not-found` -> `409 invalid-plan-state` (if `saved`) ->
-  `400 validation`.
+  `400 validation` -> `503 model-unavailable`.
+- With `503 model-unavailable`, the plan does not change. A `proposed` plan stays `proposed`, and the
+  caller can send the same confirmation again.
 - If `status === "draft"` and `pinnedPlaceIds`/`removedPlaceIds` match the already-confirmed sets,
   returns `200` with the existing draft without running the agent again. If they differ on a `draft`,
   returns `409 invalid-plan-state`.
