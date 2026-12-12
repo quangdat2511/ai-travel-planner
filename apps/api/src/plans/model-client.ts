@@ -298,9 +298,12 @@ export class OpenCodeModelClient implements ModelClient {
       });
 
       if (!response.ok) {
+        const reason = providerErrorText(await response.json().catch(() => null));
         throw new ModelClientError(
           'http_error',
-          `OpenCode API returned HTTP ${response.status}.`,
+          reason === null
+            ? `OpenCode API returned HTTP ${response.status}.`
+            : `OpenCode API returned HTTP ${response.status}: ${reason}`,
           response.status,
         );
       }
@@ -715,6 +718,30 @@ function waitWithSignal(
 
     signal.addEventListener('abort', onAbort, { once: true });
   });
+}
+
+const MAX_PROVIDER_TEXT = 200;
+
+/**
+ * The kind and text of a provider's error body, for the log line of a failed call. OpenCode sends
+ * `{ error: { type, message } }`. The OpenAI-compatible API of Gemini sends
+ * `[{ error: { status, message } }]`. A body of another shape gives `null`. The text never reaches
+ * a client of the API: the answer names only the HTTP status (docs/contract/plans.md, section 3).
+ */
+function providerErrorText(body: unknown): string | null {
+  const first: unknown = Array.isArray(body) ? body[0] : body;
+  if (typeof first !== 'object' || first === null || !('error' in first)) return null;
+  const error = first.error;
+  if (typeof error === 'string') return error.slice(0, MAX_PROVIDER_TEXT);
+  if (typeof error !== 'object' || error === null) return null;
+  const field = (name: string): string | null => {
+    const value: unknown = (error as Record<string, unknown>)[name];
+    return typeof value === 'string' && value.length > 0 ? value : null;
+  };
+  const kind = field('type') ?? field('status');
+  const message = field('message');
+  const text = [kind, message].filter((part) => part !== null).join(': ');
+  return text.length === 0 ? null : text.slice(0, MAX_PROVIDER_TEXT);
 }
 
 export function createModelClient(

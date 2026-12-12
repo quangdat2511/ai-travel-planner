@@ -19,7 +19,7 @@ import {
 } from './plans/agent.js';
 import type { PlanCatalog } from './plans/catalog.js';
 import type { Forecast } from './plans/forecast.js';
-import type { ModelClient } from './plans/model-client.js';
+import { ModelClientError, type ModelClient } from './plans/model-client.js';
 import { type DailyPlanLimiter, InMemoryDailyPlanLimiter } from './plans/rate-limit.js';
 import {
   InMemoryPlanRepository,
@@ -144,6 +144,18 @@ export function createApp(deps: AppDeps): Express {
   });
 
   const onError: ErrorRequestHandler = (error, _req, res, _next) => {
+    // docs/contract/plans.md, section 3: the provider refused or failed a call after the retries.
+    // The log keeps the provider's text. The answer names only its HTTP status.
+    if (error instanceof ModelClientError) {
+      logger.error('Model call failed', error);
+      const status = error.status === undefined ? '' : ` (HTTP ${String(error.status)})`;
+      sendProblem(
+        res,
+        'model-unavailable',
+        `The planning model did not answer${status}. Try again in a minute.`,
+      );
+      return;
+    }
     logger.error('Unhandled error', error);
     sendProblem(res, 'internal', INTERNAL_DETAIL);
   };

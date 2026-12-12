@@ -165,6 +165,78 @@ describe('OpenCodeModelClient', () => {
     expect((err as ModelClientError).message).not.toContain('super-secret-key-value');
   });
 
+  it('adds the error type and text of an OpenCode body to the error, for the log', async () => {
+    const fakeFetch: FetchLike = () =>
+      Promise.resolve({
+        ok: false,
+        status: 429,
+        json: () =>
+          Promise.resolve({
+            type: 'error',
+            error: { type: 'FreeUsageLimitError', message: 'Free usage limit reached.' },
+          }),
+      });
+    const client = new OpenCodeModelClient({
+      apiKey: 'super-secret-key-value',
+      fetchImpl: fakeFetch,
+    });
+
+    const err = await client
+      .generate({ messages: [{ role: 'user', content: 'hi' }] })
+      .catch((e: unknown) => e);
+    expect((err as ModelClientError).message).toBe(
+      'OpenCode API returned HTTP 429: FreeUsageLimitError: Free usage limit reached.',
+    );
+  });
+
+  it('adds the status and text of a Gemini array body to the error, for the log', async () => {
+    const fakeFetch: FetchLike = () =>
+      Promise.resolve({
+        ok: false,
+        status: 429,
+        json: () =>
+          Promise.resolve([
+            {
+              error: {
+                code: 429,
+                message: 'Resource has been exhausted.',
+                status: 'RESOURCE_EXHAUSTED',
+              },
+            },
+          ]),
+      });
+    const client = new OpenCodeModelClient({
+      apiKey: 'super-secret-key-value',
+      fetchImpl: fakeFetch,
+    });
+
+    const err = await client
+      .generate({ messages: [{ role: 'user', content: 'hi' }] })
+      .catch((e: unknown) => e);
+    expect((err as ModelClientError).status).toBe(429);
+    expect((err as ModelClientError).message).toBe(
+      'OpenCode API returned HTTP 429: RESOURCE_EXHAUSTED: Resource has been exhausted.',
+    );
+  });
+
+  it('keeps the short message when the error body cannot be read', async () => {
+    const fakeFetch: FetchLike = () =>
+      Promise.resolve({
+        ok: false,
+        status: 502,
+        json: () => Promise.reject(new SyntaxError('Unexpected token <')),
+      });
+    const client = new OpenCodeModelClient({
+      apiKey: 'super-secret-key-value',
+      fetchImpl: fakeFetch,
+    });
+
+    const err = await client
+      .generate({ messages: [{ role: 'user', content: 'hi' }] })
+      .catch((e: unknown) => e);
+    expect((err as ModelClientError).message).toBe('OpenCode API returned HTTP 502.');
+  });
+
   it('cancels an in-flight request when AbortSignal aborts', async () => {
     const fakeFetch: FetchLike = (_url, init) =>
       new Promise((_resolve, reject) => {
