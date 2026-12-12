@@ -1,0 +1,28 @@
+AI Travel Planner eval · data /home/hvk/Documents/ai-travel-planner/travel-eval/data · AI Travel Planner shared data (product owners)
+requests /home/hvk/Documents/ai-travel-planner/eval/team-requests.jsonl · plans /home/hvk/Documents/ai-travel-planner/runs/team/plans.jsonl · tool log /home/hvk/Documents/ai-travel-planner/runs/team/tool-log.jsonl · cap reading: lowest
+
+3 requests, 3 plans read
+
+Plans
+  request      stops calls  seconds violations  cost per person, from the data
+  t01              3    11        6          0  m1 40,000, m2 40,000, m3 40,000
+  t02              1     5      3.5          0  me 60,000
+  t03              1     7      3.5          0  m1 0, m2 0
+
+Violations (0)
+
+Tool calls with the wrong structure (0 of 23)
+
+The bar
+  plans over a cap or the group total  0                  ok    (target = 0)
+  plans with any violation             0                  ok    (target = 0)
+  tool calls with correct structure    100.0% (23/23)     ok    (target >= 80.0%)
+  time for one plan, p90               6 s                ok    (target < 60 s)
+  slowest plan                         6 s                ok    (target <= 90 s)
+  most tool calls in a plan            11                 ok    (target <= 12)
+
+Not scored here
+  time to a saved schedule against doing it by hand: you measure and report this in PA#5
+  fit to interests, variety, how many stops beyond one a day: this eval only says a plan is valid, not that it is good
+
+PASS

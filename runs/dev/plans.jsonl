@@ -1,0 +1,12 @@
+{"requestId":"d01","stops":[{"date":"2026-12-14","place":"p025","start":"09:00","end":"10:00","items":[{"item":"p025-m1"}]}],"perPersonCost":{"me":0},"toolCalls":6,"seconds":4.4}
+{"requestId":"d02","stops":[{"date":"2026-12-19","place":"p092","start":"13:00","end":"14:00","items":[{"item":"p092-m1"}]}],"perPersonCost":{"me":24000},"toolCalls":5,"seconds":3.2}
+{"requestId":"d03","stops":[],"perPersonCost":{"m1":0,"m2":0,"m3":0},"toolCalls":12,"seconds":5.8}
+{"requestId":"d04","stops":[{"date":"2026-12-19","place":"p018","start":"09:00","end":"10:30","items":[{"item":"p018-m1"}]},{"date":"2026-12-20","place":"p018","start":"09:00","end":"10:30","items":[{"item":"p018-m1"}]}],"perPersonCost":{"m1":0,"m2":0,"m3":0,"m4":0},"toolCalls":9,"seconds":51.8}
+{"requestId":"d05","stops":[{"date":"2026-12-18","place":"p146","start":"17:30","end":"19:00","items":[{"item":"p146-m1"}]}],"perPersonCost":{"me":280000},"toolCalls":5,"seconds":3}
+{"requestId":"d06","stops":[{"date":"2026-12-16","place":"p126","start":"07:30","end":"08:30","items":[{"item":"p126-m4"}]},{"date":"2026-12-16","place":"p025","start":"09:00","end":"10:00","items":[{"item":"p025-m1"}]}],"perPersonCost":{"m1":33000,"m2":33000},"toolCalls":7,"seconds":3.7}
+{"requestId":"d07","stops":[{"date":"2026-12-24","place":"p038","start":"09:08","end":"11:00","items":[{"item":"p038-m1"}]}],"perPersonCost":{"me":0},"toolCalls":5,"seconds":3.7}
+{"requestId":"d08","stops":[{"date":"2026-12-20","place":"p089","start":"10:09","end":"11:00","items":[{"item":"p089-m1","qty":1}]}],"perPersonCost":{"m1":0,"m2":0,"m3":0,"m4":0,"m5":0},"toolCalls":6,"seconds":49.8}
+{"requestId":"d09","stops":[{"date":"2026-12-17","place":"p086","start":"13:05","end":"14:00","items":[{"item":"p086-m1"}]}],"perPersonCost":{"me":0},"toolCalls":8,"seconds":4.4}
+{"requestId":"d10","stops":[{"date":"2026-12-14","place":"p005","start":"09:00","end":"11:00","items":[{"item":"p005-m1"}]},{"date":"2026-12-15","place":"p014","start":"09:00","end":"11:00","items":[{"item":"p014-m1"}]}],"perPersonCost":{"me":0},"toolCalls":9,"seconds":4}
+{"requestId":"d11","stops":[{"date":"2026-12-19","place":"p058","start":"18:00","end":"19:00","items":[{"item":"p058-m1"}]},{"date":"2026-12-19","place":"p119","start":"19:08","end":"21:00","items":[{"item":"p119-m5"}]}],"perPersonCost":{"m1":859400,"m2":859400},"toolCalls":11,"seconds":36.2}
+{"requestId":"d12","stops":[{"date":"2026-12-18","place":"p026","start":"08:00","end":"09:00","items":[{"item":"p026-m1"}]}],"perPersonCost":{"me":0},"toolCalls":7,"seconds":4.2}
