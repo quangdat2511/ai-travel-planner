@@ -1,0 +1,424 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { z } from 'zod';
+import { loadDataset, type Dataset } from '../data/dataset.js';
+import { MAX_DURATION_MS, MAX_REPAIR_ROUNDS, MAX_TOOL_CALLS, type AgentLimitReason } from '../plans/agent.js';
+import { catalogOf, type PlanCatalog } from '../plans/catalog.js';
+import {
+  addTokenUsage,
+  EMPTY_USAGE,
+  ModelClientError,
+  type ModelClient,
+  type ModelMessage,
+  type TokenUsage,
+} from '../plans/model-client.js';
+import { dayNumberOf, weekdayOfDayNumber } from '../plans/time.js';
+import { EVAL_TOOL_DEFINITIONS, executeEvalTool, type EvalToolContext } from './tools.js';
+import {
+  evalStopSchema,
+  membersOfRequest,
+  parseEvalRequestsJsonl,
+  type EvalPlanOutput,
+  type EvalRequest,
+  type EvalStop,
+  type EvalToolLogLine,
+} from './types.js';
+import { computeEvalCost, validateEvalStops, type EvalViolation } from './validator.js';
+import { inForecastWindow, loadEvalWeather, type EvalWeatherData } from './weather.js';
+
+export interface RunEvalRequestDeps {
+  modelClient: ModelClient;
+  dataset: Dataset;
+  catalog: PlanCatalog;
+  weather: EvalWeatherData;
+  now?: () => Date;
+}
+
+export interface RunEvalRequestResult {
+  plan: EvalPlanOutput;
+  toolLog: EvalToolLogLine[];
+  valid: boolean;
+  violations: EvalViolation[];
+  limitReached: AgentLimitReason | null;
+  repairRounds: number;
+  usage: TokenUsage;
+}
+
+const stopsOutputSchema = z.object({
+  stops: z.array(evalStopSchema),
+});
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function generateWithRetry(
+  modelClient: ModelClient,
+  messages: readonly ModelMessage[],
+  deadlineMs: number,
+  now: () => Date,
+) {
+  const retryDelaysMs = [10_000, 15_000, 20_000, 20_000];
+  for (let attempt = 0; ; attempt += 1) {
+    const remainingMs = deadlineMs - now().getTime();
+    if (remainingMs <= 0) {
+      throw new ModelClientError('timeout', 'Exceeded 90s time limit.');
+    }
+    try {
+      return await modelClient.generate({
+        messages,
+        tools: EVAL_TOOL_DEFINITIONS,
+        timeoutMs: remainingMs,
+      });
+    } catch (error) {
+      const delayMs = retryDelaysMs[attempt];
+      const isTransientStatus =
+        error instanceof ModelClientError &&
+        (error.status === 429 || error.status === 503 || error.status === 500);
+      const isTransientToolParse =
+        error instanceof ModelClientError && error.status === 400 && attempt === 0;
+      if (isTransientToolParse && deadlineMs - now().getTime() > 5_000) {
+        await sleep(1_000);
+        continue;
+      }
+      if (isTransientStatus && delayMs !== undefined && deadlineMs - now().getTime() > delayMs + 5_000) {
+        await sleep(delayMs);
+        continue;
+      }
+      throw error;
+    }
+  }
+}
+
+function stripJsonFence(raw: string): string {
+  const trimmed = raw.trim();
+  const match = /^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i.exec(trimmed);
+  return match?.[1]?.trim() ?? trimmed;
+}
+
+function extractStops(
+  content: string | null,
+): { ok: true; stops: EvalStop[] } | { ok: false; error: string } {
+  if (content === null) {
+    return { ok: false, error: 'Model returned empty content.' };
+  }
+  const cleaned = stripJsonFence(content);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    // Try extracting the first JSON object from surrounding prose.
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      try {
+        parsed = JSON.parse(cleaned.slice(start, end + 1));
+      } catch {
+        return { ok: false, error: 'Model response is not valid JSON.' };
+      }
+    } else {
+      return { ok: false, error: 'Model response is not valid JSON.' };
+    }
+  }
+
+  const candidate = Array.isArray(parsed) ? { stops: parsed } : parsed;
+  const checked = stopsOutputSchema.safeParse(candidate);
+  if (!checked.success) {
+    const detail = checked.error.issues
+      .slice(0, 5)
+      .map((i) => `${i.path.join('.') || 'stops'}: ${i.message}`)
+      .join('; ');
+    return { ok: false, error: detail };
+  }
+  return { ok: true, stops: checked.data.stops };
+}
+
+function buildSystemPrompt(): string {
+  return [
+    'You are an AI Travel Planner for Ho Chi Minh City (CLI eval mode).',
+    'Use ONLY the 7 tools provided (max 12 calls). Batch tool calls in parallel to finish in 3-4 turns:',
+    'Turn 1: Call search_places (1-2 calls) for verified places open on the requested weekday(s).',
+    'Turn 2: Call get_menu for 1-2 chosen places AND get_travel_time (from startingPoint to stop 1, and between stops) in parallel.',
+    'Turn 3: Call validate_plan with your draft stops. Fix any violation if reported.',
+    'Rules:',
+    '- Every requested date needs >= 1 stop within hours.from..hours.to and inside one opening interval.',
+    '- Gap >= motorbike travel time (from startingPoint at hours.from, and between consecutive stops).',
+    '- Every member must choose >= 1 menu item per stop (even a 0 VND ticket); omit "for" to assign to all members.',
+    '- Individual: me <= budget.amount. Group: EVERY member <= lowest cap in group, and group sum <= budget.total.',
+    '- Outdoor stops inside forecast window (asOf..asOf+6) cannot touch hours with rain > 60%.',
+    'Return JSON ONLY: {"stops":[{"date":"YYYY-MM-DD","place":"p001","start":"09:00","end":"10:30","items":[{"item":"p001-1"}]}]}',
+  ].join('\n');
+}
+
+function buildUserPrompt(req: EvalRequest): string {
+  const members = membersOfRequest(req);
+  const lowestCap =
+    req.budget.kind === 'group'
+      ? req.budget.members
+          .map((m) => m.cap ?? null)
+          .filter((c): c is number => c !== null)
+          .reduce<number | null>((min, c) => (min === null ? c : Math.min(min, c)), null)
+      : null;
+
+  const dateInfo = req.dates.map((date) => ({
+    date,
+    weekday: weekdayOfDayNumber(dayNumberOf(date)),
+    inForecastWindow: inForecastWindow(req.asOf, date),
+  }));
+
+  return JSON.stringify({
+    requestId: req.id,
+    asOf: req.asOf,
+    dates: dateInfo,
+    hours: req.hours,
+    startingPoint: req.startingPoint,
+    budget: req.budget,
+    effectivePerPersonCapVnd: req.budget.kind === 'individual' ? req.budget.amount : lowestCap,
+    memberIds: members.map((m) => m.id),
+    interests: req.interests,
+  });
+}
+
+/**
+ * Runs the planning agent on one eval request under the 3 hard limits:
+ * 2 repair rounds, 12 tool calls, and 90 seconds.
+ */
+export async function runEvalRequest(
+  req: EvalRequest,
+  deps: RunEvalRequestDeps,
+): Promise<RunEvalRequestResult> {
+  const now = deps.now ?? (() => new Date());
+  const startedMs = now().getTime();
+  const deadlineMs = startedMs + MAX_DURATION_MS;
+
+  const toolLog: EvalToolLogLine[] = [];
+  const toolContext: EvalToolContext = {
+    request: req,
+    dataset: deps.dataset,
+    catalog: deps.catalog,
+    weather: deps.weather,
+    toolLog,
+  };
+
+  const messages: ModelMessage[] = [
+    { role: 'system', content: buildSystemPrompt() },
+    { role: 'user', content: buildUserPrompt(req) },
+  ];
+
+  let usage: TokenUsage = { ...EMPTY_USAGE };
+  let limitReached: AgentLimitReason | null = null;
+  let repairRounds = 0;
+  let bestStops: EvalStop[] = [];
+  let bestViolations: EvalViolation[] = [];
+  let hasBest = false;
+
+  for (let attempt = 0; attempt <= MAX_REPAIR_ROUNDS; attempt += 1) {
+    if (attempt > 0) repairRounds = attempt;
+
+    let turnContent: string | null = null;
+    for (;;) {
+      const remainingMs = deadlineMs - now().getTime();
+      if (remainingMs <= 0) {
+        limitReached = 'timeout';
+        break;
+      }
+
+      let response;
+      try {
+        response = await generateWithRetry(deps.modelClient, messages, deadlineMs, now);
+      } catch (error) {
+        if (error instanceof ModelClientError && error.code === 'timeout') {
+          limitReached = 'timeout';
+          break;
+        }
+        throw error;
+      }
+
+      usage = addTokenUsage(usage, response.usage);
+
+      if (now().getTime() >= deadlineMs) {
+        limitReached = 'timeout';
+        break;
+      }
+
+      if (response.toolCalls.length === 0) {
+        messages.push({ role: 'assistant', content: response.content });
+        turnContent = response.content;
+        break;
+      }
+
+      messages.push({
+        role: 'assistant',
+        content: response.content,
+        toolCalls: response.toolCalls,
+      });
+
+      let hitLimitInTools = false;
+      for (const call of response.toolCalls) {
+        if (now().getTime() >= deadlineMs) {
+          limitReached = 'timeout';
+          hitLimitInTools = true;
+          break;
+        }
+        if (toolLog.length >= MAX_TOOL_CALLS) {
+          limitReached = 'tool_calls';
+          hitLimitInTools = true;
+          break;
+        }
+
+        const result = executeEvalTool(call.name, call.arguments, toolContext);
+        messages.push({
+          role: 'tool',
+          toolCallId: call.id,
+          name: call.name,
+          content: JSON.stringify(result),
+        });
+      }
+      if (hitLimitInTools) break;
+    }
+
+    if (limitReached !== null) {
+      break;
+    }
+
+    const extracted = extractStops(turnContent);
+    if (!extracted.ok) {
+      if (attempt >= MAX_REPAIR_ROUNDS) {
+        limitReached = 'repair_rounds';
+        break;
+      }
+      messages.push({
+        role: 'user',
+        content: `Invalid JSON output (${extracted.error}). Return JSON ONLY: {"stops":[...]}.`,
+      });
+      continue;
+    }
+
+    const validation = validateEvalStops(extracted.stops, req, deps.catalog, deps.weather);
+    if (!hasBest || validation.violations.length < bestViolations.length) {
+      bestStops = extracted.stops;
+      bestViolations = validation.violations;
+      hasBest = true;
+    }
+
+    if (validation.valid) {
+      break;
+    }
+
+    if (attempt >= MAX_REPAIR_ROUNDS) {
+      limitReached = 'repair_rounds';
+      break;
+    }
+
+    const violationLines = validation.violations
+      .map((v) => `- [${v.rule}]${v.stop !== null ? ` stop ${v.stop}` : ''}: ${v.message}`)
+      .join('\n');
+    messages.push({
+      role: 'user',
+      content: `Your plan failed validation:\n${violationLines}\nFix all violations and return JSON ONLY: {"stops":[...]}.`,
+    });
+  }
+
+  // Always compute perPersonCost in code from the dataset menu, never from model output.
+  const finalValidation = validateEvalStops(bestStops, req, deps.catalog, deps.weather);
+  const finalCost = computeEvalCost(bestStops, req, deps.catalog);
+  const durationMs = Math.max(0, now().getTime() - startedMs);
+  const seconds = Math.round((durationMs / 1000) * 10) / 10;
+
+  const plan: EvalPlanOutput = {
+    requestId: req.id,
+    stops: bestStops,
+    perPersonCost: finalCost.perPersonCost,
+    toolCalls: toolLog.length,
+    seconds,
+  };
+
+  return {
+    plan,
+    toolLog,
+    valid: finalValidation.valid,
+    violations: finalValidation.violations,
+    limitReached,
+    repairRounds,
+    usage,
+  };
+}
+
+export interface RunEvalBatchOptions {
+  dataDir: string;
+  requestsPath: string;
+  plansPath: string;
+  toolsPath: string;
+  modelClient: ModelClient;
+  delayBetweenRequestsMs?: number;
+  now?: () => Date;
+  onProgress?: (
+    index: number,
+    total: number,
+    req: EvalRequest,
+    result: RunEvalRequestResult,
+  ) => void;
+}
+
+export interface RunEvalBatchSummary {
+  totalRequests: number;
+  validPlans: number;
+  totalToolCalls: number;
+  totalUsage: TokenUsage;
+}
+
+export async function runEvalBatch(options: RunEvalBatchOptions): Promise<RunEvalBatchSummary> {
+  const dataset = await loadDataset(options.dataDir);
+  const catalog = catalogOf(dataset);
+  const weather = await loadEvalWeather(options.dataDir);
+  const requestsText = await readFile(options.requestsPath, 'utf8');
+  const requests = parseEvalRequestsJsonl(requestsText);
+
+  const planLines: string[] = [];
+  const toolLines: string[] = [];
+  let validPlans = 0;
+  let totalToolCalls = 0;
+  let totalUsage: TokenUsage = { ...EMPTY_USAGE };
+
+  for (let i = 0; i < requests.length; i += 1) {
+    const req = requests[i];
+    if (req === undefined) continue;
+    const result = await runEvalRequest(req, {
+      modelClient: options.modelClient,
+      dataset,
+      catalog,
+      weather,
+      ...(options.now !== undefined ? { now: options.now } : {}),
+    });
+
+    planLines.push(JSON.stringify(result.plan));
+    for (const entry of result.toolLog) {
+      toolLines.push(JSON.stringify(entry));
+    }
+
+    if (result.valid) validPlans += 1;
+    totalToolCalls += result.toolLog.length;
+    totalUsage = addTokenUsage(totalUsage, result.usage);
+    options.onProgress?.(i + 1, requests.length, req, result);
+
+    if (
+      options.delayBetweenRequestsMs !== undefined &&
+      options.delayBetweenRequestsMs > 0 &&
+      i + 1 < requests.length
+    ) {
+      await sleep(options.delayBetweenRequestsMs);
+    }
+  }
+
+  await mkdir(dirname(options.plansPath), { recursive: true });
+  await mkdir(dirname(options.toolsPath), { recursive: true });
+  await writeFile(options.plansPath, `${planLines.join('\n')}\n`, 'utf8');
+  await writeFile(options.toolsPath, `${toolLines.join('\n')}${toolLines.length > 0 ? '\n' : ''}`, 'utf8');
+
+  return {
+    totalRequests: requests.length,
+    validPlans,
+    totalToolCalls,
+    totalUsage,
+  };
+}

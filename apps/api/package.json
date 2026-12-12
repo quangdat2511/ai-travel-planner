@@ -14,7 +14,8 @@
     "migrate": "tsx --env-file-if-exists=../../.env src/db/migrate-cli.ts up",
     "migrate:down": "tsx --env-file-if-exists=../../.env src/db/migrate-cli.ts down",
     "seed:accounts": "tsx --env-file-if-exists=../../.env src/auth/seed-cli.ts",
-    "seed:groups": "tsx --env-file-if-exists=../../.env src/groups/seed-cli.ts"
+    "seed:groups": "tsx --env-file-if-exists=../../.env src/groups/seed-cli.ts",
+    "eval:agent": "tsx --env-file-if-exists=../../.env src/eval/cli.ts"
   },
   "dependencies": {
     "express": "^5.3.0",

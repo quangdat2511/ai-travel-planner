@@ -1,0 +1,40 @@
+{
+  "dataset": {
+    "name": "AI Travel Planner shared data (product owners)",
+    "fictional": false
+  },
+  "capReading": "lowest",
+  "requests": 3,
+  "plansRead": 3,
+  "metrics": {
+    "overBudgetPlans": 0,
+    "plansWithViolations": 0,
+    "toolStructure": {
+      "correct": 23,
+      "total": 23,
+      "rate": 1
+    },
+    "p90Seconds": 6,
+    "slowestSeconds": 6,
+    "mostToolCalls": 11
+  },
+  "bar": {
+    "maxOverBudgetPlans": 0,
+    "maxPlansWithViolations": 0,
+    "minToolStructure": 0.8,
+    "p90SecondsBelow": 60,
+    "maxToolCalls": 12,
+    "maxSeconds": 90
+  },
+  "rules": {
+    "rainAbovePercent": 60,
+    "forecastDays": 7,
+    "stopMayEndAtClosing": true,
+    "minStopsPerDay": 1,
+    "requireItemPerMember": true
+  },
+  "violations": [],
+  "toolProblems": [],
+  "pass": true,
+  "reasons": []
+}

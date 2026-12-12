@@ -8,6 +8,7 @@ export interface ModelToolCall {
   id: string;
   name: string;
   arguments: string;
+  extraContent?: Record<string, unknown>;
 }
 
 export interface ModelMessage {
@@ -198,6 +199,7 @@ const openAiResponseSchema = z.object({
               z.object({
                 id: z.string(),
                 type: z.literal('function').optional(),
+                extra_content: z.record(z.string(), z.unknown()).optional(),
                 function: z.object({
                   name: z.string(),
                   arguments: z.string(),
@@ -235,6 +237,7 @@ function serializeMessage(msg: ModelMessage): Record<string, unknown> {
       id: call.id,
       type: 'function',
       function: { name: call.name, arguments: call.arguments },
+      ...(call.extraContent !== undefined ? { extra_content: call.extraContent } : {}),
     }));
   }
   return base;
@@ -323,6 +326,7 @@ export class OpenCodeModelClient implements ModelClient {
           id: call.id,
           name: call.function.name,
           arguments: call.function.arguments,
+          ...(call.extra_content !== undefined ? { extraContent: call.extra_content } : {}),
         })),
         finishReason: normalizeFinishReason(choice.finish_reason),
         usage: { inputTokens, outputTokens, totalTokens },

@@ -5,3 +5,4 @@
 *.jpg binary
 # The shared dataset stays byte for byte the same as the published copy: no conversion at all.
 data/** -text
+travel-eval/** -text

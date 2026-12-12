@@ -198,6 +198,43 @@ in Render's environment variables for deploy) and never reaches the browser.
   account per city day in `Asia/Ho_Chi_Minh`) returns `429 rate-limited` when exceeded, protecting
   the key against abuse on public test accounts.
 
+## Eval CLI
+
+The planning agent can be run from the command line on a JSONL requests file (used for the dev set
+in PA#3 and the lecturer's held-out set in PA#4). `travel-eval/eval.mjs`, `travel-eval/dev-set/`,
+and `travel-eval/data/` are kept byte for byte as published.
+
+```sh
+# 1. Run the agent on a requests file (writes plans.jsonl and tool-log.jsonl)
+npm run eval:agent -- --data travel-eval/data \
+  --requests travel-eval/dev-set/requests.jsonl \
+  --out runs/dev
+
+# Or specify explicit output paths:
+npm run eval:agent -- --data travel-eval/data \
+  --requests travel-eval/dev-set/requests.jsonl \
+  --plans runs/dev/plans.jsonl \
+  --tools runs/dev/tool-log.jsonl
+
+# 2. Score the run with the unmodified eval checker
+node travel-eval/eval.mjs --data travel-eval/data \
+  --requests travel-eval/dev-set/requests.jsonl \
+  --plans runs/dev/plans.jsonl \
+  --tools runs/dev/tool-log.jsonl
+```
+
+- **Frozen weather**: `get_weather` reads `<dataDir>/weather.json` directly and respects the 7-day
+  forecast window (`asOf` to `asOf + 6`). It never calls a live forecast API.
+- **Verbatim tool logging**: every model tool call is logged to `tool-log.jsonl` before validation
+  (invalid JSON arguments are logged as raw strings), and `toolCalls` and `seconds` in `plans.jsonl`
+  match the actual run. `perPersonCost` is always computed in code from the dataset menu.
+- **Two-step confirmations in CLI mode**: as described in `travel-eval/README.md`, batch CLI mode
+  has no interactive UI approval prompts; the agent selects places and produces the validated draft
+  autonomously within the three hard limits (2 repair rounds, 12 tool calls, 90 seconds) and never
+  saves to any shared group.
+- **Team custom requests**: `eval/team-requests.jsonl` adds three extra cases (group with different
+  spending caps, weekday museum closure, and outdoor places inside the forecast window).
+
 ## Assistant permissions
 
 The coding assistant follows [CLAUDE.md](CLAUDE.md). Its permissions are written down in three

@@ -15,7 +15,17 @@ const MODEL_SDKS = [
 
 export default defineConfig(
   // .claude/worktrees holds the checkouts of other Claude Code sessions, such as a PR under review.
-  { ignores: ['**/node_modules/**', '**/dist/**', '**/coverage/**', '.claude/worktrees/**'] },
+  // travel-eval/ holds the teacher's eval.mjs and published dev-set/data byte-for-byte.
+  {
+    ignores: [
+      '**/node_modules/**',
+      '**/dist/**',
+      '**/coverage/**',
+      '.claude/worktrees/**',
+      'travel-eval/**',
+      'runs/**',
+    ],
+  },
   js.configs.recommended,
   tseslint.configs.strictTypeChecked,
   tseslint.configs.stylisticTypeChecked,
