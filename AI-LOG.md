@@ -138,6 +138,13 @@ a real event of this session.
   plan (~2,898 plans/month under US\$10). `InMemoryDailyPlanLimiter` (`PLAN_DAILY_LIMIT=20` per
   account per city day UTC+7) enforces `429 rate-limited` on `POST /v1/trips/:tripId/plans` (not on
   `Idempotency-Key` replays).
+- D11. Model of the deploy (#18, 12 Dec 2026): `gemini-3.5-flash-lite` on the free tier of the
+  Gemini API, through its OpenAI-compatible endpoint, at US\$0.0000 for each plan. D10 no longer
+  holds on the deploy, for four reasons. The OpenCode account reached its free limit
+  (`FreeUsageLimitError`, HTTP 429). `gpt-4o-mini` is no longer on the model list of OpenCode Zen.
+  Headless mode with the OpenCode CLI (PR #38) used more than 512 MB, and Render stopped the free
+  instance twice. A second key with a `:free` model allowed only 60 requests each day. With Gemini,
+  the deploy passed the steps of criteria 3 and 4 (comments on #18).
 
 ## Changed
 
@@ -149,6 +156,11 @@ a real event of this session.
 - C9. The local Prettier check flagged the three root brief and rubric files. They are reference
   documents that the teacher supplied, not project sources, and they are not in the repository.
   We left them unchanged and keep them out of the format check.
+
+- C10. On the deploy, Gemini answered HTTP 429 in the middle of `confirm-places`, and the API
+  answered `500 internal`. The log named only the status. PR #37 added the retry rule and
+  `503 model-unavailable` to the contract first, then red tests, then the code. The log now keeps
+  the type and text of the provider's error.
 
 ## Rejected
 
