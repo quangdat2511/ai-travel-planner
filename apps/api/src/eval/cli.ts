@@ -13,6 +13,7 @@ interface CliArgs {
   plansPath: string;
   toolsPath: string;
   model?: string;
+  delayMs?: number;
 }
 
 function resolveInputPath(rawPath: string): string {
@@ -46,7 +47,7 @@ function parseCliArgs(argv: readonly string[]): CliArgs {
     const token = argv[i];
     if (token === undefined) continue;
     if (token === '--help' || token === '-h') usage();
-    if (!['--data', '--requests', '--out', '--plans', '--tools', '--model'].includes(token)) {
+    if (!['--data', '--requests', '--out', '--plans', '--tools', '--model', '--delay-ms'].includes(token)) {
       usage(`unknown argument ${token}`);
     }
     const next = argv[i + 1];
@@ -70,12 +71,18 @@ function parseCliArgs(argv: readonly string[]): CliArgs {
   }
 
   const model = map.get('model');
+  const rawDelay = map.get('delay-ms');
+  const delayMs = rawDelay !== undefined ? Number(rawDelay) : undefined;
+  if (delayMs !== undefined && (!Number.isFinite(delayMs) || delayMs < 0)) {
+    usage('--delay-ms must be a non-negative number');
+  }
   return {
     dataDir: resolveInputPath(data),
     requestsPath: resolveInputPath(requests),
     plansPath: resolveOutputPath(plans),
     toolsPath: resolveOutputPath(tools),
     ...(model !== undefined ? { model } : {}),
+    ...(delayMs !== undefined ? { delayMs } : {}),
   };
 }
 
@@ -102,6 +109,7 @@ async function main(): Promise<void> {
     plansPath: args.plansPath,
     toolsPath: args.toolsPath,
     modelClient,
+    ...(args.delayMs !== undefined ? { delayBetweenRequestsMs: args.delayMs } : {}),
     onProgress: (index, total, req, result) => {
       const status = result.valid ? 'VALID' : `INVALID(${result.violations.length})`;
       console.error(

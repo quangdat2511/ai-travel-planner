@@ -16,7 +16,7 @@ import {
 import { computeEvalCost, validateEvalStops } from './validator.js';
 import { inForecastWindow, type EvalWeatherData } from './weather.js';
 
-const MAX_SEARCH_RESULTS = 12;
+const MAX_SEARCH_RESULTS = 4;
 
 const clockSchema = z
   .string()
@@ -217,9 +217,7 @@ function summarizeSearchPlace(
     type: place.type,
     district: place.districtName,
     setting: place.setting,
-    priceLevel: place.priceLevel,
     minPriceVnd,
-    interests: place.interests,
     hours,
   };
 }

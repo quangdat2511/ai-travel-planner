@@ -48,6 +48,48 @@ const stopsOutputSchema = z.object({
   stops: z.array(evalStopSchema),
 });
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function generateWithRetry(
+  modelClient: ModelClient,
+  messages: readonly ModelMessage[],
+  deadlineMs: number,
+  now: () => Date,
+) {
+  const retryDelaysMs = [10_000, 15_000, 20_000, 20_000];
+  for (let attempt = 0; ; attempt += 1) {
+    const remainingMs = deadlineMs - now().getTime();
+    if (remainingMs <= 0) {
+      throw new ModelClientError('timeout', 'Exceeded 90s time limit.');
+    }
+    try {
+      return await modelClient.generate({
+        messages,
+        tools: EVAL_TOOL_DEFINITIONS,
+        timeoutMs: remainingMs,
+      });
+    } catch (error) {
+      const delayMs = retryDelaysMs[attempt];
+      const isTransientStatus =
+        error instanceof ModelClientError &&
+        (error.status === 429 || error.status === 503 || error.status === 500);
+      const isTransientToolParse =
+        error instanceof ModelClientError && error.status === 400 && attempt === 0;
+      if (isTransientToolParse && deadlineMs - now().getTime() > 5_000) {
+        await sleep(1_000);
+        continue;
+      }
+      if (isTransientStatus && delayMs !== undefined && deadlineMs - now().getTime() > delayMs + 5_000) {
+        await sleep(delayMs);
+        continue;
+      }
+      throw error;
+    }
+  }
+}
+
 function stripJsonFence(raw: string): string {
   const trimmed = raw.trim();
   const match = /^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i.exec(trimmed);
@@ -93,22 +135,18 @@ function extractStops(
 
 function buildSystemPrompt(): string {
   return [
-    'You are an AI Travel Planner for Ho Chi Minh City running in CLI eval mode.',
-    'Use ONLY the 7 provided tools with their exact argument names. You have AT MOST 12 tool calls total — stay economical (aim for 5 to 9 calls).',
-    'Recommended workflow:',
-    '1. Call search_places (1-2 calls, filtering by date and/or priceLevel/type) to find verified candidate places open on the requested weekday(s).',
-    '2. Call get_menu for your 1-3 chosen places (pick 1-2 stops per day on tight budgets/short windows, or 2 stops per day on full days).',
-    '3. Call get_travel_time from startingPoint to your first stop of each day, and between consecutive stops.',
-    '4. Call validate_plan with your draft stops BEFORE your final answer. Fix any violation reported.',
-    'Strict rules:',
-    '- Every requested date must have at least 1 stop.',
-    '- Every stop must be within requested hours (from..to) AND inside one opening interval for that weekday.',
-    '- Leave gap >= motorbike travel time from startingPoint starting at hours.from to the first stop of each day, and between consecutive stops.',
-    '- Every member must choose at least one menu item at every stop (even a 0 VND entry ticket). Omit "for" to assign an item to all members, e.g. {"item":"p001-1"}.',
-    '- Individual budget: member "me" total <= budget.amount.',
-    '- Group budget: EVERY member total <= the LOWEST cap set by any member in the group, AND sum of all members <= budget.total.',
-    '- Outdoor stops on dates inside the 7-day forecast window (asOf to asOf+6) must not touch an hour with rain > 60%.',
-    'Return JSON ONLY with no extra text: {"stops":[{"date":"YYYY-MM-DD","place":"p001","start":"09:00","end":"10:30","items":[{"item":"p001-1"}]}]}',
+    'You are an AI Travel Planner for Ho Chi Minh City (CLI eval mode).',
+    'Use ONLY the 7 tools provided (max 12 calls). Batch tool calls in parallel to finish in 3-4 turns:',
+    'Turn 1: Call search_places (1-2 calls) for verified places open on the requested weekday(s).',
+    'Turn 2: Call get_menu for 1-2 chosen places AND get_travel_time (from startingPoint to stop 1, and between stops) in parallel.',
+    'Turn 3: Call validate_plan with your draft stops. Fix any violation if reported.',
+    'Rules:',
+    '- Every requested date needs >= 1 stop within hours.from..hours.to and inside one opening interval.',
+    '- Gap >= motorbike travel time (from startingPoint at hours.from, and between consecutive stops).',
+    '- Every member must choose >= 1 menu item per stop (even a 0 VND ticket); omit "for" to assign to all members.',
+    '- Individual: me <= budget.amount. Group: EVERY member <= lowest cap in group, and group sum <= budget.total.',
+    '- Outdoor stops inside forecast window (asOf..asOf+6) cannot touch hours with rain > 60%.',
+    'Return JSON ONLY: {"stops":[{"date":"YYYY-MM-DD","place":"p001","start":"09:00","end":"10:30","items":[{"item":"p001-1"}]}]}',
   ].join('\n');
 }
 
@@ -187,11 +225,7 @@ export async function runEvalRequest(
 
       let response;
       try {
-        response = await deps.modelClient.generate({
-          messages,
-          tools: EVAL_TOOL_DEFINITIONS,
-          timeoutMs: remainingMs,
-        });
+        response = await generateWithRetry(deps.modelClient, messages, deadlineMs, now);
       } catch (error) {
         if (error instanceof ModelClientError && error.code === 'timeout') {
           limitReached = 'timeout';
@@ -316,6 +350,7 @@ export interface RunEvalBatchOptions {
   plansPath: string;
   toolsPath: string;
   modelClient: ModelClient;
+  delayBetweenRequestsMs?: number;
   now?: () => Date;
   onProgress?: (
     index: number,
@@ -365,6 +400,14 @@ export async function runEvalBatch(options: RunEvalBatchOptions): Promise<RunEva
     totalToolCalls += result.toolLog.length;
     totalUsage = addTokenUsage(totalUsage, result.usage);
     options.onProgress?.(i + 1, requests.length, req, result);
+
+    if (
+      options.delayBetweenRequestsMs !== undefined &&
+      options.delayBetweenRequestsMs > 0 &&
+      i + 1 < requests.length
+    ) {
+      await sleep(options.delayBetweenRequestsMs);
+    }
   }
 
   await mkdir(dirname(options.plansPath), { recursive: true });
