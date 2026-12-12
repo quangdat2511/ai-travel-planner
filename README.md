@@ -147,6 +147,8 @@ curl -s https://<host>/ | grep -o 'assets/[^"]*\.js' | while read -r file; do cu
 ```
 
 When the model key arrives (#9), add its variable in the Render dashboard, never in `render.yaml`.
+The Docker image also includes `opencode` (`opencode-ai`), so setting `OPENCODE_MODE=headless` and
+`OPENCODE_MODEL=opencode/big-pickle` (plus `OPENCODE_API_KEY` if required) works directly on Render.
 
 ## Checks
 

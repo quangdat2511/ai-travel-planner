@@ -19,7 +19,11 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
-RUN npm ci --omit=dev && npm cache clean --force
+RUN npm ci --omit=dev \
+  && npm install -g opencode-ai@1.19.6 \
+  && npm cache clean --force \
+  && mkdir -p /home/node/.local /home/node/.config /home/node/.cache \
+  && chown -R node:node /home/node
 COPY --from=build /app/apps/api/dist apps/api/dist
 COPY --from=build /app/apps/web/dist apps/web/dist
 COPY apps/api/migrations apps/api/migrations
