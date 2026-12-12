@@ -3,6 +3,7 @@ import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { buildForecast } from '../../src/plans/forecast.js';
 import type { PlanAgent } from '../../src/plans/agent.js';
+import { ModelClientError } from '../../src/plans/model-client.js';
 import { makeTestApp } from '../support/app.js';
 import { AN, BINH, errorFields, signedUp } from '../support/auth-contract.js';
 import { expectProblem } from '../support/contract.js';
@@ -438,6 +439,66 @@ describe('5.8-5.9 Manual edit, idempotent Save, and validator V1-V5 at Save', ()
     clock.advance(24 * 60 * 60 * 1000);
     const nextDay = await startPlan(app, an.token, trip.id, { prompt: 'Next day' });
     expect(nextDay.status).toBe(201);
+  });
+});
+
+describe('3 Model provider failures', () => {
+  // The provider text is for the log only. The answer names the HTTP status and nothing else.
+  const providerRefusal = (): ModelClientError =>
+    new ModelClientError(
+      'http_error',
+      'OpenCode API returned HTTP 429: FreeUsageLimitError: Free usage limit reached.',
+      429,
+    );
+
+  it('answers 503 model-unavailable and stores no plan when the model cannot propose places', async () => {
+    const { app } = makeTestApp({
+      planAgentFactory: (inner) => ({
+        proposePlaces: () => Promise.reject(providerRefusal()),
+        buildSchedule: (input) => inner.buildSchedule(input),
+      }),
+    });
+    const { an, group } = await world(app);
+    const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
+
+    const body = expectProblem(
+      await startPlan(app, an.token, trip.id, { prompt: 'Food' }),
+      'model-unavailable',
+    );
+    expect(body.detail).toContain('HTTP 429');
+    expect(body.detail).not.toContain('Free usage');
+    expect(expectPlanList(await listPlans(app, an.token, trip.id))).toEqual([]);
+  });
+
+  it('answers 503 model-unavailable and keeps the plan proposed when the model cannot build the schedule', async () => {
+    let failuresLeft = 1;
+    const { app } = makeTestApp({
+      planAgentFactory: (inner) => ({
+        proposePlaces: (input) => inner.proposePlaces(input),
+        buildSchedule: (input) => {
+          if (failuresLeft > 0) {
+            failuresLeft -= 1;
+            return Promise.reject(providerRefusal());
+          }
+          return inner.buildSchedule(input);
+        },
+      }),
+    });
+    const { an, group } = await world(app);
+    const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
+    const proposed = expectPlan(await startPlan(app, an.token, trip.id, {}), 201);
+    const confirmation = { pinnedPlaceIds: [proposed.proposedPlaces[0]?.placeId ?? ''] };
+
+    expectProblem(
+      await confirmPlaces(app, an.token, proposed.id, confirmation),
+      'model-unavailable',
+    );
+    const unchanged = expectPlan(await getPlan(app, an.token, proposed.id));
+    expect(unchanged.status).toBe('proposed');
+    expect(unchanged.schedule).toBeNull();
+
+    const draft = expectPlan(await confirmPlaces(app, an.token, proposed.id, confirmation));
+    expect(draft.status).toBe('draft');
   });
 });
 
