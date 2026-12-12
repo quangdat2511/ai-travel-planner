@@ -28,6 +28,16 @@ const migrateSchema = z.object({ DATABASE_URL: envSchema.shape.DATABASE_URL.unwr
 
 export type MigrateConfig = z.infer<typeof migrateSchema>;
 
+// npm run eval:agent needs only the model settings, not CURSOR_SECRET or DATABASE_URL.
+const evalSchema = z.object({
+  OPENCODE_API_KEY: envSchema.shape.OPENCODE_API_KEY,
+  OPENCODE_MODE: envSchema.shape.OPENCODE_MODE,
+  OPENCODE_BASE_URL: envSchema.shape.OPENCODE_BASE_URL,
+  OPENCODE_MODEL: envSchema.shape.OPENCODE_MODEL,
+});
+
+export type EvalConfig = z.infer<typeof evalSchema>;
+
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
   return parseEnv(envSchema, env);
 }
@@ -36,6 +46,10 @@ export function loadMigrateConfig(
   env: Record<string, string | undefined> = process.env,
 ): MigrateConfig {
   return parseEnv(migrateSchema, env);
+}
+
+export function loadEvalConfig(env: Record<string, string | undefined> = process.env): EvalConfig {
+  return parseEnv(evalSchema, env);
 }
 
 function parseEnv<Schema extends z.ZodObject>(

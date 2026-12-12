@@ -25,7 +25,8 @@
     "migrate": "npm run migrate -w @atp/api",
     "migrate:down": "npm run migrate:down -w @atp/api",
     "seed:accounts": "npm run seed:accounts -w @atp/api --",
-    "seed:groups": "npm run seed:groups -w @atp/api --"
+    "seed:groups": "npm run seed:groups -w @atp/api --",
+    "eval:agent": "npm run eval:agent -w @atp/api --"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

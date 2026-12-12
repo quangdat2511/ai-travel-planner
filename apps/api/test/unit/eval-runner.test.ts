@@ -1,0 +1,258 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { loadDataset } from '../../src/data/dataset.js';
+import { runEvalBatch, runEvalRequest } from '../../src/eval/runner.js';
+import type { EvalRequest } from '../../src/eval/types.js';
+import { loadEvalWeather } from '../../src/eval/weather.js';
+import { catalogOf } from '../../src/plans/catalog.js';
+import { FakeModelClient } from '../../src/plans/model-client.js';
+
+const ROOT_DIR = fileURLToPath(new URL('../../../../', import.meta.url));
+const EVAL_DATA_DIR = join(ROOT_DIR, 'travel-eval', 'data');
+const EVAL_SCRIPT = join(ROOT_DIR, 'travel-eval', 'eval.mjs');
+
+describe('eval runner and tools', () => {
+  it('runs a batch with FakeModelClient, logs verbatim tool calls, and passes eval.mjs', async () => {
+    const dataset = await loadDataset(EVAL_DATA_DIR);
+    const p001Item = dataset.menuOf('p001')[0];
+    expect(p001Item).toBeDefined();
+    if (p001Item === undefined) return;
+
+    const validStops = [
+      {
+        date: '2026-12-14',
+        place: 'p001',
+        start: '09:00',
+        end: '11:00',
+        items: [{ item: p001Item.itemId }],
+      },
+    ];
+
+    const fake = new FakeModelClient(
+      [
+        {
+          toolCalls: [
+            { id: 'c1', name: 'get_profile', arguments: JSON.stringify({ member: 'me' }) },
+            {
+              id: 'c2',
+              name: 'search_places',
+              arguments: JSON.stringify({ type: 'museum', date: '2026-12-14' }),
+            },
+            { id: 'c3', name: 'get_menu', arguments: JSON.stringify({ place: 'p001' }) },
+            {
+              id: 'c4',
+              name: 'get_travel_time',
+              arguments: JSON.stringify({ from: 'p014', to: 'p001' }),
+            },
+            { id: 'c5', name: 'get_weather', arguments: JSON.stringify({ date: '2026-12-14' }) },
+            { id: 'c6', name: 'compute_cost', arguments: JSON.stringify({ stops: validStops }) },
+            { id: 'c7', name: 'validate_plan', arguments: JSON.stringify({ stops: validStops }) },
+          ],
+        },
+        {
+          // Even if the model tries to return a bogus perPersonCost, the runner must ignore it
+          // and compute perPersonCost from the dataset menu.
+          content: JSON.stringify({ stops: validStops, perPersonCost: { me: 1 } }),
+        },
+      ],
+      'fake-eval-model',
+    );
+
+    const dir = mkdtempSync(join(tmpdir(), 'atp-eval-test-'));
+    try {
+      const reqPath = join(dir, 'requests.jsonl');
+      const plansPath = join(dir, 'plans.jsonl');
+      const toolsPath = join(dir, 'tool-log.jsonl');
+      writeFileSync(
+        reqPath,
+        `${JSON.stringify({
+          id: 'r01',
+          asOf: '2026-12-14',
+          dates: ['2026-12-14'],
+          hours: { from: '08:00', to: '18:00' },
+          startingPoint: 'p014',
+          budget: { kind: 'individual', amount: 300000 },
+          interests: { me: ['history', 'culture'] },
+        })}\n`,
+        'utf8',
+      );
+
+      let tick = Date.parse('2026-12-14T08:00:00Z');
+      const summary = await runEvalBatch({
+        dataDir: EVAL_DATA_DIR,
+        requestsPath: reqPath,
+        plansPath,
+        toolsPath,
+        modelClient: fake,
+        now: () => {
+          tick += 500;
+          return new Date(tick);
+        },
+      });
+
+      expect(summary.totalRequests).toBe(1);
+      expect(summary.validPlans).toBe(1);
+      expect(summary.totalToolCalls).toBe(7);
+
+      const planLine = JSON.parse(readFileSync(plansPath, 'utf8').trim()) as {
+        requestId: string;
+        perPersonCost: Record<string, number>;
+        toolCalls: number;
+      };
+      expect(planLine.requestId).toBe('r01');
+      expect(planLine.perPersonCost).toEqual({ me: p001Item.priceVnd });
+      expect(planLine.toolCalls).toBe(7);
+
+      // Score with the teacher's unmodified eval.mjs -> must exit 0 and print PASS.
+      const stdout = execFileSync(
+        process.execPath,
+        [
+          EVAL_SCRIPT,
+          '--data',
+          EVAL_DATA_DIR,
+          '--requests',
+          reqPath,
+          '--plans',
+          plansPath,
+          '--tools',
+          toolsPath,
+        ],
+        { encoding: 'utf8' },
+      );
+      expect(stdout.trim().endsWith('PASS')).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('logs invalid JSON tool arguments verbatim as a string', async () => {
+    const dataset = await loadDataset(EVAL_DATA_DIR);
+    const catalog = catalogOf(dataset);
+    const weather = await loadEvalWeather(EVAL_DATA_DIR);
+    const p001Item = dataset.menuOf('p001')[0];
+    expect(p001Item).toBeDefined();
+    if (p001Item === undefined) return;
+
+    const req: EvalRequest = {
+      id: 'r-bad-json',
+      asOf: '2026-12-14',
+      dates: ['2026-12-14'],
+      hours: { from: '08:00', to: '18:00' },
+      startingPoint: 'p014',
+      budget: { kind: 'individual', amount: 300000 },
+      interests: { me: ['history'] },
+    };
+
+    const fake = new FakeModelClient([
+      { toolCalls: [{ id: 'c1', name: 'get_menu', arguments: '{"place": "p001"' }] },
+      {
+        content: JSON.stringify({
+          stops: [
+            {
+              date: '2026-12-14',
+              place: 'p001',
+              start: '09:00',
+              end: '10:30',
+              items: [{ item: p001Item.itemId }],
+            },
+          ],
+        }),
+      },
+    ]);
+
+    const result = await runEvalRequest(req, { modelClient: fake, dataset, catalog, weather });
+    expect(result.toolLog).toHaveLength(1);
+    expect(result.toolLog[0]?.args).toBe('{"place": "p001"');
+    expect(result.plan.toolCalls).toBe(1);
+  });
+
+  it('enforces the 12 tool-call hard limit and matches plan.toolCalls to toolLog length', async () => {
+    const dataset = await loadDataset(EVAL_DATA_DIR);
+    const catalog = catalogOf(dataset);
+    const weather = await loadEvalWeather(EVAL_DATA_DIR);
+    const req: EvalRequest = {
+      id: 'r-limit-tools',
+      asOf: '2026-12-14',
+      dates: ['2026-12-14'],
+      hours: { from: '08:00', to: '18:00' },
+      startingPoint: 'p014',
+      budget: { kind: 'individual', amount: 300000 },
+      interests: { me: ['history'] },
+    };
+
+    const manyCalls = Array.from({ length: 15 }, (_, i) => ({
+      id: `c${i + 1}`,
+      name: 'get_profile',
+      arguments: JSON.stringify({ member: 'me' }),
+    }));
+    const fake = new FakeModelClient([{ toolCalls: manyCalls }]);
+
+    const result = await runEvalRequest(req, { modelClient: fake, dataset, catalog, weather });
+    expect(result.limitReached).toBe('tool_calls');
+    expect(result.toolLog).toHaveLength(12);
+    expect(result.plan.toolCalls).toBe(12);
+  });
+
+  it('enforces the 2 repair-round hard limit', async () => {
+    const dataset = await loadDataset(EVAL_DATA_DIR);
+    const catalog = catalogOf(dataset);
+    const weather = await loadEvalWeather(EVAL_DATA_DIR);
+    const req: EvalRequest = {
+      id: 'r-limit-repairs',
+      asOf: '2026-12-14',
+      dates: ['2026-12-14'],
+      hours: { from: '08:00', to: '18:00' },
+      startingPoint: 'p014',
+      budget: { kind: 'individual', amount: 300000 },
+      interests: { me: ['history'] },
+    };
+
+    const badOutput = JSON.stringify({ stops: [] });
+    const fake = new FakeModelClient([
+      { content: badOutput },
+      { content: badOutput },
+      { content: badOutput },
+    ]);
+
+    const result = await runEvalRequest(req, { modelClient: fake, dataset, catalog, weather });
+    expect(result.limitReached).toBe('repair_rounds');
+    expect(result.repairRounds).toBe(2);
+    expect(result.valid).toBe(false);
+  });
+
+  it('enforces the 90-second timeout limit', async () => {
+    const dataset = await loadDataset(EVAL_DATA_DIR);
+    const catalog = catalogOf(dataset);
+    const weather = await loadEvalWeather(EVAL_DATA_DIR);
+    const req: EvalRequest = {
+      id: 'r-timeout',
+      asOf: '2026-12-14',
+      dates: ['2026-12-14'],
+      hours: { from: '08:00', to: '18:00' },
+      startingPoint: 'p014',
+      budget: { kind: 'individual', amount: 300000 },
+      interests: { me: ['history'] },
+    };
+
+    let currentMs = Date.parse('2026-12-14T08:00:00Z');
+    const fake = new FakeModelClient([
+      () => {
+        currentMs += 95_000;
+        return { content: JSON.stringify({ stops: [] }) };
+      },
+    ]);
+
+    const result = await runEvalRequest(req, {
+      modelClient: fake,
+      dataset,
+      catalog,
+      weather,
+      now: () => new Date(currentMs),
+    });
+    expect(result.limitReached).toBe('timeout');
+  });
+});
