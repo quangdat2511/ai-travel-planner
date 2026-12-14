@@ -1,4 +1,6 @@
-# AI-LOG: PA#2
+# AI-LOG: PA#2 and PA#3
+
+The PA#2 part comes first. The PA#3 part starts at the heading "AI-LOG: PA#3".
 
 Team: Ngo Tran Quang Dat (23127341), Ho Van Khai (23127059), Nguyen Gia Huy (23127378).
 
@@ -80,6 +82,26 @@ a real event of this session.
   The zip comes from a fresh `git clone` of the tag, so that no secret is in the submitted tree.
 
 # AI-LOG: PA#3
+
+## Tools
+
+Each member used their own tool for their own part. The gate of PA#2 (ESLint, Prettier, `tsc`,
+Vitest, gitleaks and the six required checks on main) checked every pull request.
+
+- Ngo Tran Quang Dat: Claude Code, with the model Claude Opus 5.5, in the Claude desktop app. Its
+  commits carry a `Co-Authored-By: Claude Opus 5.5` line. It wrote the PA#3 rules in `CLAUDE.md`
+  (PR #22), `GET /v1/places` on the shared dataset (PR #23), Postgres and the repositories
+  (PR #24), accounts and sessions (PR #25), groups, invite links and caps (PR #27), and the deploy
+  image and the test group seed (PR #29). It found the 500 on a provider 429 and fixed it (PR #37,
+  C10). It ran the steps of criteria 1, 3 and 4 on the deploy with direct requests, and searched
+  the deployed JavaScript for keys (issue #18). It drafted the model section of the README
+  (PR #39), `PA3.md` and the self-assessment (PR #40).
+- Nguyen Gia Huy: TODO, Huy names the tool. Parts: the web workspace (PR #21), cost and the five
+  validator rules (PR #28), trips, the two confirmations and Save (PR #30), and the screens
+  (PR #31, PR #32).
+- Ho Van Khai: TODO, Khai names the tool. Parts: the model client, the fake client and the daily
+  quota (PR #33), the seven tools (PR #34), the agent loop and its three limits (PR #35), the eval
+  command and the committed runs (PR #36), and headless mode in the Docker image (PR #38).
 
 ## Decisions
 
