@@ -157,6 +157,13 @@ describe('password recovery and change screens', () => {
     fill('Mật khẩu hiện tại', 'wrong current password');
     fill('Mật khẩu mới', NEW_PASSWORD);
     fill('Nhập lại mật khẩu mới', NEW_PASSWORD);
+    const passwordVisibility = screen.getByRole('checkbox', { name: 'Hiện mật khẩu' });
+    expect(screen.getByLabelText('Mật khẩu hiện tại')).toHaveAttribute('type', 'password');
+    fireEvent.click(passwordVisibility);
+    expect(screen.getByLabelText('Mật khẩu hiện tại')).toHaveAttribute('type', 'text');
+    expect(screen.getByLabelText('Mật khẩu mới', { exact: true })).toHaveValue(NEW_PASSWORD);
+    fireEvent.click(passwordVisibility);
+    expect(screen.getByLabelText('Mật khẩu hiện tại')).toHaveAttribute('type', 'password');
     click('Đổi mật khẩu');
     expect(await screen.findByRole('alert')).toHaveAttribute(
       'data-problem-kind',

@@ -1,92 +1,15 @@
 import { type SubmitEvent, useState } from 'react';
-import { INTEREST_OPTIONS } from '../api/auth.js';
 import { useAuth } from '../auth/useAuth.js';
-import { PasswordUpdateForm } from '../components/PasswordUpdateForm.js';
 import { ProblemBanner } from '../components/ProblemBanner.js';
+import { ProfileSettings } from './ProfileSettings.js';
 
 export interface AuthAndProfilePageProps {
   onSignedIn?: () => void;
   onForgotPassword?: () => void;
 }
 
-function DisplayNameForm({
-  displayName,
-  onSave,
-}: {
-  displayName: string;
-  onSave: (displayName: string) => Promise<void>;
-}) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const [invalidLength, setInvalidLength] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-
-  async function submit(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (draft === null || saving) return;
-    const name = draft.trim();
-    if (name === '' || Array.from(name).length > 60) {
-      setInvalidLength(true);
-      return;
-    }
-    setError(null);
-    setSaving(true);
-    try {
-      await onSave(name);
-      setDraft(null);
-      setSaved(true);
-    } catch (err) {
-      setError(err);
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <form className="stack-form" onSubmit={(event) => void submit(event)}>
-      <div className="field">
-        <label htmlFor="profile-display-name">Tên hiển thị</label>
-        <input
-          id="profile-display-name"
-          autoComplete="nickname"
-          required
-          disabled={saving}
-          aria-invalid={invalidLength}
-          aria-describedby="profile-display-name-hint"
-          value={draft ?? displayName}
-          onChange={(event) => {
-            setDraft(event.target.value);
-            setInvalidLength(false);
-            setSaved(false);
-            setError(null);
-          }}
-        />
-        <small id="profile-display-name-hint">Từ 1 đến 60 ký tự.</small>
-      </div>
-      {invalidLength && (
-        <p className="problem-banner" role="alert">
-          Hãy nhập tên từ 1 đến 60 ký tự.
-        </p>
-      )}
-      <ProblemBanner error={error} />
-      <div className="form-actions">
-        <button type="submit" className="btn-primary" disabled={saving || draft === null}>
-          {saving ? 'Đang lưu tên...' : 'Lưu tên hiển thị'}
-        </button>
-        {saved && (
-          <span className="status-ok" role="status">
-            Đã lưu tên hiển thị.
-          </span>
-        )}
-      </div>
-    </form>
-  );
-}
-
 export function AuthAndProfilePage({ onSignedIn, onForgotPassword }: AuthAndProfilePageProps) {
-  const { status, session, signIn, signUp, updateInterests, updateDisplayName, changePassword } =
-    useAuth();
+  const { status, session, signIn, signUp } = useAuth();
   const [passwordChanged, setPasswordChanged] = useState(false);
   const [mode, setMode] = useState<'sign-in' | 'sign-up'>('sign-in');
   const [email, setEmail] = useState('');
@@ -94,12 +17,6 @@ export function AuthAndProfilePage({ onSignedIn, onForgotPassword }: AuthAndProf
   const [displayName, setDisplayName] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<unknown>(null);
-
-  const [draftInterests, setDraftInterests] = useState<string[] | null>(null);
-  const [savingInterests, setSavingInterests] = useState(false);
-  const [interestsSaved, setInterestsSaved] = useState(false);
-
-  const selectedInterests = draftInterests ?? session?.interests ?? [];
 
   async function handleAuthSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -113,7 +30,6 @@ export function AuthAndProfilePage({ onSignedIn, onForgotPassword }: AuthAndProf
       }
       setPassword('');
       setPasswordChanged(false);
-      setDraftInterests(null);
       onSignedIn?.();
     } catch (err) {
       setError(err);
@@ -122,96 +38,28 @@ export function AuthAndProfilePage({ onSignedIn, onForgotPassword }: AuthAndProf
     }
   }
 
-  function toggleInterest(value: string) {
-    setInterestsSaved(false);
-    const current = draftInterests ?? session?.interests ?? [];
-    setDraftInterests(
-      current.includes(value) ? current.filter((item) => item !== value) : [...current, value],
+  if (status === 'authenticated' && session !== null) {
+    return (
+      <ProfileSettings
+        key={session.id}
+        account={session}
+        onPasswordChanged={() => {
+          setPassword('');
+          setMode('sign-in');
+          setError(null);
+          setPasswordChanged(true);
+        }}
+      />
     );
   }
 
-  async function handleSaveInterests(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError(null);
-    setInterestsSaved(false);
-    setSavingInterests(true);
-    try {
-      await updateInterests(selectedInterests);
-      setDraftInterests(null);
-      setInterestsSaved(true);
-    } catch (err) {
-      setError(err);
-    } finally {
-      setSavingInterests(false);
-    }
-  }
-
-  if (status === 'authenticated' && session !== null) {
+  if (status === 'loading') {
     return (
-      <section className="page-section" aria-labelledby="profile-heading">
-        <h1 id="profile-heading">Hồ sơ cá nhân &amp; Sở thích</h1>
-
-        <div className="card profile-summary">
-          <dl className="info-list">
-            <div>
-              <dt>Email</dt>
-              <dd>{session.email}</dd>
-            </div>
-            <div>
-              <dt>Vai trò</dt>
-              <dd>{session.role}</dd>
-            </div>
-          </dl>
-          <DisplayNameForm
-            key={session.id}
-            displayName={session.displayName}
-            onSave={updateDisplayName}
-          />
-        </div>
-
-        <ProblemBanner error={error} />
-
-        <form className="card" onSubmit={(event) => void handleSaveInterests(event)}>
-          <h2>Sở thích du lịch</h2>
-          <p className="muted-text">
-            Chọn các chủ đề bạn quan tâm để gợi ý lịch trình phù hợp hơn.
-          </p>
-
-          <div className="interest-grid">
-            {INTEREST_OPTIONS.map((option) => {
-              const checked = selectedInterests.includes(option.value);
-              return (
-                <label key={option.value} className="checkbox-chip">
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => {
-                      toggleInterest(option.value);
-                    }}
-                  />
-                  <span>{option.label}</span>
-                </label>
-              );
-            })}
-          </div>
-
-          <div className="form-actions">
-            <button type="submit" className="btn-primary" disabled={savingInterests}>
-              {savingInterests ? 'Đang lưu...' : 'Lưu sở thích'}
-            </button>
-            {interestsSaved && <span className="status-ok">Đã lưu sở thích thành công.</span>}
-          </div>
-        </form>
-        <PasswordUpdateForm
-          changing
-          submit={async (newPassword, currentPassword) => {
-            await changePassword(currentPassword, newPassword);
-            setPassword('');
-            setMode('sign-in');
-            setError(null);
-            setPasswordChanged(true);
-          }}
-        />
+      <section className="page-section auth-section" aria-busy="true">
+        <h1>Hồ sơ cá nhân</h1>
+        <p className="card" role="status">
+          Đang tải thông tin tài khoản...
+        </p>
       </section>
     );
   }

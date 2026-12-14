@@ -110,6 +110,23 @@ describe('editing the display name', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('discards pending name and interest edits independently without saving', async () => {
+    const fetchMock = await signIn();
+    typeName('Tên đang sửa');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Lịch sử' }));
+    expect(screen.getByText('1 đã chọn')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hủy đổi tên' }));
+    expect(screen.getByLabelText('Tên hiển thị')).toHaveValue(account.displayName);
+    expect(screen.getByRole('checkbox', { name: 'Lịch sử' })).toBeChecked();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hủy thay đổi sở thích' }));
+    expect(screen.getByText('0 đã chọn')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Lịch sử' })).not.toBeChecked();
+    expect(screen.getByRole('button', { name: 'Lưu sở thích' })).toBeDisabled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('keeps the new name when a concurrent interests response still contains the old name', async () => {
     const fetchMock = await signIn();
     let finishInterests: ((value: Response) => void) | undefined;
