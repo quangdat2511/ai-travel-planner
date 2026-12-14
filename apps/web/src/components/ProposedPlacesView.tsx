@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { formatVnd, type PlaceDetail } from '../api/places.js';
 import type { Plan } from '../api/plans.js';
+import { ProblemBanner } from './ProblemBanner.js';
 
 export interface ProposedPlacesViewProps {
   plan: Plan;
   placeMap: ReadonlyMap<string, PlaceDetail>;
   confirming: boolean;
+  error: unknown;
   onConfirm: (pinnedPlaceIds: string[], removedPlaceIds: string[]) => void;
 }
 
@@ -13,6 +15,7 @@ export function ProposedPlacesView({
   plan,
   placeMap,
   confirming,
+  error,
   onConfirm,
 }: ProposedPlacesViewProps) {
   const [pinnedIds, setPinnedIds] = useState<string[]>(plan.pinnedPlaceIds);
@@ -40,7 +43,9 @@ export function ProposedPlacesView({
     <section className="card planner-step" aria-labelledby="proposed-heading">
       <div className="step-header">
         <div>
-          <h2 id="proposed-heading">Bước 2: Đề xuất địa điểm ({plan.proposedPlaces.length})</h2>
+          <h2 id="proposed-heading" tabIndex={-1}>
+            Bước 2: Đề xuất địa điểm ({plan.proposedPlaces.length})
+          </h2>
           <p className="muted-note">
             Ghim địa điểm bắt buộc phải đi hoặc bỏ địa điểm không phù hợp, sau đó bấm{' '}
             <strong>Xác nhận địa điểm</strong>. Chưa xác nhận thì chưa thể tạo lịch trình.
@@ -49,6 +54,7 @@ export function ProposedPlacesView({
         <span className="badge badge-private">Riêng tư · Chưa tạo lịch trình</span>
       </div>
 
+      <ProblemBanner error={error} />
       {plan.warnings.length > 0 && (
         <div role="alert" className="warning-banner-red">
           <p className="warning-banner-title">Cảnh báo giới hạn agent</p>
@@ -100,6 +106,7 @@ export function ProposedPlacesView({
                   type="button"
                   className={isPinned ? 'btn-primary btn-sm' : 'btn-secondary btn-sm'}
                   aria-pressed={isPinned}
+                  disabled={confirming}
                   onClick={() => {
                     togglePin(item.placeId);
                   }}
@@ -110,6 +117,7 @@ export function ProposedPlacesView({
                   type="button"
                   className={isRemoved ? 'btn-danger btn-sm' : 'btn-secondary btn-sm'}
                   aria-pressed={isRemoved}
+                  disabled={confirming}
                   onClick={() => {
                     toggleRemove(item.placeId);
                   }}
@@ -123,7 +131,7 @@ export function ProposedPlacesView({
       </div>
 
       <div className="confirm-bar">
-        <p className="confirm-summary">
+        <p className="confirm-summary" aria-live="polite">
           Giữ lại <strong>{keptCount}</strong> / {plan.proposedPlaces.length} địa điểm (Ghim:{' '}
           {pinnedIds.length}, Bỏ: {removedIds.length})
         </p>
@@ -142,6 +150,11 @@ export function ProposedPlacesView({
         >
           {confirming ? 'Đang tạo lịch trình...' : 'Xác nhận địa điểm'}
         </button>
+        {error !== null && (
+          <span className="field-error">
+            Xác nhận chưa thành công. Xem thông báo ở đầu danh sách rồi thử lại.
+          </span>
+        )}
       </div>
     </section>
   );

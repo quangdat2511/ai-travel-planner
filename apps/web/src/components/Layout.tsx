@@ -20,6 +20,9 @@ export function Layout({ children, currentPath = '/', onNavigate }: LayoutProps)
 
   return (
     <div className="app-shell">
+      <a href="#main-content" className="skip-link">
+        Đến nội dung chính
+      </a>
       <header className="site-header">
         <div className="container header-inner">
           <a
@@ -29,6 +32,7 @@ export function Layout({ children, currentPath = '/', onNavigate }: LayoutProps)
               handleNavClick(event, '/');
             }}
           >
+            <span className="brand-mark" aria-hidden="true" />
             AI Travel Planner
           </a>
           <nav className="nav-links" aria-label="Điều hướng chính">
@@ -63,8 +67,11 @@ export function Layout({ children, currentPath = '/', onNavigate }: LayoutProps)
             >
               Lập kế hoạch
             </a>
+          </nav>
+          <div className="auth-status">
             <a
               href="/account"
+              className="btn-secondary account-link"
               aria-current={currentPath === '/account' ? 'page' : undefined}
               onClick={(event) => {
                 handleNavClick(event, '/account');
@@ -72,18 +79,16 @@ export function Layout({ children, currentPath = '/', onNavigate }: LayoutProps)
             >
               {status === 'authenticated' && session !== null
                 ? `Hồ sơ (${session.displayName})`
-                : 'Đăng nhập / Đăng ký'}
+                : 'Đăng nhập'}
             </a>
-          </nav>
-          <div className="auth-status">
-            {status === 'loading' && <span>Đang kiểm tra phiên...</span>}
-            {status === 'anonymous' && <span>Chưa đăng nhập</span>}
+            {status === 'loading' && <span className="sr-only">Đang kiểm tra phiên...</span>}
+            {status === 'anonymous' && <span className="sr-only">Chưa đăng nhập</span>}
             {status === 'authenticated' && session !== null && (
               <>
-                <span>Đã đăng nhập ({session.role})</span>
+                <span className="sr-only">Đã đăng nhập ({session.role})</span>
                 <button
                   type="button"
-                  className="btn-secondary"
+                  className="btn-quiet"
                   onClick={() => {
                     void signOut();
                   }}
@@ -95,7 +100,9 @@ export function Layout({ children, currentPath = '/', onNavigate }: LayoutProps)
           </div>
         </div>
       </header>
-      <main className="container main-content">{children}</main>
+      <main id="main-content" className="container main-content" tabIndex={-1}>
+        {children}
+      </main>
       <Footer />
     </div>
   );
