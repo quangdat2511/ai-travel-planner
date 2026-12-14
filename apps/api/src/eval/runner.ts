@@ -143,8 +143,8 @@ function buildSystemPrompt(): string {
     'Turn 2: Pick 1-2 affordable places per requested date (1 valid stop per date is sufficient; check minPriceVnd <= effectivePerPersonCapVnd), then call get_menu and get_travel_time in parallel.',
     'Turn 3: Call validate_plan with your draft stops (or return final JSON directly if confident). Fix any reported violation.',
     'Rules:',
-    '- Every requested date needs >= 1 stop within hours.from..hours.to and inside one opening interval.',
-    '- Gap >= motorbike travel time (from startingPoint at hours.from, and between consecutive stops).',
+    '- Every requested date needs >= 1 stop within hours.from..hours.to and inside one openingHours[weekday] interval.',
+    '- Stop 1 of EVERY day must start at >= hours.from + travelTime(startingPoint -> stop 1); consecutive stops need gap >= travelTime.',
     '- Every member must choose >= 1 menu item per stop (even a 0 VND ticket); omit "for" to assign to all members.',
     '- Individual: me <= budget.amount. Group: EVERY member <= lowest cap in group, and group sum <= budget.total.',
     '- Outdoor stops inside forecast window (inForecastWindow=true) cannot touch hours with rain > 60%.',
@@ -297,26 +297,46 @@ export async function runEvalRequest(
         now().getTime() < deadlineMs
       ) {
         try {
-          const finalResp = await deps.modelClient.generate({
-            messages: [
-              ...messages,
-              {
+          const finalMessages: ModelMessage[] = [
+            ...messages,
+            {
+              role: 'user',
+              content:
+                'Tool call limit (12) reached. Using ONLY the tool results already in this conversation, output your best valid schedule JSON ONLY: {"stops":[...]}.',
+            },
+          ];
+          for (let r = 0; r <= MAX_REPAIR_ROUNDS; r += 1) {
+            if (now().getTime() >= deadlineMs) break;
+            if (r > 0) repairRounds = Math.max(repairRounds, r);
+            const finalResp = await deps.modelClient.generate({
+              messages: finalMessages,
+              timeoutMs: deadlineMs - now().getTime(),
+            });
+            usage = addTokenUsage(usage, finalResp.usage);
+            finalMessages.push({ role: 'assistant', content: finalResp.content });
+            const extracted = extractStops(finalResp.content);
+            if (!extracted.ok) {
+              if (r >= MAX_REPAIR_ROUNDS) break;
+              finalMessages.push({
                 role: 'user',
-                content:
-                  'Tool call limit (12) reached. Using ONLY the tool results already in this conversation, output your best valid schedule JSON ONLY: {"stops":[...]}.',
-              },
-            ],
-            timeoutMs: deadlineMs - now().getTime(),
-          });
-          usage = addTokenUsage(usage, finalResp.usage);
-          const extracted = extractStops(finalResp.content);
-          if (extracted.ok) {
+                content: `Invalid JSON output (${extracted.error}). Return JSON ONLY: {"stops":[...]}.`,
+              });
+              continue;
+            }
             const v = validateEvalStops(extracted.stops, req, deps.catalog, deps.weather);
             if (!hasBest || v.violations.length < bestViolations.length) {
               bestStops = extracted.stops;
               bestViolations = v.violations;
               hasBest = true;
             }
+            if (v.valid || r >= MAX_REPAIR_ROUNDS) break;
+            const violationLines = v.violations
+              .map((err) => `- [${err.rule}]${err.stop !== null ? ` stop ${err.stop}` : ''}: ${err.message}`)
+              .join('\n');
+            finalMessages.push({
+              role: 'user',
+              content: `Your plan failed validation:\n${violationLines}\nFix all violations using ONLY the tool results already in this conversation and return JSON ONLY: {"stops":[...]}.`,
+            });
           }
         } catch {
           // Best draft from earlier validate_plan/repair rounds is kept if finalization fails.

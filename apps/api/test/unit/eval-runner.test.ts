@@ -299,4 +299,57 @@ describe('eval runner and tools', () => {
     expect(result.valid).toBe(true);
     expect(result.plan.stops).toHaveLength(1);
   });
+
+  it('runs non-tool repair rounds to fix violations after hitting 12-call limit', async () => {
+    const dataset = await loadDataset(EVAL_DATA_DIR);
+    const catalog = catalogOf(dataset);
+    const weather = await loadEvalWeather(EVAL_DATA_DIR);
+    const p001Item = dataset.menuOf('p001')[0];
+    expect(p001Item).toBeDefined();
+    if (p001Item === undefined) return;
+
+    const req: EvalRequest = {
+      id: 'r-repair-after-12',
+      asOf: '2026-12-14',
+      dates: ['2026-12-14'],
+      hours: { from: '08:00', to: '18:00' },
+      startingPoint: 'p014',
+      budget: { kind: 'individual', amount: 300000 },
+      interests: { me: ['history'] },
+    };
+
+    const manyCalls = Array.from({ length: 13 }, (_, i) => ({
+      id: `c${i + 1}`,
+      name: 'get_profile',
+      arguments: JSON.stringify({ member: 'me' }),
+    }));
+    const badStops = [
+      {
+        date: '2026-12-14',
+        place: 'p001',
+        start: '06:00', // closed at 06:00
+        end: '07:00',
+        items: [{ item: p001Item.itemId }],
+      },
+    ];
+    const fixedStops = [
+      {
+        date: '2026-12-14',
+        place: 'p001',
+        start: '09:00',
+        end: '11:00',
+        items: [{ item: p001Item.itemId }],
+      },
+    ];
+    const fake = new FakeModelClient([
+      { toolCalls: manyCalls },
+      { content: JSON.stringify({ stops: badStops }) },
+      { content: JSON.stringify({ stops: fixedStops }) },
+    ]);
+
+    const result = await runEvalRequest(req, { modelClient: fake, dataset, catalog, weather });
+    expect(result.plan.toolCalls).toBe(12);
+    expect(result.valid).toBe(true);
+    expect(result.plan.stops[0]?.start).toBe('09:00');
+  });
 });
