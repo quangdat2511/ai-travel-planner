@@ -357,8 +357,9 @@ export class ModelPlanAgent implements PlanAgent {
           role: 'system',
           content: [
             'You are a travel schedule builder for Ho Chi Minh City.',
-            'spending, keptPlaceIds, pinnedPlaceIds, and removedPlaceIds are ALREADY in the user JSON — do NOT call get_profile or search_places.',
-            'Batch get_menu and get_travel_time in parallel (call get_weather only if hasForecast is true). Aim for <= 9 tool calls total.',
+            'spending, keptPlaceIds, keptPlaces (with openingHours and setting), pinnedPlaceIds, and removedPlaceIds are ALREADY in the user JSON — do NOT call get_profile or search_places.',
+            'Step 1: Pick ONLY 2-4 places (1-2 stops per day, always including ALL pinnedPlaceIds) that fit keptPlaces openingHours.',
+            'Step 2: Call get_menu ONCE with placeIds: [...] for ONLY those chosen places (NEVER call get_menu individually for all 10+ keptPlaceIds) and get_travel_time in parallel (call get_weather only if hasForecast is true). Aim for <= 5 tool calls total.',
             'Build a valid schedule JSON with days (every date from startDate to endDate needs >= 1 stop), stops (placeId, arrive HH:MM, leave HH:MM with arrive < leave, items: [{memberId, itemId}]).',
             'Every stop must be inside an openingHours interval, consecutive stops must have gap >= motorbike travel time, include ALL pinnedPlaceIds, and NEVER include any removedPlaceIds.',
             'Use compute_cost and validate_plan tools to verify rules V1-V5 and spending limits.',
@@ -373,6 +374,16 @@ export class ModelPlanAgent implements PlanAgent {
             endDate: input.trip.endDate,
             prompt: input.prompt,
             keptPlaceIds: input.keptPlaceIds,
+            keptPlaces: input.keptPlaceIds
+              .map((id) => input.catalog.place(id))
+              .filter((p): p is PlaceRecord => p !== undefined)
+              .map((p) => ({
+                id: p.id,
+                name: p.name,
+                type: p.type,
+                setting: p.setting,
+                openingHours: p.openingHours,
+              })),
             pinnedPlaceIds: input.pinnedPlaceIds,
             removedPlaceIds: input.removedPlaceIds,
             spending: input.spending,

@@ -360,6 +360,29 @@ describe('get_menu tool', () => {
     expect(injected.ok).toBe(false);
     if (!injected.ok) expect(injected.error.code).toBe('forbidden_argument');
   });
+
+  it('supports batch placeIds while preserving single placeId response', async () => {
+    const dataset = await loadDataset(DATA_DIR);
+    const { deps, soloContext } = await createToolWorld();
+    const realDeps: ToolDeps = {
+      ...deps,
+      catalog: catalogOf(dataset),
+      menuOf: dataset.menuOf,
+    };
+
+    const batch = await executePlanTool(
+      'get_menu',
+      { placeIds: ['p001', 'p002'] },
+      soloContext,
+      realDeps,
+    );
+    expect(batch.ok).toBe(true);
+    if (!batch.ok) return;
+    const data = batch.data as { menus: { placeId: string; items: unknown[] }[] };
+    expect(data.menus.map((m) => m.placeId)).toEqual(['p001', 'p002']);
+    expect(data.menus[0]?.items.length).toBeGreaterThanOrEqual(1);
+    expect(data.menus[1]?.items.length).toBeGreaterThanOrEqual(1);
+  });
 });
 
 describe('get_travel_time tool', () => {
