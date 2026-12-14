@@ -472,4 +472,58 @@ describe('ModelPlanAgent step 1, step 2, invariants, and run log', () => {
     expect(result.schedule.days).toHaveLength(2);
     expect(result.schedule.days[1]?.stops[0]?.placeId).toBe(PLACE_B.id);
   });
+
+  it('FakePlanAgent.proposePlaces prioritizes prompt keywords such as shopping malls', async () => {
+    const { FakePlanAgent } = await import('../../src/plans/agent.js');
+    const agent = new FakePlanAgent(new InMemoryPlaceRepository(dataset.places));
+
+    const out = await agent.proposePlaces({
+      trip: TRIP,
+      userId: 'u-an',
+      prompt: 'Ưu tiên trung tâm thương mại',
+      memberInterests: ['history', 'culture'],
+      catalog: TEST_CATALOG,
+    });
+
+    const types = out.places.map((p) => TEST_CATALOG.place(p.placeId)?.type);
+    expect(types.slice(0, 5).every((t) => t === 'shopping_mall')).toBe(true);
+  });
+
+  it('recovers proposePlaces via non-tool finalization when 12-call limit is reached', async () => {
+    const now = () => new Date('2026-12-10T09:00:00+07:00');
+    const candidateIds = openPlaces.slice(0, 8).map((p) => p.id);
+    const batch12 = Array.from({ length: 13 }, (_, i) => ({
+      id: `tc-${i + 1}`,
+      name: 'search_places',
+      arguments: '{"limit":8}',
+    }));
+
+    const modelClient = new FakeModelClient([
+      { toolCalls: batch12 },
+      {
+        content: JSON.stringify({
+          places: candidateIds.map((placeId) => ({
+            placeId,
+            score: 8,
+            reason: `Matches prompt (${placeId}).`,
+          })),
+          dayFrame: 'Recovered day frame',
+        }),
+      },
+    ]);
+
+    const { toolDeps } = await makeWorld();
+    const agent = new ModelPlanAgent({ modelClient, toolDeps, now });
+
+    const out = await agent.proposePlaces({
+      trip: TRIP,
+      userId: 'u-an',
+      prompt: 'Ưu tiên trung tâm thương mại',
+      memberInterests: ['shopping'],
+      catalog: TEST_CATALOG,
+    });
+
+    expect(out.places.map((p) => p.placeId)).toEqual(candidateIds);
+    expect(out.dayFrame).toBe('Recovered day frame');
+  });
 });
