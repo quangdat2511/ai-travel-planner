@@ -48,7 +48,10 @@ beforeEach(async () => {
 const implementations: [string, () => { accounts: AccountRepository; sessions: SessionStore }][] = [
   [
     'in memory',
-    () => ({ accounts: new InMemoryAccountRepository(), sessions: new InMemorySessionStore() }),
+    () => {
+      const accounts = new InMemoryAccountRepository();
+      return { accounts, sessions: new InMemorySessionStore((id) => accounts.passwordVersion(id)) };
+    },
   ],
   [
     'Postgres',
@@ -158,7 +161,7 @@ describe('PostgresSessionStore.create', () => {
   });
 
   it('authenticates via session cookie when Authorization header is absent', async () => {
-    const store = new InMemorySessionStore();
+    const store = new InMemorySessionStore(() => 0);
     const expiresAt = new Date('2026-12-12T07:00:00Z');
     await store.create('cookie-tok-1', { userId: 'u-1', role: 'traveler', expiresAt });
     const now = new Date('2026-12-06T07:00:00Z').getTime();

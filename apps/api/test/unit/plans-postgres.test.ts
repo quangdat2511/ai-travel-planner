@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Db, SqlClient } from '../../src/db/db.js';
-import { migrateDown, readMigrations } from '../../src/db/migrate.js';
+import { migrateDown, migrateUp, readMigrations } from '../../src/db/migrate.js';
 import { PostgresPlanRepository, PostgresTripRepository } from '../../src/plans/repository.js';
 import { migratedDb, pgliteDb, tableNames } from '../support/pglite.js';
 
@@ -119,9 +119,13 @@ describe('migration 0003_trips_and_plans and Postgres repositories', () => {
   });
 
   it('reverts 0003_trips_and_plans cleanly with migrateDown', async () => {
-    const tempDb = await migratedDb();
+    const tempDb = await pgliteDb();
     try {
       const migrations = await readMigrations();
+      await migrateUp(
+        tempDb,
+        migrations.filter(({ version }) => version <= '0003'),
+      );
       expect(await tableNames(tempDb)).toContain('trips');
       expect(await tableNames(tempDb)).toContain('plans');
       const reverted = await migrateDown(tempDb, migrations);

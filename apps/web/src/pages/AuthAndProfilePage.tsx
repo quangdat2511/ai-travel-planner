@@ -1,14 +1,17 @@
 import { type SubmitEvent, useState } from 'react';
 import { INTEREST_OPTIONS } from '../api/auth.js';
 import { useAuth } from '../auth/useAuth.js';
+import { PasswordUpdateForm } from '../components/PasswordUpdateForm.js';
 import { ProblemBanner } from '../components/ProblemBanner.js';
 
 export interface AuthAndProfilePageProps {
   onSignedIn?: () => void;
+  onForgotPassword?: () => void;
 }
 
-export function AuthAndProfilePage({ onSignedIn }: AuthAndProfilePageProps) {
-  const { status, session, signIn, signUp, updateInterests } = useAuth();
+export function AuthAndProfilePage({ onSignedIn, onForgotPassword }: AuthAndProfilePageProps) {
+  const { status, session, signIn, signUp, updateInterests, changePassword } = useAuth();
+  const [passwordChanged, setPasswordChanged] = useState(false);
   const [mode, setMode] = useState<'sign-in' | 'sign-up'>('sign-in');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -33,6 +36,7 @@ export function AuthAndProfilePage({ onSignedIn }: AuthAndProfilePageProps) {
         await signUp({ email, password, displayName });
       }
       setPassword('');
+      setPasswordChanged(false);
       setDraftInterests(null);
       onSignedIn?.();
     } catch (err) {
@@ -121,6 +125,16 @@ export function AuthAndProfilePage({ onSignedIn }: AuthAndProfilePageProps) {
             {interestsSaved && <span className="status-ok">Đã lưu sở thích thành công.</span>}
           </div>
         </form>
+        <PasswordUpdateForm
+          changing
+          submit={async (newPassword, currentPassword) => {
+            await changePassword(currentPassword, newPassword);
+            setPassword('');
+            setMode('sign-in');
+            setError(null);
+            setPasswordChanged(true);
+          }}
+        />
       </section>
     );
   }
@@ -128,6 +142,11 @@ export function AuthAndProfilePage({ onSignedIn }: AuthAndProfilePageProps) {
   return (
     <section className="page-section auth-section" aria-labelledby="auth-heading">
       <h1 id="auth-heading">{mode === 'sign-in' ? 'Đăng nhập' : 'Đăng ký tài khoản'}</h1>
+      {passwordChanged && (
+        <p className="status-ok" role="status">
+          Đã đổi mật khẩu. Hãy đăng nhập lại bằng mật khẩu mới.
+        </p>
+      )}
 
       <div className="tab-row" role="tablist" aria-label="Chế độ tài khoản">
         <button
@@ -213,6 +232,27 @@ export function AuthAndProfilePage({ onSignedIn }: AuthAndProfilePageProps) {
           </button>
         </div>
       </form>
+      {mode === 'sign-in' && (
+        <div className="form-actions">
+          <a
+            href="/forgot-password"
+            onClick={(event) => {
+              if (
+                onForgotPassword === undefined ||
+                event.ctrlKey ||
+                event.metaKey ||
+                event.shiftKey ||
+                event.altKey
+              )
+                return;
+              event.preventDefault();
+              onForgotPassword();
+            }}
+          >
+            Quên mật khẩu?
+          </a>
+        </div>
+      )}
     </section>
   );
 }

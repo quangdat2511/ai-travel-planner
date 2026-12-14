@@ -24,6 +24,26 @@ export const envSchema = z.object({
     .optional(),
   // Daily per-account quota for starting new plans to protect the model key.
   PLAN_DAILY_LIMIT: z.coerce.number().int().min(1).default(20),
+  // Password recovery is enabled when all three settings are present.
+  PASSWORD_RESET_PUBLIC_ORIGIN: z
+    .url()
+    .pipe(
+      z.string().refine((value) => {
+        const origin = new URL(value);
+        const local = ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname);
+        return (
+          (origin.protocol === 'https:' || (local && origin.protocol === 'http:')) &&
+          !origin.username &&
+          !origin.password &&
+          origin.pathname === '/' &&
+          !origin.search &&
+          !origin.hash
+        );
+      }, 'must be an HTTPS origin (HTTP is allowed for localhost)'),
+    )
+    .optional(),
+  RESEND_API_KEY: z.string().trim().min(1).optional(),
+  PASSWORD_RESET_FROM: z.email().optional(),
 });
 
 export type Config = z.infer<typeof envSchema>;
@@ -46,7 +66,18 @@ const evalSchema = z.object({
 export type EvalConfig = z.infer<typeof evalSchema>;
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
-  return parseEnv(envSchema, env);
+  const config = parseEnv(envSchema, env);
+  const mail = [
+    config.PASSWORD_RESET_PUBLIC_ORIGIN,
+    config.RESEND_API_KEY,
+    config.PASSWORD_RESET_FROM,
+  ];
+  if (mail.some((value) => value !== undefined) && mail.includes(undefined)) {
+    throw new Error(
+      'Configure PASSWORD_RESET_PUBLIC_ORIGIN, RESEND_API_KEY and PASSWORD_RESET_FROM together.',
+    );
+  }
+  return config;
 }
 
 export function loadMigrateConfig(

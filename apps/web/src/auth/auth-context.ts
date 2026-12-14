@@ -21,6 +21,7 @@ export interface AuthContextValue {
   signIn: (input: SignInInput) => Promise<AuthSession>;
   signUp: (input: SignUpInput) => Promise<AuthSession>;
   updateInterests: (interests: string[]) => Promise<AuthSession>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   signOut: () => Promise<void>;
 }
 

@@ -17,7 +17,8 @@ export const SESSION_LIFETIME_MS = 7 * 24 * 3_600_000;
 export interface SessionStore {
   /** Returns an expired session too. The caller compares `expiresAt` with its own clock. */
   find(token: string): Promise<Session | null>;
-  create(token: string, session: Session): Promise<void>;
+  /** Creates a session only for the password version that was verified. */
+  create(token: string, session: Session, passwordVersion?: number): Promise<boolean>;
   /** Deletes the session of the token. A token without a session is not an error. */
   delete(token: string): Promise<void>;
 }
@@ -86,19 +87,34 @@ export async function authenticate(
 }
 
 export class InMemorySessionStore implements SessionStore {
-  readonly #sessions: Map<string, Session>;
+  readonly #sessions: Map<string, { session: Session; passwordVersion: number }>;
+  readonly #currentPasswordVersion: (userId: string) => number;
 
-  constructor(sessions: Record<string, Session> = {}) {
-    this.#sessions = new Map(Object.entries(sessions));
+  constructor(
+    currentPasswordVersion: (userId: string) => number,
+    sessions: Record<string, Session> = {},
+  ) {
+    this.#sessions = new Map(
+      Object.entries(sessions).map(([token, session]) => [token, { session, passwordVersion: 0 }]),
+    );
+    this.#currentPasswordVersion = currentPasswordVersion;
   }
 
   find(token: string): Promise<Session | null> {
-    return Promise.resolve(this.#sessions.get(token) ?? null);
+    const stored = this.#sessions.get(token);
+    if (stored === undefined) return Promise.resolve(null);
+    if (stored.passwordVersion !== this.#currentPasswordVersion(stored.session.userId)) {
+      this.#sessions.delete(token);
+      return Promise.resolve(null);
+    }
+    return Promise.resolve(stored.session);
   }
 
-  create(token: string, session: Session): Promise<void> {
-    this.#sessions.set(token, session);
-    return Promise.resolve();
+  create(token: string, session: Session, passwordVersion?: number): Promise<boolean> {
+    const version = this.#currentPasswordVersion(session.userId);
+    if (passwordVersion !== undefined && passwordVersion !== version) return Promise.resolve(false);
+    this.#sessions.set(token, { session, passwordVersion: version });
+    return Promise.resolve(true);
   }
 
   delete(token: string): Promise<void> {
@@ -118,7 +134,7 @@ export class PostgresSessionStore implements SessionStore {
     const [row] = await this.#db.query<{ user_id: string; role: Role; expires_at: Date }>(
       `SELECT s.user_id, u.role, s.expires_at
        FROM sessions s JOIN users u ON u.id = s.user_id
-       WHERE s.token_hash = $1`,
+       WHERE s.token_hash = $1 AND s.password_version = u.password_version`,
       [hashToken(token)],
     );
     return row === undefined
@@ -127,11 +143,15 @@ export class PostgresSessionStore implements SessionStore {
   }
 
   /** The role comes from the account when the session is read, so it is not stored here. */
-  async create(token: string, session: Session): Promise<void> {
-    await this.#db.query(
-      'INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)',
-      [hashToken(token), session.userId, session.expiresAt],
+  async create(token: string, session: Session, passwordVersion?: number): Promise<boolean> {
+    const [row] = await this.#db.query(
+      `INSERT INTO sessions (token_hash, user_id, expires_at, password_version)
+       SELECT $1, id, $3, password_version FROM users
+       WHERE id = $2 AND ($4::integer IS NULL OR password_version = $4)
+       RETURNING token_hash`,
+      [hashToken(token), session.userId, session.expiresAt, passwordVersion ?? null],
     );
+    return row !== undefined;
   }
 
   async delete(token: string): Promise<void> {

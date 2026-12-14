@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { InMemoryAccountRepository, PostgresAccountRepository } from './auth/accounts.js';
+import { createPasswordResetMailer } from './auth/password-reset-email.js';
 import { scryptHasher } from './auth/passwords.js';
 import { InMemorySessionStore, PostgresSessionStore } from './auth/sessions.js';
 import { loadConfig } from './config.js';
@@ -37,6 +38,18 @@ if (db !== null) await assertMigrated(db, await readMigrations());
 // The eval CLI has its own retries, so it uses createModelClient without this wrapper.
 const model = createModelClient(config);
 const modelClient = model === null ? null : new RetryingModelClient(model);
+const { PASSWORD_RESET_PUBLIC_ORIGIN, RESEND_API_KEY, PASSWORD_RESET_FROM } = config;
+const passwordResetMailer =
+  PASSWORD_RESET_PUBLIC_ORIGIN !== undefined &&
+  RESEND_API_KEY !== undefined &&
+  PASSWORD_RESET_FROM !== undefined
+    ? createPasswordResetMailer({
+        publicOrigin: PASSWORD_RESET_PUBLIC_ORIGIN,
+        apiKey: RESEND_API_KEY,
+        from: PASSWORD_RESET_FROM,
+      })
+    : undefined;
+const memoryAccounts = new InMemoryAccountRepository();
 
 const app = createApp({
   places: new InMemoryPlaceRepository(dataset.places),
@@ -48,8 +61,8 @@ const app = createApp({
         trips: new InMemoryTripRepository(),
         plans: new InMemoryPlanRepository(),
         userPlaces: new InMemoryUserPlaceRepository(),
-        sessions: new InMemorySessionStore(),
-        accounts: new InMemoryAccountRepository(),
+        sessions: new InMemorySessionStore((id) => memoryAccounts.passwordVersion(id)),
+        accounts: memoryAccounts,
       }
     : {
         groups: new PostgresGroupRepository(db),
@@ -60,6 +73,7 @@ const app = createApp({
         accounts: new PostgresAccountRepository(db),
       }),
   passwords: scryptHasher(),
+  ...(passwordResetMailer === undefined ? {} : { passwordResetMailer }),
   cursorSecret: config.CURSOR_SECRET,
   modelClient,
   dailyPlanLimit: config.PLAN_DAILY_LIMIT,

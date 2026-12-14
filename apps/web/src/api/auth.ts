@@ -165,3 +165,21 @@ export async function updateMyInterests(interests: string[]): Promise<AuthSessio
 export async function logoutSession(): Promise<void> {
   await apiRequestVoid('/v1/auth/sign-out', { method: 'POST' });
 }
+
+export function requestPasswordReset(email: string): Promise<void> {
+  return apiRequestVoid('/v1/auth/forgot-password', { method: 'POST', body: { email } });
+}
+
+export function resetAccountPassword(token: string, newPassword: string): Promise<void> {
+  return apiRequestVoid('/v1/auth/reset-password', {
+    method: 'POST',
+    body: { token, newPassword },
+  });
+}
+
+export function changeAccountPassword(currentPassword: string, newPassword: string): Promise<void> {
+  return apiRequestVoid('/v1/auth/change-password', {
+    method: 'POST',
+    body: { currentPassword, newPassword },
+  });
+}

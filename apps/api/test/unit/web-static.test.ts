@@ -22,12 +22,13 @@ function createTempDist(): { parent: string; dir: string } {
 }
 
 function makeAppWithWebDist(webDistDir?: string) {
+  const accounts = new InMemoryAccountRepository();
   return createApp({
     places: new InMemoryPlaceRepository([]),
     groups: new InMemoryGroupRepository(),
     userPlaces: new InMemoryUserPlaceRepository(),
-    sessions: new InMemorySessionStore(),
-    accounts: new InMemoryAccountRepository(),
+    sessions: new InMemorySessionStore((id) => accounts.passwordVersion(id)),
+    accounts,
     passwords: scryptHasher({ N: 1024, r: 8, p: 1 }),
     cursorSecret: 'unit-test-cursor-secret-0123456789abcdef',
     ...(webDistDir === undefined ? {} : { webDistDir }),

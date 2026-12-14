@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import express, { type ErrorRequestHandler, type Express } from 'express';
 import type { AccountRepository } from './auth/accounts.js';
+import type { PasswordResetMailer } from './auth/password-reset-email.js';
 import type { PasswordHasher } from './auth/passwords.js';
 import { authRouter, meRouter } from './auth/routes.js';
 import type { SessionStore } from './auth/sessions.js';
@@ -41,6 +42,7 @@ export interface AppDeps {
   sessions: SessionStore;
   accounts: AccountRepository;
   passwords: PasswordHasher;
+  passwordResetMailer?: PasswordResetMailer;
   /** Signs paging cursors. At least 32 characters. */
   cursorSecret: string;
   menuOf?: (placeId: string) => readonly MenuItem[];
@@ -72,6 +74,12 @@ export function createApp(deps: AppDeps): Express {
     accounts: deps.accounts,
     sessions: deps.sessions,
     passwords: deps.passwords,
+    ...(deps.passwordResetMailer === undefined
+      ? {}
+      : { passwordResetMailer: deps.passwordResetMailer }),
+    onPasswordResetEmailError: () => {
+      logger.error('Password reset email delivery failed', null);
+    },
     now,
   };
 

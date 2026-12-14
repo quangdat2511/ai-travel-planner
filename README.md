@@ -66,13 +66,25 @@ inside the test process, and the contract tests use the in-memory repositories.
 
 ## Accounts
 
-[`docs/contract/auth.md`](docs/contract/auth.md) specifies sign-up, sign-in, sign-out, `GET /v1/me`
-and `PUT /v1/me/interests`. A session token lasts 7 days. The server stores only its SHA-256. A
-password is stored as a scrypt hash.
+[`docs/contract/auth.md`](docs/contract/auth.md) specifies account, session and password
+endpoints. A session token lasts 7 days. The server stores only its SHA-256. A password is stored
+as a scrypt hash.
 
-The session is the only source of the user id. No endpoint takes a user id from the client. The
+Authenticated endpoints take the user id from the session. No endpoint takes a user id from the client. The
 agent sends a model only the interests and the visited places of a member
 (`apps/api/src/users/profile.ts`), never a name or an email.
+
+Users can change their password from their account page. To enable recovery by email, set the
+following on the API server.
+
+- `PASSWORD_RESET_PUBLIC_ORIGIN` is the HTTPS origin users open in their browser. For local
+  development, use `http://localhost:5173` with the Vite web app.
+- `PASSWORD_RESET_FROM` is a sender address on a domain verified in Resend.
+- `RESEND_API_KEY` is the server-side key used to send the email through the
+  [Resend Email API](https://resend.com/docs/api-reference/emails/send-email).
+
+With Postgres, apply migration `0004_password_management` with `npm run migrate` before starting the
+updated server. Changing or resetting the password ends all sessions for that account.
 
 To make the test accounts, write a seed file like `apps/api/seed/accounts.example.json` in
 `apps/api/seed/`. Git ignores every other file in that folder. Then run this command, with the path

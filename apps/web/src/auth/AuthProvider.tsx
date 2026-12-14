@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import {
   type AuthSession,
+  changeAccountPassword,
   fetchCurrentSession,
   logoutSession,
   signInAccount,
@@ -92,21 +93,42 @@ export function AuthProvider({ children, loadSession = fetchCurrentSession }: Au
     return updated;
   }, []);
 
+  const clearSession = useCallback(() => {
+    setAuthToken(null);
+    setSession(null);
+    setStatus('anonymous');
+  }, []);
+
+  const changePassword = useCallback(
+    async (currentPassword: string, newPassword: string) => {
+      await changeAccountPassword(currentPassword, newPassword);
+      clearSession();
+    },
+    [clearSession],
+  );
+
   const signOut = useCallback(async () => {
     try {
       await logoutSession();
     } catch {
       // Phiên ở máy khách vẫn bị xóa. Lỗi mạng không được thành unhandled rejection.
     } finally {
-      setAuthToken(null);
-      setSession(null);
-      setStatus('anonymous');
+      clearSession();
     }
-  }, []);
+  }, [clearSession]);
 
   return (
     <AuthContext.Provider
-      value={{ status, session, refreshSession, signIn, signUp, updateInterests, signOut }}
+      value={{
+        status,
+        session,
+        refreshSession,
+        signIn,
+        signUp,
+        updateInterests,
+        changePassword,
+        signOut,
+      }}
     >
       {children}
     </AuthContext.Provider>

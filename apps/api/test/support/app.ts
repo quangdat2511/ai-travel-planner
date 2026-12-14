@@ -2,6 +2,7 @@ import type { Express } from 'express';
 import request from 'supertest';
 import { createApp, type Logger } from '../../src/app.js';
 import { InMemoryAccountRepository } from '../../src/auth/accounts.js';
+import type { PasswordResetMailer } from '../../src/auth/password-reset-email.js';
 import { scryptHasher } from '../../src/auth/passwords.js';
 import { InMemorySessionStore } from '../../src/auth/sessions.js';
 import type { MenuItem } from '../../src/data/dataset.js';
@@ -35,6 +36,7 @@ export interface TestAppOptions {
   forecast?: Forecast | null;
   planAgentFactory?: (defaultAgent: PlanAgent) => PlanAgent;
   dailyPlanLimit?: number;
+  passwordResetMailer?: PasswordResetMailer;
 }
 
 // One app per test: the fixture world, a clock the test controls, and a logger
@@ -77,9 +79,12 @@ export function makeTestApp(options: TestAppOptions = {}): TestApp {
     ...(options.menuOf === undefined ? {} : { menuOf: options.menuOf }),
     groups: new InMemoryGroupRepository(GROUPS),
     userPlaces,
-    sessions: new InMemorySessionStore(SESSIONS),
+    sessions: new InMemorySessionStore((id) => accounts.passwordVersion(id), SESSIONS),
     accounts,
     passwords,
+    ...(options.passwordResetMailer === undefined
+      ? {}
+      : { passwordResetMailer: options.passwordResetMailer }),
     cursorSecret: 'contract-test-cursor-secret-0123456789abcdef',
     planCatalog: fixtureCatalog(),
     planAgent,
