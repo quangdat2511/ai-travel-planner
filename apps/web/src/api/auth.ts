@@ -43,6 +43,20 @@ export function parseAccount(value: unknown): AuthSession {
   };
 }
 
+const SESSION_HINT_COOKIE = 'atp_logged_in';
+
+function hasSessionHintCookie(): boolean {
+  if (typeof document === 'undefined') return false;
+  return document.cookie
+    .split(';')
+    .some((entry) => entry.trim().startsWith(`${SESSION_HINT_COOKIE}=`));
+}
+
+function clearSessionHintCookie(): void {
+  if (typeof document === 'undefined') return;
+  document.cookie = `${SESSION_HINT_COOKIE}=; Max-Age=0; path=/`;
+}
+
 /**
  * Loads the current session from `GET /v1/me` using same-origin credentials.
  * Returns null when the backend reports `unauthenticated`.
@@ -55,6 +69,7 @@ export async function loadAccountFromMe(signal?: AbortSignal): Promise<AuthSessi
     });
   } catch (error) {
     if (error instanceof ApiProblemError && error.kind === 'unauthenticated') {
+      clearSessionHintCookie();
       return null;
     }
     throw error;
@@ -64,13 +79,15 @@ export async function loadAccountFromMe(signal?: AbortSignal): Promise<AuthSessi
 /**
  * Current session resolver for the web shell.
  *
- * `docs/contract/auth.md` (#10) currently authenticates via `Authorization: Bearer <token>` and does
- * not issue an `httpOnly` cookie yet. Because browser scripts must never store or read tokens, the
- * shell stays anonymous on initial load until a contract+backend commit adds `httpOnly` cookie
- * transport for `GET /v1/me` and `POST /v1/auth/sign-out`.
+ * When the browser holds the non-secret `atp_logged_in` hint cookie set on sign-in/sign-up,
+ * restores the session from `GET /v1/me` using the `httpOnly` `atp_session` cookie.
+ * Without the hint cookie, resolves to `null` immediately without an unauthenticated `/v1/me` call.
  */
-export function fetchCurrentSession(_signal?: AbortSignal): Promise<AuthSession | null> {
-  return Promise.resolve(null);
+export function fetchCurrentSession(signal?: AbortSignal): Promise<AuthSession | null> {
+  if (!hasSessionHintCookie()) {
+    return Promise.resolve(null);
+  }
+  return loadAccountFromMe(signal);
 }
 
 export interface SessionPayload {

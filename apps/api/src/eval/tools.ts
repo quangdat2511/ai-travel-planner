@@ -16,7 +16,7 @@ import {
 import { computeEvalCost, validateEvalStops } from './validator.js';
 import { inForecastWindow, type EvalWeatherData } from './weather.js';
 
-const MAX_SEARCH_RESULTS = 4;
+const MAX_SEARCH_RESULTS = 8;
 
 const clockSchema = z
   .string()
@@ -94,7 +94,7 @@ export const EVAL_TOOL_DEFINITIONS: readonly ModelToolDefinition[] = [
   {
     name: 'search_places',
     description:
-      'Search verified Ho Chi Minh City places by optional type, district, setting ("indoor"|"outdoor"), date (YYYY-MM-DD), time (HH:MM), or priceLevel (1-4). Returns up to 12 matching places with opening hours.',
+      'Search verified Ho Chi Minh City places by optional type, district, setting ("indoor"|"outdoor"), date (YYYY-MM-DD), time (HH:MM), or priceLevel (1-4). Returns up to 8 matching places with opening hours.',
     parameters: {
       type: 'object',
       properties: {

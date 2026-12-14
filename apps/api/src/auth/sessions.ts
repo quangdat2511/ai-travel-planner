@@ -33,24 +33,53 @@ export function hashToken(token: string): string {
 }
 
 const BEARER = /^Bearer ([A-Za-z0-9\-._~+/]+=*)$/;
+const TOKEN_FORMAT = /^[A-Za-z0-9\-._~+/]+=*$/;
+
+export const SESSION_COOKIE_NAME = 'atp_session';
+export const SESSION_HINT_COOKIE_NAME = 'atp_logged_in';
 
 export interface Caller {
   token: string;
   session: Session;
 }
 
+function readCookie(cookieHeader: string | undefined, name: string): string | undefined {
+  if (cookieHeader === undefined || cookieHeader === '') return undefined;
+  for (const part of cookieHeader.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq <= 0) continue;
+    if (part.slice(0, eq).trim() !== name) continue;
+    const raw = part.slice(eq + 1).trim();
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return raw;
+    }
+  }
+  return undefined;
+}
+
 /**
- * Reads `Authorization: Bearer <token>`. Returns null when the header is missing, and 'invalid'
- * when the header is not a live session at `now`.
+ * Reads `Authorization: Bearer <token>`, or falls back to the `atp_session` cookie when no
+ * `Authorization` header is present. Returns null when neither is present, and 'invalid' when
+ * the token is not a live session at `now`.
  */
 export async function authenticate(
   header: string | undefined,
   sessions: SessionStore,
   now: number,
+  cookieHeader?: string,
 ): Promise<Caller | null | 'invalid'> {
-  if (header === undefined) return null;
-  const token = BEARER.exec(header)?.[1];
-  if (token === undefined) return 'invalid';
+  let token: string | undefined;
+  if (header !== undefined) {
+    token = BEARER.exec(header)?.[1];
+    if (token === undefined) return 'invalid';
+  } else {
+    const cookieToken = readCookie(cookieHeader, SESSION_COOKIE_NAME);
+    if (cookieToken === undefined || cookieToken === '') return null;
+    if (!TOKEN_FORMAT.test(cookieToken)) return 'invalid';
+    token = cookieToken;
+  }
   const session = await sessions.find(token);
   if (session === null || session.expiresAt.getTime() <= now) return 'invalid';
   return { token, session };

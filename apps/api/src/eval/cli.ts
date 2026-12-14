@@ -90,12 +90,12 @@ async function main(): Promise<void> {
   const args = parseCliArgs(process.argv.slice(2));
   const config = loadEvalConfig();
   const effectiveConfig =
-    args.model !== undefined ? { ...config, OPENCODE_MODEL: args.model } : config;
+    args.model !== undefined ? { ...config, OPENROUTER_MODEL: args.model } : config;
 
   const modelClient = createModelClient(effectiveConfig);
   if (modelClient === null) {
     console.error(
-      'error: OPENCODE_API_KEY is not set (or set OPENCODE_MODE=headless with the opencode CLI).',
+      'error: OPENROUTER_API_KEY is not set (or set OPENROUTER_MODE=headless with the opencode CLI).',
     );
     process.exit(2);
   }

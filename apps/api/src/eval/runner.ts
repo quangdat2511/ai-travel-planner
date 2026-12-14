@@ -136,16 +136,18 @@ function extractStops(
 function buildSystemPrompt(): string {
   return [
     'You are an AI Travel Planner for Ho Chi Minh City (CLI eval mode).',
-    'Use ONLY the 7 tools provided (max 12 calls). Batch tool calls in parallel to finish in 3-4 turns:',
-    'Turn 1: Call search_places (1-2 calls) for verified places open on the requested weekday(s).',
-    'Turn 2: Call get_menu for 1-2 chosen places AND get_travel_time (from startingPoint to stop 1, and between stops) in parallel.',
-    'Turn 3: Call validate_plan with your draft stops. Fix any violation if reported.',
+    'memberIds, interests, budget, and effectivePerPersonCapVnd are ALREADY in the user JSON — do NOT call get_profile.',
+    'Use the provided tools efficiently (max 12 calls total; aim for 6-9 calls). Batch calls in parallel:',
+    'Turn 1: Call search_places (1 call, or 1 per distinct date/weekday) WITHOUT "type" — search_places already sorts by member interests and returns minPriceVnd and opening hours. (If you pass "type", only use an exact interest from the user JSON, never "restaurant", "mall", or "art gallery".)',
+    '  Only call get_weather if inForecastWindow is true AND you plan an outdoor stop.',
+    'Turn 2: Pick 1-2 affordable places per requested date (1 valid stop per date is sufficient; check minPriceVnd <= effectivePerPersonCapVnd), then call get_menu and get_travel_time in parallel.',
+    'Turn 3: Call validate_plan with your draft stops (or return final JSON directly if confident). Fix any reported violation.',
     'Rules:',
     '- Every requested date needs >= 1 stop within hours.from..hours.to and inside one opening interval.',
     '- Gap >= motorbike travel time (from startingPoint at hours.from, and between consecutive stops).',
     '- Every member must choose >= 1 menu item per stop (even a 0 VND ticket); omit "for" to assign to all members.',
     '- Individual: me <= budget.amount. Group: EVERY member <= lowest cap in group, and group sum <= budget.total.',
-    '- Outdoor stops inside forecast window (asOf..asOf+6) cannot touch hours with rain > 60%.',
+    '- Outdoor stops inside forecast window (inForecastWindow=true) cannot touch hours with rain > 60%.',
     'Return JSON ONLY: {"stops":[{"date":"YYYY-MM-DD","place":"p001","start":"09:00","end":"10:30","items":[{"item":"p001-1"}]}]}',
   ].join('\n');
 }
@@ -267,6 +269,17 @@ export async function runEvalRequest(
         }
 
         const result = executeEvalTool(call.name, call.arguments, toolContext);
+        if (call.name === 'validate_plan' || call.name === 'compute_cost') {
+          const candidate = extractStops(call.arguments);
+          if (candidate.ok) {
+            const v = validateEvalStops(candidate.stops, req, deps.catalog, deps.weather);
+            if (!hasBest || v.violations.length < bestViolations.length) {
+              bestStops = candidate.stops;
+              bestViolations = v.violations;
+              hasBest = true;
+            }
+          }
+        }
         messages.push({
           role: 'tool',
           toolCallId: call.id,
@@ -278,6 +291,37 @@ export async function runEvalRequest(
     }
 
     if (limitReached !== null) {
+      if (
+        limitReached === 'tool_calls' &&
+        (!hasBest || bestViolations.length > 0) &&
+        now().getTime() < deadlineMs
+      ) {
+        try {
+          const finalResp = await deps.modelClient.generate({
+            messages: [
+              ...messages,
+              {
+                role: 'user',
+                content:
+                  'Tool call limit (12) reached. Using ONLY the tool results already in this conversation, output your best valid schedule JSON ONLY: {"stops":[...]}.',
+              },
+            ],
+            timeoutMs: deadlineMs - now().getTime(),
+          });
+          usage = addTokenUsage(usage, finalResp.usage);
+          const extracted = extractStops(finalResp.content);
+          if (extracted.ok) {
+            const v = validateEvalStops(extracted.stops, req, deps.catalog, deps.weather);
+            if (!hasBest || v.violations.length < bestViolations.length) {
+              bestStops = extracted.stops;
+              bestViolations = v.violations;
+              hasBest = true;
+            }
+          }
+        } catch {
+          // Best draft from earlier validate_plan/repair rounds is kept if finalization fails.
+        }
+      }
       break;
     }
 

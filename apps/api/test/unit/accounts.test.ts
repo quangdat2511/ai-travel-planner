@@ -6,9 +6,11 @@ import {
   PostgresAccountRepository,
 } from '../../src/auth/accounts.js';
 import {
+  authenticate,
   hashToken,
   InMemorySessionStore,
   PostgresSessionStore,
+  SESSION_COOKIE_NAME,
   type SessionStore,
 } from '../../src/auth/sessions.js';
 import type { Db } from '../../src/db/db.js';
@@ -153,5 +155,32 @@ describe('PostgresSessionStore.create', () => {
     });
     const rows = await db.query<{ token_hash: string }>('SELECT token_hash FROM sessions');
     expect(rows).toEqual([{ token_hash: hashToken('token-a') }]);
+  });
+
+  it('authenticates via session cookie when Authorization header is absent', async () => {
+    const store = new InMemorySessionStore();
+    const expiresAt = new Date('2026-12-12T07:00:00Z');
+    await store.create('cookie-tok-1', { userId: 'u-1', role: 'traveler', expiresAt });
+    const now = new Date('2026-12-06T07:00:00Z').getTime();
+
+    const ok = await authenticate(
+      undefined,
+      store,
+      now,
+      `other=1; ${SESSION_COOKIE_NAME}=cookie-tok-1`,
+    );
+    expect(ok).toEqual({
+      token: 'cookie-tok-1',
+      session: { userId: 'u-1', role: 'traveler', expiresAt },
+    });
+
+    // An explicit invalid Authorization header must not fall back to a valid cookie.
+    const badHeader = await authenticate(
+      'Bearer wrong',
+      store,
+      now,
+      `${SESSION_COOKIE_NAME}=cookie-tok-1`,
+    );
+    expect(badHeader).toBe('invalid');
   });
 });

@@ -86,6 +86,7 @@ export const MODEL_PRICING: Readonly<Record<string, ModelPricing>> = {
   'claude-haiku-5-5': { inputPerMillionUsd: 0.1, outputPerMillionUsd: 0.5 },
   'gpt-6-luna': { inputPerMillionUsd: 0.1, outputPerMillionUsd: 0.5 },
   'deepseek-v4.1-flash': { inputPerMillionUsd: 0.12, outputPerMillionUsd: 0.48 },
+  'deepseek/deepseek-v4.1-flash-1017': { inputPerMillionUsd: 0.08, outputPerMillionUsd: 0.1 },
   'gpt-4o-mini': { inputPerMillionUsd: 0.15, outputPerMillionUsd: 0.6 },
   'claude-haiku-4-5': { inputPerMillionUsd: 1.0, outputPerMillionUsd: 5.0 },
 };
@@ -178,10 +179,14 @@ export type FetchLike = (
   },
 ) => Promise<FetchResponseLike>;
 
+export type ReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
+
 export interface OpenCodeModelClientOptions {
   apiKey: string;
   baseUrl?: string;
   model?: string;
+  provider?: string;
+  reasoningEffort?: ReasoningEffort;
   defaultTimeoutMs?: number;
   fetchImpl?: FetchLike;
 }
@@ -248,19 +253,23 @@ export class OpenCodeModelClient implements ModelClient {
   readonly model: string;
   private readonly apiKey: string;
   private readonly endpoint: string;
+  private readonly provider: string | undefined;
+  private readonly reasoningEffort: ReasoningEffort | undefined;
   private readonly defaultTimeoutMs: number;
   private readonly fetchImpl: FetchLike;
 
   constructor(options: OpenCodeModelClientOptions) {
     const trimmedKey = options.apiKey.trim();
     if (trimmedKey === '') {
-      throw new ModelClientError('missing_key', 'OPENCODE_API_KEY is required.');
+      throw new ModelClientError('missing_key', 'OPENROUTER_API_KEY is required.');
     }
     this.apiKey = trimmedKey;
     const base = (options.baseUrl ?? 'https://opencode.ai/zen/v1').replace(/\/+$/, '');
     this.endpoint = `${base}/chat/completions`;
     // OpenCode Zen HTTP API expects bare model ids (e.g. `big-pickle`), whereas the CLI uses `opencode/big-pickle`.
     this.model = (options.model ?? 'big-pickle').replace(/^opencode\//, '');
+    this.provider = options.provider;
+    this.reasoningEffort = options.reasoningEffort;
     this.defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.fetchImpl = options.fetchImpl ?? ((url, init) => globalThis.fetch(url, init));
   }
@@ -285,6 +294,12 @@ export class OpenCodeModelClient implements ModelClient {
     }
     if (request.temperature !== undefined) payload.temperature = request.temperature;
     if (request.maxTokens !== undefined) payload.max_tokens = request.maxTokens;
+    if (this.provider !== undefined) {
+      payload.provider = { order: [this.provider], allow_fallbacks: false };
+    }
+    if (this.reasoningEffort !== undefined) {
+      payload.reasoning = { effort: this.reasoningEffort };
+    }
 
     try {
       const response = await this.fetchImpl(this.endpoint, {
@@ -747,18 +762,23 @@ function providerErrorText(body: unknown): string | null {
 export function createModelClient(
   config: Pick<
     Config,
-    'OPENCODE_API_KEY' | 'OPENCODE_BASE_URL' | 'OPENCODE_MODEL' | 'OPENCODE_MODE'
-  >,
+    'OPENROUTER_API_KEY' | 'OPENROUTER_BASE_URL' | 'OPENROUTER_MODEL' | 'OPENROUTER_MODE'
+  > &
+    Partial<Pick<Config, 'OPENROUTER_PROVIDER' | 'OPENROUTER_REASONING_EFFORT'>>,
 ): ModelClient | null {
-  if (config.OPENCODE_MODE === 'headless') {
-    return new OpenCodeHeadlessModelClient({ model: config.OPENCODE_MODEL });
+  if (config.OPENROUTER_MODE === 'headless') {
+    return new OpenCodeHeadlessModelClient({ model: config.OPENROUTER_MODEL });
   }
-  if (config.OPENCODE_API_KEY === undefined) {
+  if (config.OPENROUTER_API_KEY === undefined) {
     return null;
   }
   return new OpenCodeModelClient({
-    apiKey: config.OPENCODE_API_KEY,
-    baseUrl: config.OPENCODE_BASE_URL,
-    model: config.OPENCODE_MODEL,
+    apiKey: config.OPENROUTER_API_KEY,
+    baseUrl: config.OPENROUTER_BASE_URL,
+    model: config.OPENROUTER_MODEL,
+    ...(config.OPENROUTER_PROVIDER !== undefined ? { provider: config.OPENROUTER_PROVIDER } : {}),
+    ...(config.OPENROUTER_REASONING_EFFORT !== undefined
+      ? { reasoningEffort: config.OPENROUTER_REASONING_EFFORT }
+      : {}),
   });
 }

@@ -32,7 +32,12 @@ export async function requireCaller(
   sessions: SessionStore,
   now: Date,
 ): Promise<Caller | null> {
-  const caller = await authenticate(req.get('Authorization'), sessions, now.getTime());
+  const caller = await authenticate(
+    req.get('Authorization'),
+    sessions,
+    now.getTime(),
+    req.get('Cookie'),
+  );
   if (caller === null) {
     sendProblem(res, 'unauthenticated', 'Sign in, then send the token as a Bearer token.');
     return null;
