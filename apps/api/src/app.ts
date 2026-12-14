@@ -3,6 +3,7 @@ import path from 'node:path';
 import express, { type ErrorRequestHandler, type Express } from 'express';
 import type { AccountRepository } from './auth/accounts.js';
 import {
+  GmailPasswordResetError,
   PasswordResetProviderError,
   type PasswordResetMailer,
 } from './auth/password-reset-email.js';
@@ -81,6 +82,10 @@ export function createApp(deps: AppDeps): Express {
       ? {}
       : { passwordResetMailer: deps.passwordResetMailer }),
     onPasswordResetEmailError: (error: unknown) => {
+      if (error instanceof GmailPasswordResetError) {
+        logger.error('Password reset email delivery failed', { gmailReason: error.reason });
+        return;
+      }
       const detail =
         error instanceof PasswordResetProviderError ? { resendStatus: error.status } : null;
       logger.error('Password reset email delivery failed', detail);

@@ -44,6 +44,12 @@ export const envSchema = z.object({
     .optional(),
   RESEND_API_KEY: z.string().trim().min(1).optional(),
   PASSWORD_RESET_FROM: z.email().optional(),
+  GMAIL_USER: z.email().optional(),
+  GMAIL_APP_PASSWORD: z
+    .string()
+    .transform((value) => value.replaceAll(/\s/g, ''))
+    .pipe(z.string().length(16, 'must be a 16-character Google App Password'))
+    .optional(),
 });
 
 export type Config = z.infer<typeof envSchema>;
@@ -67,6 +73,18 @@ export type EvalConfig = z.infer<typeof evalSchema>;
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
   const config = parseEnv(envSchema, env);
+  if (config.GMAIL_USER !== undefined || config.GMAIL_APP_PASSWORD !== undefined) {
+    if (
+      config.GMAIL_USER === undefined ||
+      config.GMAIL_APP_PASSWORD === undefined ||
+      config.PASSWORD_RESET_PUBLIC_ORIGIN === undefined
+    ) {
+      throw new Error(
+        'Configure PASSWORD_RESET_PUBLIC_ORIGIN, GMAIL_USER and GMAIL_APP_PASSWORD together.',
+      );
+    }
+    return config;
+  }
   const mail = [
     config.PASSWORD_RESET_PUBLIC_ORIGIN,
     config.RESEND_API_KEY,
