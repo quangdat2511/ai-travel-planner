@@ -55,15 +55,16 @@ node travel-eval/eval.mjs --data travel-eval/data \
 The command reads the weather from `<data>/weather.json`, never from the live forecast. It writes
 `plans.jsonl` and `tool-log.jsonl`, with each tool call logged as the model made it.
 
-| Run         | Requests                               | `eval.mjs` result                                                                                                                                                                           |
-| ----------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `runs/dev`  | the published dev set, 12 requests     | FAIL: 11 of 12 plans valid, 1 violation (`d03`, `EMPTY_DAY`). 0 plans over a cap or the group total. 100% (90 of 90) tool calls with the right structure. p90 49.8 s. At most 12 tool calls |
-| `runs/team` | `eval/team-requests.jsonl`, 3 requests | PASS: 3 of 3 plans valid, 100% (23 of 23) tool calls with the right structure. p90 6 s                                                                                                      |
+| Run         | Requests                               | `eval.mjs` result                                                                                                                                                                          |
+| ----------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `runs/dev`  | the published dev set, 12 requests     | PASS: 12 of 12 plans valid, 0 violations, 0 plans over a cap or the group total. 100% (107 of 107) tool calls with the right structure. p90 12.3 s (slowest 16.7 s). At most 12 tool calls |
+| `runs/team` | `eval/team-requests.jsonl`, 3 requests | PASS: 3 of 3 plans valid, 100% (31 of 31) tool calls with the right structure. p90 10.4 s                                                                                                  |
 
 The team requests have a group with different caps, a museum on its closed weekday, and outdoor
 places inside the forecast window. The reports are `runs/dev/report.txt` and
-`runs/team/report.txt`. On 14 Dec 2026, a new run of `eval.mjs` on the committed files gave the
-same result.
+`runs/team/report.txt`. On 14 Dec 2026, a run with OpenRouter (`deepseek/deepseek-v4.1-flash-1017`,
+provider `relace/fp4`, `reasoning.effort = low`) produced these reports (replacing the earlier
+Gemini run of 11/12 valid at p90 49.8 s on `runs/dev` and 3/3 valid at p90 6 s on `runs/team`).
 
 ## Recording
 

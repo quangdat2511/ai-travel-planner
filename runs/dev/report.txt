@@ -5,34 +5,33 @@ requests /home/hvk/Documents/ai-travel-planner/travel-eval/dev-set/requests.json
 
 Plans
   request      stops calls  seconds violations  cost per person, from the data
-  d01              1     6      4.4          0  me 0
-  d02              1     5      3.2          0  me 24,000
-  d03              0    12      5.8          1  m1 0, m2 0, m3 0
-  d04              2     9     51.8          0  m1 0, m2 0, m3 0, m4 0
-  d05              1     5        3          0  me 280,000
-  d06              2     7      3.7          0  m1 33,000, m2 33,000
-  d07              1     5      3.7          0  me 0
-  d08              1     6     49.8          0  m1 0, m2 0, m3 0, m4 0, m5 0
-  d09              1     8      4.4          0  me 0
-  d10              2     9        4          0  me 0
-  d11              2    11     36.2          0  m1 859,400, m2 859,400
-  d12              1     7      4.2          0  me 0
+  d01              2     7      7.4          0  me 60,000
+  d02              2     8      7.7          0  me 107,000
+  d03              3     9      7.9          0  m1 165,000, m2 165,000, m3 165,000
+  d04              4    11     16.7          0  m1 80,000, m2 80,000, m3 80,000, m4 80,000
+  d05              2     7        6          0  me 400,000
+  d06              2     7        8          0  m1 24,000, m2 24,000
+  d07              3     8      8.4          0  me 15,000
+  d08              3    11     10.4          0  m1 35,000, m2 35,000, m3 35,000, m4 35,000, m5 35,000
+  d09              3    12      9.7          0  me 74,000
+  d10              4    12     12.3          0  me 0
+  d11              2     7      8.5          0  m1 316,320, m2 316,320
+  d12              3     8      6.4          0  me 0
 
-Violations (1)
-  d03 [EMPTY_DAY] 0 stop(s) on 2026-12-15, at least 1 needed
+Violations (0)
 
-Tool calls with the wrong structure (0 of 90)
+Tool calls with the wrong structure (0 of 107)
 
 The bar
   plans over a cap or the group total  0                  ok    (target = 0)
-  plans with any violation             1                  FAIL  (target = 0)
-  tool calls with correct structure    100.0% (90/90)     ok    (target >= 80.0%)
-  time for one plan, p90               49.8 s             ok    (target < 60 s)
-  slowest plan                         51.8 s             ok    (target <= 90 s)
+  plans with any violation             0                  ok    (target = 0)
+  tool calls with correct structure    100.0% (107/107)   ok    (target >= 80.0%)
+  time for one plan, p90               12.3 s             ok    (target < 60 s)
+  slowest plan                         16.7 s             ok    (target <= 90 s)
   most tool calls in a plan            12                 ok    (target <= 12)
 
 Not scored here
   time to a saved schedule against doing it by hand: you measure and report this in PA#5
   fit to interests, variety, how many stops beyond one a day: this eval only says a plan is valid, not that it is good
 
-FAIL (1 plan(s) with violations: EMPTY_DAY x1)
+PASS
