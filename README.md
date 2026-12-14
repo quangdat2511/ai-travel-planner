@@ -147,8 +147,8 @@ curl -s https://<host>/ | grep -o 'assets/[^"]*\.js' | while read -r file; do cu
 ```
 
 When the model key arrives (#9), add its variable in the Render dashboard, never in `render.yaml`.
-The Docker image also includes `opencode` (`opencode-ai`), so setting `OPENCODE_MODE=headless` and
-`OPENCODE_MODEL=opencode/big-pickle` (plus `OPENCODE_API_KEY` if required) works directly on Render.
+The Docker image also includes `opencode` (`opencode-ai`), so setting `OPENROUTER_MODE=headless` and
+`OPENROUTER_MODEL=opencode/big-pickle` (plus `OPENROUTER_API_KEY` if required) works directly on Render.
 
 ## Checks
 
@@ -176,44 +176,43 @@ whole git history with gitleaks on every pull request.
 
 ## Model and spending cap
 
-The deploy calls `gemini-3.5-flash-lite` through the OpenAI-compatible API of Google AI Studio. The
-key stays in the environment variables of the backend (`.env` locally, Render for the deploy). It
-never reaches the browser. The variables on Render are:
+The deploy calls `deepseek/deepseek-v4.1-flash-1017` through OpenRouter (`relace/fp4` provider,
+`reasoning.effort = low`). The key stays in the environment variables of the backend (`.env` locally,
+Render for the deploy). It never reaches the browser. The variables on Render are:
 
-| Variable            | Value on the deploy                                       |
-| ------------------- | --------------------------------------------------------- |
-| `OPENCODE_API_KEY`  | the team's Gemini API key (secret)                        |
-| `OPENCODE_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta/openai` |
-| `OPENCODE_MODEL`    | `gemini-3.5-flash-lite`                                   |
-| `OPENCODE_MODE`     | not set, so the default `api` applies                     |
+| Variable                      | Value on the deploy                    |
+| ----------------------------- | -------------------------------------- |
+| `OPENROUTER_API_KEY`          | the team's OpenRouter API key (secret) |
+| `OPENROUTER_BASE_URL`         | `https://openrouter.ai/api/v1`         |
+| `OPENROUTER_MODEL`            | `deepseek/deepseek-v4.1-flash-1017`    |
+| `OPENROUTER_PROVIDER`         | `relace/fp4`                           |
+| `OPENROUTER_REASONING_EFFORT` | `low`                                  |
+| `OPENROUTER_MODE`             | not set, so the default `api` applies  |
 
-The variable names start with `OPENCODE_` because the team first used OpenCode Zen. The client
-works with any provider that has an OpenAI-compatible `chat/completions` endpoint.
+The client works with any provider that has an OpenAI-compatible `chat/completions` endpoint.
 
-- Cost per plan: the key uses the free tier of the Gemini API, so one plan costs US\$0.0000. The
-  free tier has no billing, so the provider cannot charge the team. This is the spending cap. If the
-  team turns on billing, it must set a budget at the provider and update this section.
-- Limits of the free tier: Gemini allows only a few calls each minute and answers HTTP 429 above
-  that. The server waits and calls again after 10, 15, 20 and 20 seconds, inside the 90-second limit
-  of the agent. If the call still fails, the API answers `503 model-unavailable`
-  (`docs/contract/plans.md`, section 3).
+- Cost per plan: `deepseek/deepseek-v4.1-flash-1017` via `relace/fp4` on OpenRouter is priced at
+  US\$0.08 per 1M input tokens and US\$0.10 per 1M output tokens (roughly US\$0.0014 per 15k-input /
+  2k-output plan). A spending cap is configured on the OpenRouter API key.
+- Retries and availability: transient HTTP `429` / `500` / `503` responses are retried after 10, 15,
+  20, and 20 seconds inside the 90-second limit of the agent. If the call still fails, the API
+  answers `503 model-unavailable` (`docs/contract/plans.md`, section 3).
 - Daily quota: `InMemoryDailyPlanLimiter` (`PLAN_DAILY_LIMIT`, default 20 new plans for each account
   on each city day) answers `429 rate-limited` above the quota. It protects the key, because anyone
   who reads `PA3.md` can use the test accounts.
 
 `apps/api/src/plans/model-client.ts` is the one place that calls the model:
 
-- `OpenCodeModelClient` (`OPENCODE_MODE=api`, the default) sends `chat/completions` requests to
-  `OPENCODE_BASE_URL`, with an `AbortSignal` and a timeout for each call. It counts the input and
-  output tokens.
-- `OpenCodeHeadlessModelClient` (`OPENCODE_MODE=headless`) runs `opencode run --format json`. Use it
-  only on a local machine that has the OpenCode CLI. On the free Render instance, the CLI used more
-  than 512 MB, and Render stopped the instance (12 Dec 2026).
+- `OpenCodeModelClient` (`OPENROUTER_MODE=api`, the default) sends `chat/completions` requests to
+  `OPENROUTER_BASE_URL` (including optional OpenRouter `provider.order` and `reasoning.effort`),
+  with an `AbortSignal` and a timeout for each call. It counts the input and output tokens.
+- `OpenCodeHeadlessModelClient` (`OPENROUTER_MODE=headless`) runs `opencode run --format json`. Use
+  it only on a local machine that has the OpenCode CLI. On the free Render instance, the CLI used
+  more than 512 MB, and Render stopped the instance (12 Dec 2026).
 - `FakeModelClient` is a scripted client for the unit and contract tests. It makes no network call.
 
-On 12 Dec 2026, two other configurations failed on the deploy. The OpenCode account reached its free
-limit (`FreeUsageLimitError`). A second key with a `:free` model reached its limit of 60 free
-requests each day. `AI-LOG.md`, D11, has the details.
+Earlier on 12 Dec 2026, OpenCode Zen free limits, Gemini free-tier rate limits, and headless CLI
+memory limits were hit on Render (`AI-LOG.md`, D11–D12) before migrating to OpenRouter.
 
 ## Eval CLI
 

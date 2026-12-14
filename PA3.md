@@ -12,7 +12,8 @@ The deployment is a Docker web service on the free plan of Render, in Singapore.
 Postgres, in Singapore. It stays up until the PA#4 marks are out. The free plan sleeps after 15
 minutes without a request, so the first request can take about 50 seconds.
 
-The backend calls `gemini-3.5-flash-lite` on the free tier of the Gemini API. The key is only in the
+The backend calls `deepseek/deepseek-v4.1-flash-1017` on OpenRouter (provider `relace/fp4`,
+`reasoning.effort = low`, \$0.08/\$0.10 per 1M input/output tokens). The key is only in the
 environment variables of the backend. README, "Model and spending cap", gives the variables and the
 cost of one plan.
 
@@ -85,5 +86,6 @@ issue #18.
 - Criterion 4: Save refuses a place closed on that day (V2), a member over the lowest cap (V4), a gap
   shorter than the travel time (V3), an invented place (V1) and an invented item (V1). Each answer
   is `422 plan-invalid` and names the rule. A draft that the user changed is checked at Save too.
-- The JavaScript that the deployment sends has no `AIza` (the start of every Gemini key), no
-  `OPENCODE`, no `CURSOR_SECRET`, no `DATABASE_URL` and no `postgres://`.
+- The JavaScript that the deployment sends has no `sk-or-` (the start of an OpenRouter key), no
+  `AIza` (Gemini), no `OPENROUTER`, no `OPENCODE`, no `CURSOR_SECRET`, no `DATABASE_URL` and no
+  `postgres://`.
