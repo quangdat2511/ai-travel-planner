@@ -391,4 +391,85 @@ describe('ModelPlanAgent step 1, step 2, invariants, and run log', () => {
     expect(logs[0]?.repairRounds).toBe(1);
     expect(logs[0]?.blockedViolations.length).toBeGreaterThan(0);
   });
+
+  it('FakePlanAgent.buildSchedule produces a valid multi-day schedule without V2/V3 overlaps', async () => {
+    const { validatePlan } = await import('../../src/plans/validator.js');
+    const { FakePlanAgent } = await import('../../src/plans/agent.js');
+    const agent = new FakePlanAgent(new InMemoryPlaceRepository(dataset.places));
+
+    // Pick 4 real places including museums that close at 17:00 and have lunch breaks
+    const kept = ['p126', 'p002', 'p004', 'p005'].filter(
+      (id) => TEST_CATALOG.place(id) !== undefined,
+    );
+    const out = await agent.buildSchedule({
+      trip: {
+        id: 't-2day',
+        groupId: 'g-1',
+        title: 'Weekend',
+        startDate: '2026-12-19',
+        endDate: '2026-12-20',
+      },
+      userId: 'u-an',
+      prompt: 'Cafe and museum',
+      keptPlaceIds: kept,
+      pinnedPlaceIds: kept.slice(0, 1),
+      removedPlaceIds: [],
+      spending: TEST_SPENDING,
+      catalog: TEST_CATALOG,
+      forecast: null,
+    });
+
+    expect(out.schedule.days).toHaveLength(2);
+    const validation = validatePlan(out.schedule, {
+      catalog: TEST_CATALOG,
+      spending: TEST_SPENDING,
+      forecast: null,
+    });
+    expect(validation.violations).toEqual([]);
+  });
+
+  it('recovers model schedule on 12-call limit via non-tool finalization instead of falling back', async () => {
+    const now = () => new Date('2026-12-10T09:00:00+07:00');
+    const batch12 = Array.from({ length: 13 }, (_, i) => ({
+      id: `tc-${i + 1}`,
+      name: 'get_profile',
+      arguments: '{}',
+    }));
+
+    const modelSchedule = {
+      days: [
+        {
+          date: TRIP.startDate,
+          stops: [{ placeId: PLACE_A.id, arrive: '09:00', leave: '10:30', items: [] }],
+        },
+        {
+          date: TRIP.endDate,
+          stops: [{ placeId: PLACE_B.id, arrive: '10:00', leave: '11:30', items: [] }],
+        },
+      ],
+    };
+
+    const modelClient = new FakeModelClient([
+      { toolCalls: batch12 },
+      { content: JSON.stringify({ schedule: modelSchedule }) },
+    ]);
+
+    const { toolDeps } = await makeWorld();
+    const agent = new ModelPlanAgent({ modelClient, toolDeps, now });
+
+    const result = await agent.buildSchedule({
+      trip: TRIP,
+      userId: 'u-an',
+      prompt: 'Two days',
+      keptPlaceIds: [PLACE_A.id, PLACE_B.id],
+      pinnedPlaceIds: [PLACE_A.id],
+      removedPlaceIds: [],
+      spending: TEST_SPENDING,
+      catalog: TEST_CATALOG,
+      forecast: null,
+    });
+
+    expect(result.schedule.days).toHaveLength(2);
+    expect(result.schedule.days[1]?.stops[0]?.placeId).toBe(PLACE_B.id);
+  });
 });
