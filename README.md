@@ -83,6 +83,17 @@ following on the API server.
 - `RESEND_API_KEY` is the server-side key used to send the email through the
   [Resend Email API](https://resend.com/docs/api-reference/emails/send-email).
 
+For local development, set all three variables in the root `.env` and restart `npm run dev`.
+If the API starts with `data in memory, lost on restart`, sign up again after the restart before
+testing recovery. To keep your test accounts across restarts, follow the [Postgres setup](#database).
+
+Test with an email registered in that environment and wait five minutes between requests for the
+same account. A `202` response confirms that the API accepted the request. To check delivery, look
+at the API logs and the Resend dashboard. If the API logs `resendStatus: 401`, check the API key.
+For `403`, check the key's sending permissions and verify the sender domain in Resend. Resend's
+`onboarding@resend.dev` sender can only send to your own Resend account email.
+[Resend error reference](https://resend.com/docs/api-reference/errors).
+
 With Postgres, apply migration `0004_password_management` with `npm run migrate` before starting the
 updated server. Changing or resetting the password ends all sessions for that account.
 

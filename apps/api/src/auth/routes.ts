@@ -36,7 +36,7 @@ export interface AuthRouteDeps {
   sessions: SessionStore;
   passwords: PasswordHasher;
   passwordResetMailer?: PasswordResetMailer;
-  onPasswordResetEmailError?: () => void;
+  onPasswordResetEmailError?: (error: unknown) => void;
   now: () => Date;
   newId?: () => string;
 }
@@ -198,8 +198,8 @@ async function requestPasswordReset(
     // Delivery latency and provider errors stay out of the public response.
     void Promise.resolve()
       .then(() => mailer(recipient, token))
-      .catch(() => {
-        deps.onPasswordResetEmailError?.();
+      .catch((error: unknown) => {
+        deps.onPasswordResetEmailError?.(error);
       });
   }
 }

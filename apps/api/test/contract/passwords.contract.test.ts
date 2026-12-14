@@ -1,6 +1,7 @@
 import type { Express } from 'express';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
+import { createPasswordResetMailer } from '../../src/auth/password-reset-email.js';
 import { makeTestApp } from '../support/app.js';
 import {
   AN,
@@ -105,6 +106,23 @@ describe('password management contract', () => {
     const unknown = await forgot(app, 'unknown@example.com');
     expectProblem(known, 503, 'password-recovery-unavailable');
     expect(known.body).toEqual(unknown.body);
+  });
+
+  it('logs the Resend status without logging the provider response or request', async () => {
+    const send = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response('private provider response', { status: 403 }));
+    const passwordResetMailer = createPasswordResetMailer(
+      { publicOrigin: 'https://planner.example', from: 'sender@example.com', apiKey: 'test-key' },
+      send,
+    );
+    const { app, logged } = makeTestApp({ passwordResetMailer });
+    await signedUp(app, AN);
+    const response = await forgot(app).expect(202);
+    expect(response.text).toBe('');
+    await vi.waitFor(() => {
+      expect(logged).toEqual([{ resendStatus: 403 }]);
+    });
   });
 
   it('issues one token during the cooldown and replaces it at five minutes', async () => {

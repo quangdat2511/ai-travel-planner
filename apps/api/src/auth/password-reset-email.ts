@@ -1,5 +1,11 @@
 export type PasswordResetMailer = (recipient: string, token: string) => Promise<void>;
 
+export class PasswordResetProviderError extends Error {
+  constructor(readonly status: number) {
+    super(`Email provider returned HTTP ${String(status)}.`);
+  }
+}
+
 interface ResetEmailOptions {
   publicOrigin: string;
   apiKey: string;
@@ -31,6 +37,6 @@ export function createPasswordResetMailer(
       signal: AbortSignal.timeout(10_000),
     });
     await response.body?.cancel();
-    if (!response.ok) throw new Error(`Email provider returned HTTP ${String(response.status)}.`);
+    if (!response.ok) throw new PasswordResetProviderError(response.status);
   };
 }

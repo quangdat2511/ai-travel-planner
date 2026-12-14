@@ -2,7 +2,10 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import express, { type ErrorRequestHandler, type Express } from 'express';
 import type { AccountRepository } from './auth/accounts.js';
-import type { PasswordResetMailer } from './auth/password-reset-email.js';
+import {
+  PasswordResetProviderError,
+  type PasswordResetMailer,
+} from './auth/password-reset-email.js';
 import type { PasswordHasher } from './auth/passwords.js';
 import { authRouter, meRouter } from './auth/routes.js';
 import type { SessionStore } from './auth/sessions.js';
@@ -77,8 +80,10 @@ export function createApp(deps: AppDeps): Express {
     ...(deps.passwordResetMailer === undefined
       ? {}
       : { passwordResetMailer: deps.passwordResetMailer }),
-    onPasswordResetEmailError: () => {
-      logger.error('Password reset email delivery failed', null);
+    onPasswordResetEmailError: (error: unknown) => {
+      const detail =
+        error instanceof PasswordResetProviderError ? { resendStatus: error.status } : null;
+      logger.error('Password reset email delivery failed', detail);
     },
     now,
   };

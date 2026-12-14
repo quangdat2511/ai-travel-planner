@@ -85,4 +85,9 @@ app.listen(config.PORT, () => {
   console.log(
     `AI Travel Planner API on http://localhost:${config.PORT} (${dataset.places.length} places, ${storage})`,
   );
+  if (PASSWORD_RESET_FROM?.toLowerCase() === 'onboarding@resend.dev') {
+    console.warn(
+      'Password reset email uses the Resend test sender. For other recipients, set PASSWORD_RESET_FROM to an address on a verified domain.',
+    );
+  }
 });
