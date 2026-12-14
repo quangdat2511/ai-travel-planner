@@ -162,6 +162,14 @@ export async function updateMyInterests(interests: string[]): Promise<AuthSessio
   });
 }
 
+export function updateMyDisplayName(displayName: string): Promise<AuthSession> {
+  return apiRequest<AuthSession>('/v1/me/display-name', {
+    method: 'PUT',
+    body: { displayName },
+    parse: parseAccount,
+  });
+}
+
 export async function logoutSession(): Promise<void> {
   await apiRequestVoid('/v1/auth/sign-out', { method: 'POST' });
 }

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import {
   characters,
   jsonBody,
+  jsonBodyLater,
   objectBody,
   onBodyError,
   readObjectBody,
@@ -28,8 +29,7 @@ import {
   type SessionStore,
 } from './sessions.js';
 
-// docs/contract/auth.md: /v1/auth/sign-up, /v1/auth/sign-in, /v1/auth/sign-out, /v1/me and
-// /v1/me/interests.
+// Account and session endpoints from docs/contract/auth.md.
 
 export interface AuthRouteDeps {
   accounts: AccountRepository;
@@ -91,6 +91,10 @@ export function meRouter(deps: AuthRouteDeps): Router {
     .route('/interests')
     .put(jsonBody, (req, res) => putInterests(deps, req, res))
     .all(notAllowed('PUT'));
+  router
+    .route('/display-name')
+    .put(jsonBodyLater, (req, res) => putDisplayName(deps, req, res))
+    .all(notAllowed('PUT'));
   router.use(onBodyError);
   return router;
 }
@@ -105,11 +109,7 @@ async function signUp(deps: AuthRouteDeps, req: Request, res: Response): Promise
   unknownFields(body, ['email', 'password', 'displayName'], errors);
   const email = readEmail(body, errors, true);
   const password = readNewPassword(body, 'password', errors);
-  const rawName = requiredString(body, 'displayName', errors);
-  const displayName = rawName?.trim() ?? null;
-  if (displayName !== null && (characters(displayName) < 1 || characters(displayName) > 60)) {
-    errors.push({ parameter: 'displayName', detail: 'Use 1 to 60 characters, not only spaces.' });
-  }
+  const displayName = readDisplayName(body, errors);
   if (errors.length > 0 || email === null || password === null || displayName === null) {
     sendInvalidBody(res, errors);
     return;
@@ -296,6 +296,28 @@ async function putInterests(deps: AuthRouteDeps, req: Request, res: Response): P
   res.json(accountView(account));
 }
 
+async function putDisplayName(deps: AuthRouteDeps, req: Request, res: Response): Promise<void> {
+  const caller = await requireCaller(req, res, deps.sessions, deps.now());
+  if (caller === null) return;
+  const body = readObjectBody(req, res);
+  if (body === null) return;
+
+  const errors: ParameterError[] = [];
+  unknownFields(body, ['displayName'], errors);
+  const displayName = readDisplayName(body, errors);
+  if (errors.length > 0 || displayName === null) {
+    sendInvalidBody(res, errors);
+    return;
+  }
+
+  const account = await deps.accounts.setDisplayName(caller.session.userId, displayName);
+  if (account === null) {
+    sendProblem(res, 'unauthenticated', 'The account of this session no longer exists.');
+    return;
+  }
+  res.json(accountView(account));
+}
+
 function clearSessionCookies(req: Request, res: Response): void {
   const base = { sameSite: 'lax' as const, path: '/', secure: req.secure };
   res.clearCookie(SESSION_COOKIE_NAME, { ...base, httpOnly: true });
@@ -374,6 +396,23 @@ function readNewPassword(
     errors.push({ parameter: field, detail: 'Use 8 to 128 characters.' });
   }
   return password;
+}
+
+function readDisplayName(body: Record<string, unknown>, errors: ParameterError[]): string | null {
+  const displayName = requiredString(body, 'displayName', errors)?.trim();
+  if (displayName === undefined) return null;
+  if (displayName === '' || characters(displayName) > 60) {
+    errors.push({ parameter: 'displayName', detail: 'Use 1 to 60 characters, not only spaces.' });
+    return null;
+  }
+  if (/\p{Surrogate}/u.test(displayName) || displayName.includes('\0')) {
+    errors.push({
+      parameter: 'displayName',
+      detail: 'Use valid Unicode text without NUL characters.',
+    });
+    return null;
+  }
+  return displayName;
 }
 function readInterests(value: unknown, errors: ParameterError[]): Interest[] | null {
   if (!Array.isArray(value)) {

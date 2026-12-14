@@ -9,8 +9,84 @@ export interface AuthAndProfilePageProps {
   onForgotPassword?: () => void;
 }
 
+function DisplayNameForm({
+  displayName,
+  onSave,
+}: {
+  displayName: string;
+  onSave: (displayName: string) => Promise<void>;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [invalidLength, setInvalidLength] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+
+  async function submit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (draft === null || saving) return;
+    const name = draft.trim();
+    if (name === '' || Array.from(name).length > 60) {
+      setInvalidLength(true);
+      return;
+    }
+    setError(null);
+    setSaving(true);
+    try {
+      await onSave(name);
+      setDraft(null);
+      setSaved(true);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form className="stack-form" onSubmit={(event) => void submit(event)}>
+      <div className="field">
+        <label htmlFor="profile-display-name">Tên hiển thị</label>
+        <input
+          id="profile-display-name"
+          autoComplete="nickname"
+          required
+          disabled={saving}
+          aria-invalid={invalidLength}
+          aria-describedby="profile-display-name-hint"
+          value={draft ?? displayName}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            setInvalidLength(false);
+            setSaved(false);
+            setError(null);
+          }}
+        />
+        <small id="profile-display-name-hint">Từ 1 đến 60 ký tự.</small>
+      </div>
+      {invalidLength && (
+        <p className="problem-banner" role="alert">
+          Hãy nhập tên từ 1 đến 60 ký tự.
+        </p>
+      )}
+      <ProblemBanner error={error} />
+      <div className="form-actions">
+        <button type="submit" className="btn-primary" disabled={saving || draft === null}>
+          {saving ? 'Đang lưu tên...' : 'Lưu tên hiển thị'}
+        </button>
+        {saved && (
+          <span className="status-ok" role="status">
+            Đã lưu tên hiển thị.
+          </span>
+        )}
+      </div>
+    </form>
+  );
+}
+
 export function AuthAndProfilePage({ onSignedIn, onForgotPassword }: AuthAndProfilePageProps) {
-  const { status, session, signIn, signUp, updateInterests, changePassword } = useAuth();
+  const { status, session, signIn, signUp, updateInterests, updateDisplayName, changePassword } =
+    useAuth();
   const [passwordChanged, setPasswordChanged] = useState(false);
   const [mode, setMode] = useState<'sign-in' | 'sign-up'>('sign-in');
   const [email, setEmail] = useState('');
@@ -78,10 +154,6 @@ export function AuthAndProfilePage({ onSignedIn, onForgotPassword }: AuthAndProf
         <div className="card profile-summary">
           <dl className="info-list">
             <div>
-              <dt>Tên hiển thị</dt>
-              <dd>{session.displayName}</dd>
-            </div>
-            <div>
               <dt>Email</dt>
               <dd>{session.email}</dd>
             </div>
@@ -90,6 +162,11 @@ export function AuthAndProfilePage({ onSignedIn, onForgotPassword }: AuthAndProf
               <dd>{session.role}</dd>
             </div>
           </dl>
+          <DisplayNameForm
+            key={session.id}
+            displayName={session.displayName}
+            onSave={updateDisplayName}
+          />
         </div>
 
         <ProblemBanner error={error} />

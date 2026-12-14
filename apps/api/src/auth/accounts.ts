@@ -47,6 +47,7 @@ export interface AccountRepository {
   resetPassword(tokenHash: string, newHash: string, now: Date): Promise<boolean>;
   changePassword(id: string, currentHash: string, newHash: string): Promise<boolean>;
   setInterests(id: string, interests: readonly Interest[]): Promise<Account | null>;
+  setDisplayName(id: string, displayName: string): Promise<Account | null>;
   /**
    * For the seed script: makes the account, or updates the account with this email. An update
    * keeps the id, the email and the creation time.
@@ -119,6 +120,13 @@ export class InMemoryAccountRepository implements AccountRepository {
     const stored = this.#byId.get(id);
     if (stored === undefined) return Promise.resolve(null);
     stored.account = { ...stored.account, interests: [...interests] };
+    return Promise.resolve(stored.account);
+  }
+
+  setDisplayName(id: string, displayName: string): Promise<Account | null> {
+    const stored = this.#byId.get(id);
+    if (stored === undefined) return Promise.resolve(null);
+    stored.account = { ...stored.account, displayName };
     return Promise.resolve(stored.account);
   }
 
@@ -285,6 +293,14 @@ export class PostgresAccountRepository implements AccountRepository {
     const [row] = await this.#db.query<AccountRow>(
       `UPDATE users SET interests = $2::text[] WHERE id = $1 RETURNING ${COLUMNS}`,
       [id, [...interests]],
+    );
+    return row === undefined ? null : toAccount(row);
+  }
+
+  async setDisplayName(id: string, displayName: string): Promise<Account | null> {
+    const [row] = await this.#db.query<AccountRow>(
+      `UPDATE users SET display_name = $2 WHERE id = $1 RETURNING ${COLUMNS}`,
+      [id, displayName],
     );
     return row === undefined ? null : toAccount(row);
   }

@@ -105,6 +105,27 @@ describe.each(implementations)('accounts, %s', (_name, make) => {
     expect(await accounts.setInterests('u-none', ['cafe'])).toBeNull();
   });
 
+  it('renames one account independently of other profile edits', async () => {
+    const { accounts } = make();
+    const created = await accounts.create(newAccount('u-1', 'an@example.com'));
+    const other = await accounts.create(newAccount('u-2', 'binh@example.com'));
+    if (created === 'email-taken') throw new Error('Expected a new account.');
+
+    const [renamed] = await Promise.all([
+      accounts.setDisplayName(created.id, 'Nguyễn An'),
+      accounts.setInterests(created.id, ['cafe']),
+    ]);
+    expect(renamed?.displayName).toBe('Nguyễn An');
+    expect(await accounts.findById(created.id)).toEqual({
+      ...created,
+      displayName: 'Nguyễn An',
+      interests: ['cafe'],
+    });
+    expect(await accounts.findById('u-2')).toEqual(other);
+    expect(await accounts.findPasswordHash(created.id)).toBe('hash-of-u-1');
+    expect(await accounts.setDisplayName('u-none', 'Nobody')).toBeNull();
+  });
+
   it('makes or updates an account by email for the seed, and keeps its id', async () => {
     const { accounts } = make();
     const first = await accounts.upsertByEmail({

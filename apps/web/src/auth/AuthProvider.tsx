@@ -6,6 +6,7 @@ import {
   logoutSession,
   signInAccount,
   signUpAccount,
+  updateMyDisplayName,
   updateMyInterests,
 } from '../api/auth.js';
 import { setAuthToken, setUnauthenticatedHandler } from '../api/client.js';
@@ -89,8 +90,17 @@ export function AuthProvider({ children, loadSession = fetchCurrentSession }: Au
 
   const updateInterests = useCallback(async (interests: string[]): Promise<AuthSession> => {
     const updated = await updateMyInterests(interests);
-    setSession(updated);
+    setSession((current) =>
+      current?.id === updated.id ? { ...current, interests: updated.interests } : current,
+    );
     return updated;
+  }, []);
+
+  const updateDisplayName = useCallback(async (displayName: string) => {
+    const updated = await updateMyDisplayName(displayName);
+    setSession((current) =>
+      current?.id === updated.id ? { ...current, displayName: updated.displayName } : current,
+    );
   }, []);
 
   const clearSession = useCallback(() => {
@@ -126,6 +136,7 @@ export function AuthProvider({ children, loadSession = fetchCurrentSession }: Au
         signIn,
         signUp,
         updateInterests,
+        updateDisplayName,
         changePassword,
         signOut,
       }}
