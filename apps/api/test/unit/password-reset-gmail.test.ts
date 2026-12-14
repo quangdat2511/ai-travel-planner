@@ -1,4 +1,4 @@
-import nodemailer from 'nodemailer';
+import nodemailer, { type SendMailOptions } from 'nodemailer';
 import { describe, expect, it, vi } from 'vitest';
 import { createGmailPasswordResetMailer } from '../../src/auth/password-reset-email.js';
 import { loadConfig } from '../../src/config.js';
@@ -29,7 +29,7 @@ describe('Gmail password reset email', () => {
   });
 
   it('sends over TLS from the authenticated account to a different address', async () => {
-    const sendMail = vi.fn().mockResolvedValue({});
+    const sendMail = vi.fn<(message: SendMailOptions) => Promise<unknown>>().mockResolvedValue({});
     vi.mocked(nodemailer.createTransport).mockReturnValue({ sendMail } as unknown as ReturnType<
       typeof nodemailer.createTransport
     >);
@@ -47,13 +47,9 @@ describe('Gmail password reset email', () => {
         auth: { user: gmail.GMAIL_USER, pass: 'abcdefghijklmnop' },
       }),
     );
-    expect(sendMail).toHaveBeenCalledWith(
-      expect.objectContaining({
-        from: gmail.GMAIL_USER,
-        to: 'traveler@example.com',
-        text: expect.stringContaining(`http://localhost:5173/reset-password#${'x'.repeat(43)}`),
-      }),
-    );
+    const message = sendMail.mock.calls[0]?.[0];
+    expect(message).toMatchObject({ from: gmail.GMAIL_USER, to: 'traveler@example.com' });
+    expect(message?.text).toContain(`http://localhost:5173/reset-password#${'x'.repeat(43)}`);
     sendMail.mockRejectedValue(
       Object.assign(new Error('private SMTP response'), { code: 'EAUTH' }),
     );
