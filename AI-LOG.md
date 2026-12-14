@@ -96,9 +96,12 @@ Vitest, gitleaks and the six required checks on main) checked every pull request
   C10). It ran the steps of criteria 1, 3 and 4 on the deploy with direct requests, and searched
   the deployed JavaScript for keys (issue #18). It drafted the model section of the README
   (PR #39), `PA3.md` and the self-assessment (PR #40).
-- Nguyen Gia Huy: TODO, Huy names the tool. Parts: the web workspace (PR #21), cost and the five
-  validator rules (PR #28), trips, the two confirmations and Save (PR #30), and the screens
-  (PR #31, PR #32).
+- Nguyen Gia Huy used OpenAI Codex and Antigravity for his PA#3 work. His contributions included
+  setting up the React, Vite, and TypeScript web workspace (PR #21), calculating per-member and
+  group costs from selected menu items and implementing the five validator rules (PR #28), and
+  building the trips API with two-step confirmation, private draft editing, and validation on Save
+  (PR #30). He also built the account, profile, place search, place detail, and group screens
+  (PR #31), followed by the place confirmation, schedule editing, and Save screens (PR #32).
 - Ho Van Khai: TODO, Khai names the tool. Parts: the model client, the fake client and the daily
   quota (PR #33), the seven tools (PR #34), the agent loop and its three limits (PR #35), the eval
   command and the committed runs (PR #36), and headless mode in the Docker image (PR #38).
