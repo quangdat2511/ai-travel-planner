@@ -30,31 +30,31 @@ describe('loadConfig', () => {
       CURSOR_SECRET: secret,
       PORT: 3000,
       DATA_DIR: '../../data',
-      OPENCODE_MODE: 'api',
-      OPENCODE_BASE_URL: 'https://opencode.ai/zen/v1',
-      OPENCODE_MODEL: 'big-pickle',
+      OPENROUTER_MODE: 'api',
+      OPENROUTER_BASE_URL: 'https://openrouter.ai/api/v1',
+      OPENROUTER_MODEL: 'deepseek/deepseek-v4.1-flash-1017',
       PLAN_DAILY_LIMIT: 20,
     });
   });
 
-  it('accepts OpenCode settings and daily plan limit', () => {
+  it('accepts OpenRouter settings and daily plan limit', () => {
     const config = loadConfig({
       CURSOR_SECRET: secret,
-      OPENCODE_API_KEY: 'sk-test-key',
-      OPENCODE_MODE: 'headless',
-      OPENCODE_BASE_URL: 'https://opencode.ai/zen/v1',
-      OPENCODE_MODEL: 'gpt-4o-mini',
+      OPENROUTER_API_KEY: 'sk-test-key',
+      OPENROUTER_MODE: 'headless',
+      OPENROUTER_BASE_URL: 'https://openrouter.ai/api/v1',
+      OPENROUTER_MODEL: 'gpt-4o-mini',
       PLAN_DAILY_LIMIT: '5',
     });
-    expect(config.OPENCODE_API_KEY).toBe('sk-test-key');
-    expect(config.OPENCODE_MODE).toBe('headless');
-    expect(config.OPENCODE_MODEL).toBe('gpt-4o-mini');
+    expect(config.OPENROUTER_API_KEY).toBe('sk-test-key');
+    expect(config.OPENROUTER_MODE).toBe('headless');
+    expect(config.OPENROUTER_MODEL).toBe('gpt-4o-mini');
     expect(config.PLAN_DAILY_LIMIT).toBe(5);
   });
 
-  it('refuses invalid OPENCODE_BASE_URL without printing it', () => {
-    const env = { CURSOR_SECRET: secret, OPENCODE_BASE_URL: 'not-a-secret-url' };
-    expect(() => loadConfig(env)).toThrow(/OPENCODE_BASE_URL/);
+  it('refuses invalid OPENROUTER_BASE_URL without printing it', () => {
+    const env = { CURSOR_SECRET: secret, OPENROUTER_BASE_URL: 'not-a-secret-url' };
+    expect(() => loadConfig(env)).toThrow(/OPENROUTER_BASE_URL/);
     expect(() => loadConfig(env)).not.toThrow(/not-a-secret-url/);
   });
 
