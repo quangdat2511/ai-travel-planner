@@ -1,31 +1,31 @@
-# Self-assessment: PA#2, harness and quality gate
+# Self-assessment: PA#3, prototype with the LLM feature running
 
 Team: Ngo Tran Quang Dat (23127341), Ho Van Khai (23127059), Nguyen Gia Huy (23127378).
 
-Repository: https://github.com/quangdat2511/ai-travel-planner, tag `pa2`.
+Repository: https://github.com/quangdat2511/ai-travel-planner, tag `pa3`. The PA#2 self-assessment
+is in this file at tag `pa2`.
 
-| #   | Criterion                    | Max | Claimed | Evidence                                                                                                                                                                                                                |
-| --- | ---------------------------- | --- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Rules file                   | 15  | 12      | `CLAUDE.md`: four sections and a Never list about this product. Four lines trace to `e9dd13d` and to `AI-LOG.md` C3, C4, R3. We claim less than 13 because the assistant wrote the file and the team did not rewrite it |
-| 2   | Permissions and secrets      | 10  | 9       | Tiers in `.claude/settings.json` and in the README. `.env.example` and its test `config.test.ts`. The `secrets` job scans the whole history. The README states the US$10 cap                                            |
-| 3   | One command for every check  | 10  | 10      | README "Checks". CI runs `npm run <script>` for each script name. A fresh clone got all checks green on 23 Nov 2026 (`PA2.md`, section 3)                                                                               |
-| 4   | CI that blocks a merge       | 20  | 19      | `docs/evidence/branch-protection.json`. PR #1 blocked at `0012817` (run 45132190787) and green at `65935bd` (run 45133008741). Since protection, main has only merge commits of pull requests                           |
-| 5   | The contract of one endpoint | 25  | 23      | `docs/contract/get-places.md`: callers and six ownership rules, every parameter and field rule, eight problem types with status, order of checks, cursor paging, versions and changes                                   |
-| 6   | Contract tests that bite     | 15  | 14      | `apps/api/test/contract/`, 118 tests in the required job `test:contract`. Each error type, ownership, paging. The deliberate break is PR #2 at `477897a` (run 45133284433), red and closed without a merge              |
-| 7   | AI-LOG.md                    | 5   | 4       | `AI-LOG.md`: the tool and the parts it wrote, six Changed and six Rejected entries from this session                                                                                                                    |
-|     | Total                        | 100 | 91      |                                                                                                                                                                                                                         |
+| #   | Criterion                          | Max | Claimed | Evidence                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| --- | ---------------------------------- | --- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Search and groups, on the deploy   | 20  | 18      | Deploy in `PA3.md`. Search by type, district, `openAt` with every opening period and `priceLevel`: `docs/contract/get-places.md`, PR #23. Detail page with the menu: PR #31. `search_places` never offers a place without hours, ticket price or menu (rule P4, `apps/api/src/plans/tools.ts`). Groups, invite link, group total and own cap: PR #27, `docs/contract/groups.md`. Another member's cap: 403 on the deploy (issue #18). Credits in `apps/web/src/components/Footer.tsx`                                              |
+| 2   | The agent, through the seven tools | 25  | 20      | Real model on the deploy (README, "Model and spending cap"). Seven tools with zod arguments and the user and group from the session: PR #34, `apps/api/test/unit/agent-tools.test.ts`. Money only from `compute_cost`. Limits with fake-model tests: PR #35, `apps/api/test/unit/agent-loop.test.ts`. Red warning: `PlanScheduleView.tsx`. Retry and `503 model-unavailable`: PR #37. Model and cost per plan: README, `AI-LOG.md` D10 and D11. No email in `runs/*/tool-log.jsonl`. No key in the deployed JavaScript (issue #18) |
+| 3   | The two confirmations              | 15  | 14      | `docs/contract/plans.md`, PR #30, `apps/api/test/contract/plans.contract.test.ts`. Screens: PR #32. On the deploy, with Bình's account and direct requests: 404 before Save, the pinned place kept, the removed place gone, two Saves share one plan (comments on issue #18)                                                                                                                                                                                                                                                       |
+| 4   | The validator in the backend       | 20  | 18      | V1 to V5 in `apps/api/src/plans/validator.ts`, PR #28. Each rule and its test land in the same commit (`66d0292`, `0ae78fb`, `4409614`, `fbf29a9`, `abb8dd1`). The schema of the model output: `apps/api/src/plans/schedule.ts`. Save runs the validator on the edited draft too. On the deploy, the five schedules of the rubric get `422 plan-invalid` with the rule name (issue #18)                                                                                                                                            |
+| 5   | The agent command and a first eval | 10  | 9       | `npm run eval:agent` in README, "Eval CLI", PR #36. Weather from `weather.json`. Run on the dev set in `runs/dev`, with `runs/dev/report.txt`. A new `eval.mjs` run on 14 Dec 2026 gives the same report. Team requests in `runs/team`: PASS                                                                                                                                                                                                                                                                                       |
+| 6   | Tests first, one part per commit   | 5   | 4       | Limits: test commit `732b8ca` before code `4fe4dd9` (PR #35). Validator rules and tools: each test in the same commit as its code (PR #28, PR #34). Contract first, then red tests, then code: PR #30, PR #37                                                                                                                                                                                                                                                                                                                      |
+| 7   | AI-LOG.md                          | 5   | 4       | `AI-LOG.md`: Decisions D1 to D11, Changed C1 to C10, Rejected R1 to R9                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+|     | Total                              | 100 | 87      |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 ## What we did not manage
 
-- The assistant wrote `CLAUDE.md`, the contract and the tests. The team chose the stack and the
-  endpoint, but did not rewrite those files by hand before the tag.
-- There is no screenshot of the branch settings. The settings are in
-  `docs/evidence/branch-protection.json`, as the GitHub API returns them.
-- Branch protection needs 0 approving reviews, so one member can merge alone. The checks are
-  required, but a second pair of eyes is not.
-- The type list and the district list wait for the class dataset (27 Nov 2026). If the dataset
-  uses other values, the contract changes in its own commit.
-- Sign-in does not exist yet. The sessions come from an in-memory store, and the tests use fixture
-  tokens.
-- The model is not chosen yet, so `AI-LOG.md` has no cost for one plan.
-- When a contract test fails, its message holds the whole response body, so the CI log is long.
+- The agent often uses all 12 tool calls for one day. On the deploy, one draft had a stop outside
+  opening hours and no menu items. Save refused it (V2), and the user removed the stop by hand.
+- The dev set run has one violation: `d03` reached the 12-call limit with an empty day.
+- The free tier of Gemini allows only a few calls each minute. A step can take up to 80 seconds
+  because the server waits and calls again.
+- Two other model setups failed on the deploy on 12 Dec 2026: the OpenCode free limit, and headless
+  mode, which used more than the 512 MB of the free Render instance (`AI-LOG.md`, D11).
+- The commits of the five validator rules are a few seconds apart, so their times show little of
+  the work order.
+- The rain rule (V5) is tested with a fixed weather file. On the deploy it depends on the live
+  forecast.
