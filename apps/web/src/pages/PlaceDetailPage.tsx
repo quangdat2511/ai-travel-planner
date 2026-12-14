@@ -72,7 +72,7 @@ export function PlaceDetailPage({ placeId, onBack }: PlaceDetailPageProps) {
   const error = loading ? null : state.error;
 
   return (
-    <section className="page-section" aria-labelledby="place-detail-heading">
+    <section className="page-section" aria-label={place?.name ?? 'Chi tiết địa điểm'}>
       <div className="back-row">
         <button type="button" className="btn-secondary" onClick={onBack}>
           ← Quay lại tìm kiếm
@@ -81,39 +81,47 @@ export function PlaceDetailPage({ placeId, onBack }: PlaceDetailPageProps) {
 
       <ProblemBanner error={error} />
 
-      {loading && <p className="muted-text">Đang tải chi tiết địa điểm...</p>}
+      {loading && (
+        <p className="card muted-text" role="status">
+          Đang tải chi tiết địa điểm...
+        </p>
+      )}
 
       {!loading && place !== null && (
         <div className="detail-stack">
-          <header className="card">
-            <div className="place-card-header">
-              <span className="badge">{place.typeName}</span>
-              <span className="badge badge-muted">{place.districtName}</span>
-              <span className="badge badge-muted">
-                {place.setting === 'indoor' ? 'Trong nhà' : 'Ngoài trời'}
-              </span>
+          <header
+            className={place.photo === null ? 'card detail-intro' : 'card detail-intro has-photo'}
+          >
+            <div>
+              <div className="place-card-header">
+                <span className="badge">{place.typeName}</span>
+                <span className="badge badge-muted">{place.districtName}</span>
+                <span className="badge badge-muted">
+                  {place.setting === 'indoor' ? 'Trong nhà' : 'Ngoài trời'}
+                </span>
+              </div>
+              <h1 id="place-detail-heading">{place.name}</h1>
+              {place.nameEn !== null && <p className="place-en">{place.nameEn}</p>}
+              <p>{place.description}</p>
+              <dl className="info-list">
+                <div>
+                  <dt>Địa chỉ</dt>
+                  <dd>{place.address}</dd>
+                </div>
+                <div>
+                  <dt>Mức giá</dt>
+                  <dd>Mức {place.priceLevel}</dd>
+                </div>
+                <div>
+                  <dt>Giá vé tham khảo</dt>
+                  <dd>{formatVnd(place.ticketPriceVnd)}</dd>
+                </div>
+                <div>
+                  <dt>Thời lượng ghé thăm</dt>
+                  <dd>{place.typicalDurationMin} phút</dd>
+                </div>
+              </dl>
             </div>
-            <h1 id="place-detail-heading">{place.name}</h1>
-            {place.nameEn !== null && <p className="place-en">{place.nameEn}</p>}
-            <p>{place.description}</p>
-            <dl className="info-list">
-              <div>
-                <dt>Địa chỉ</dt>
-                <dd>{place.address}</dd>
-              </div>
-              <div>
-                <dt>Mức giá</dt>
-                <dd>Mức {place.priceLevel}</dd>
-              </div>
-              <div>
-                <dt>Giá vé tham khảo</dt>
-                <dd>{formatVnd(place.ticketPriceVnd)}</dd>
-              </div>
-              <div>
-                <dt>Thời lượng ghé thăm</dt>
-                <dd>{place.typicalDurationMin} phút</dd>
-              </div>
-            </dl>
             {place.photo !== null && (
               <figure className="place-photo">
                 <img src={place.photo.url} alt={place.name} />
@@ -169,7 +177,7 @@ export function PlaceDetailPage({ placeId, onBack }: PlaceDetailPageProps) {
             )}
           </section>
 
-          <section className="card" aria-labelledby="map-heading">
+          <section className="card detail-map" aria-labelledby="map-heading">
             <h2 id="map-heading">Bản đồ OpenStreetMap</h2>
             <p className="muted-text">
               Tọa độ: {place.location.lat.toFixed(6)}, {place.location.lng.toFixed(6)} (
@@ -198,7 +206,7 @@ export function PlaceDetailPage({ placeId, onBack }: PlaceDetailPageProps) {
             </p>
           </section>
 
-          <section className="card" aria-labelledby="sources-heading">
+          <section className="card detail-sources" aria-labelledby="sources-heading">
             <h2 id="sources-heading">Nguồn dữ liệu</h2>
             <p className="muted-text">Kiểm tra lần cuối vào ngày {place.checkedOn}.</p>
             <ul className="source-list">

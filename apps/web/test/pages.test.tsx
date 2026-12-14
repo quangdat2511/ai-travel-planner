@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { App } from '../src/App.js';
 import { setAuthToken } from '../src/api/client.js';
 import { PROBLEM_TYPES, type ProblemDetails } from '../src/api/problem.js';
 import { AuthProvider } from '../src/auth/AuthProvider.js';
@@ -184,6 +185,40 @@ describe('Issue #15 web pages', () => {
     });
     const [cursorUrl] = fetchMock.mock.calls[2] as [string];
     expect(cursorUrl).toContain('cursor=cur-2');
+  });
+
+  it('restores search filters and loaded results after viewing a place', async () => {
+    const secondPlace = { ...SAMPLE_PLACE, id: 'p002', name: 'Bảo tàng Thành phố' };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ items: [SAMPLE_PLACE], nextCursor: null }, 200))
+      .mockResolvedValueOnce(jsonResponse({ items: [SAMPLE_PLACE], nextCursor: 'cur-2' }, 200))
+      .mockResolvedValueOnce(jsonResponse({ items: [secondPlace], nextCursor: null }, 200))
+      .mockResolvedValueOnce(jsonResponse({ ...SAMPLE_PLACE, menu: [] }, 200));
+    vi.stubGlobal('fetch', fetchMock);
+    const initialPath = window.location.pathname;
+    window.history.replaceState(null, '', '/search');
+    try {
+      render(<App />);
+      await screen.findByRole('heading', { name: SAMPLE_PLACE.name });
+      fireEvent.change(screen.getByLabelText('Loại địa điểm'), { target: { value: 'museum' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Tìm kiếm' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Xem trang sau' }));
+      await screen.findByRole('heading', { name: secondPlace.name });
+
+      const [detailsLink] = screen.getAllByRole('link', { name: 'Xem chi tiết & menu' });
+      if (detailsLink === undefined) throw new Error('Missing place detail link');
+      fireEvent.click(detailsLink);
+      await screen.findByRole('heading', { name: SAMPLE_PLACE.name, level: 1 });
+      expect(screen.queryByRole('button', { name: 'Tìm kiếm' })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: /Quay lại tìm kiếm/ }));
+
+      expect(await screen.findByRole('heading', { name: secondPlace.name })).toBeVisible();
+      expect(screen.getByLabelText('Loại địa điểm')).toHaveValue('museum');
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    } finally {
+      window.history.replaceState(null, '', initialPath);
+    }
   });
 
   it('shows place detail with OpenStreetMap, opening hours, menu prices, and sources', async () => {

@@ -1,4 +1,4 @@
-import { type SubmitEvent, useCallback, useEffect, useState } from 'react';
+import { type SubmitEvent, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { type Group, listGroups } from '../api/groups.js';
 import { formatVnd, getPlaceDetail, type PlaceDetail } from '../api/places.js';
 import {
@@ -27,11 +27,17 @@ export interface PlansPageProps {
 }
 
 function defaultTripDates(): { startDate: string; endDate: string } {
-  const now = new Date();
+  const now = new Date(Date.now() + 7 * 3_600_000);
   const next = new Date(now.getTime() + 24 * 60 * 60 * 1000);
   const toIso = (d: Date) => d.toISOString().slice(0, 10);
   return { startDate: toIso(now), endDate: toIso(next) };
 }
+
+const steps = [
+  { label: 'Yêu cầu chuyến đi', detail: 'Ngày giờ và ngân sách' },
+  { label: 'Chọn địa điểm', detail: 'Xác nhận lần 1' },
+  { label: 'Kiểm tra và lưu', detail: 'Xác nhận lần 2' },
+];
 
 function collectPlanPlaceIds(plan: Plan): string[] {
   const ids = new Set<string>();
@@ -70,13 +76,20 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
   const [plans, setPlans] = useState<Plan[]>([]);
   const [activePlan, setActivePlan] = useState<Plan | null>(null);
   const [placeMap, setPlaceMap] = useState<Map<string, PlaceDetail>>(() => new Map());
+  const [groupsLoaded, setGroupsLoaded] = useState(false);
+  const [switchingGroup, setSwitchingGroup] = useState(false);
+  const [loadedTripId, setLoadedTripId] = useState<string | null>(null);
 
   const [error, setError] = useState<unknown>(null);
+  const [confirmationError, setConfirmationError] = useState<unknown>(null);
   const [validationError, setValidationError] = useState<unknown>(null);
   const [submittingRequest, setSubmittingRequest] = useState(false);
   const [confirmingPlaces, setConfirmingPlaces] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
   const [savingFinal, setSavingFinal] = useState(false);
+  const pendingFocus = useRef<string | null>(null);
+  const loadingPlans = selectedTripId !== '__new__' && selectedTripId !== loadedTripId;
+  const busy = submittingRequest || confirmingPlaces || savingDraft || savingFinal;
 
   const initialDates = defaultTripDates();
   const [tripTitle, setTripTitle] = useState('Chuyến đi cuối tuần');
@@ -91,6 +104,7 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
 
   const loadTripsForGroup = useCallback(async (groupId: string, signal?: AbortSignal) => {
     const items = await listTrips(groupId, signal);
+    if (signal?.aborted === true) return;
     setTrips(items);
     if (items.length > 0 && items[0] !== undefined) {
       setSelectedTripId(items[0].id);
@@ -106,6 +120,7 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
     const controller = new AbortController();
     void listGroups(controller.signal)
       .then((items) => {
+        if (controller.signal.aborted) return;
         setGroups(items);
         const preferred =
           initialGroupId !== null && items.some((g) => g.id === initialGroupId)
@@ -118,8 +133,10 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
         return undefined;
       })
       .catch((err: unknown) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-        setError(err);
+        if (!controller.signal.aborted) setError(err);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setGroupsLoaded(true);
       });
     return () => {
       controller.abort();
@@ -127,33 +144,40 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
   }, [status, initialGroupId, loadTripsForGroup]);
 
   useEffect(() => {
-    if (status !== 'authenticated' || selectedTripId === '' || selectedTripId === '__new__') {
+    if (status !== 'authenticated' || !loadingPlans) {
       return;
     }
     const controller = new AbortController();
     void listPlans(selectedTripId, controller.signal)
       .then((items) => {
+        if (controller.signal.aborted) return;
         setPlans(items);
         setActivePlan(items[items.length - 1] ?? null);
         setValidationError(null);
       })
       .catch((err: unknown) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-        setError(err);
+        if (!controller.signal.aborted) setError(err);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadedTripId(selectedTripId);
       });
     return () => {
       controller.abort();
     };
-  }, [status, selectedTripId]);
+  }, [status, selectedTripId, loadingPlans]);
 
+  const uncachedPlaceIds = useEffectEvent((plan: Plan) =>
+    collectPlanPlaceIds(plan).filter((id) => !placeMap.has(id)),
+  );
   useEffect(() => {
     if (activePlan === null) return;
-    const missing = collectPlanPlaceIds(activePlan).filter((id) => !placeMap.has(id));
+    const missing = uncachedPlaceIds(activePlan);
     if (missing.length === 0) return;
 
     const controller = new AbortController();
     void Promise.allSettled(missing.map((id) => getPlaceDetail(id, controller.signal))).then(
       (results) => {
+        if (controller.signal.aborted) return;
         setPlaceMap((prev) => {
           const next = new Map(prev);
           results.forEach((result) => {
@@ -168,7 +192,13 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
     return () => {
       controller.abort();
     };
-  }, [activePlan, placeMap]);
+  }, [activePlan]);
+
+  useEffect(() => {
+    if (pendingFocus.current === null) return;
+    document.getElementById(pendingFocus.current)?.focus();
+    pendingFocus.current = null;
+  }, [activePlan]);
 
   if (status !== 'authenticated' || session === null) {
     return (
@@ -191,19 +221,26 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
     setSelectedGroupId(nextGroupId);
     setError(null);
     setValidationError(null);
+    setConfirmationError(null);
     setActivePlan(null);
     setPlans([]);
+    setTrips([]);
+    setSelectedTripId('__new__');
+    setLoadedTripId(null);
     if (nextGroupId === '') return;
+    setSwitchingGroup(true);
     try {
       await loadTripsForGroup(nextGroupId);
     } catch (err) {
       setError(err);
+    } finally {
+      setSwitchingGroup(false);
     }
   }
 
   async function handleStartPlanning(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (selectedGroup === null) return;
+    if (selectedGroup === null || busy || switchingGroup || loadingPlans) return;
     setError(null);
     setValidationError(null);
     setSubmittingRequest(true);
@@ -216,6 +253,7 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
           endDate,
         });
         setTrips((prev) => [...prev, createdTrip]);
+        setLoadedTripId(createdTrip.id);
         setSelectedTripId(createdTrip.id);
         targetTripId = createdTrip.id;
       }
@@ -239,7 +277,9 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
         prompt === undefined ? {} : { prompt },
         idempotencyKey,
       );
-      setPlans((prev) => [...prev, createdPlan]);
+      setPlans((prev) => [...prev.filter((plan) => plan.id !== createdPlan.id), createdPlan]);
+      pendingFocus.current = 'proposed-heading';
+      setConfirmationError(null);
       setActivePlan(createdPlan);
     } catch (err) {
       setError(err);
@@ -249,26 +289,28 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
   }
 
   async function handleConfirmPlaces(pinnedPlaceIds: string[], removedPlaceIds: string[]) {
-    if (activePlan === null) return;
+    if (activePlan === null || busy) return;
     setError(null);
     setValidationError(null);
+    setConfirmationError(null);
     setConfirmingPlaces(true);
     try {
       const updated = await confirmPlaces(activePlan.id, {
         pinnedPlaceIds,
         removedPlaceIds,
       });
+      pendingFocus.current = 'schedule-heading';
       setActivePlan(updated);
       setPlans((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
     } catch (err) {
-      setError(err);
+      setConfirmationError(err);
     } finally {
       setConfirmingPlaces(false);
     }
   }
 
   async function handleUpdateDraft(schedule: PlanSchedule) {
-    if (activePlan === null) return;
+    if (activePlan === null || busy) return;
     setError(null);
     setValidationError(null);
     setSavingDraft(true);
@@ -284,12 +326,13 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
   }
 
   async function handleSave(schedule: PlanSchedule) {
-    if (activePlan === null) return;
+    if (activePlan === null || busy) return;
     setError(null);
     setValidationError(null);
     setSavingFinal(true);
     try {
       const saved = await savePlan(activePlan.id, schedule);
+      pendingFocus.current = 'schedule-heading';
       setActivePlan(saved);
       setPlans((prev) => prev.map((p) => (p.id === saved.id ? saved : p)));
     } catch (err) {
@@ -299,218 +342,261 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
     }
   }
 
+  const currentStep = activePlan === null ? 0 : activePlan.status === 'proposed' ? 1 : 2;
+
   return (
     <div className="stack-page">
-      <section className="card">
+      <header className="page-heading">
         <h1>Lập kế hoạch chuyến đi</h1>
-        <p className="muted-note">
-          Quy trình 2 bước xác nhận: gửi yêu cầu → ghim/bỏ địa điểm đề xuất &amp; xác nhận → sửa
-          lịch trình &amp; Save để chia sẻ với nhóm.
-        </p>
-      </section>
+        <p>Chọn địa điểm trước, rồi kiểm tra lịch trình và chi phí trước khi chia sẻ với nhóm.</p>
+      </header>
 
       <ProblemBanner error={error} />
 
-      {groups.length === 0 ? (
-        <section className="card">
-          <h2>Bạn chưa tham gia nhóm nào</h2>
-          <p>Hãy tạo nhóm hoặc tham gia bằng liên kết mời trước khi lập kế hoạch.</p>
-          <button type="button" className="btn-primary" onClick={onGoToGroups}>
-            Đi tới trang Nhóm
-          </button>
-        </section>
+      {!groupsLoaded ? (
+        <p className="card muted-text" role="status">
+          Đang tải nhóm và chuyến đi...
+        </p>
+      ) : groups.length === 0 ? (
+        error === null && (
+          <section className="card">
+            <h2>Bạn chưa tham gia nhóm nào</h2>
+            <p>Hãy tạo nhóm hoặc tham gia bằng liên kết mời trước khi lập kế hoạch.</p>
+            <button type="button" className="btn-primary" onClick={onGoToGroups}>
+              Đi tới trang Nhóm
+            </button>
+          </section>
+        )
       ) : (
         <>
+          <ol className="planner-progress" aria-label="Các bước lập kế hoạch">
+            {steps.map((step, index) => (
+              <li key={step.label} aria-current={index === currentStep ? 'step' : undefined}>
+                <span>
+                  {index + 1}. {step.label}
+                </span>
+                <small>{step.detail}</small>
+              </li>
+            ))}
+          </ol>
           <section className="card" aria-labelledby="request-form-heading">
             <h2 id="request-form-heading">Bước 1: Yêu cầu lập kế hoạch</h2>
-            <form className="planner-form" onSubmit={(e) => void handleStartPlanning(e)}>
-              <div className="form-grid-2">
-                <div className="field">
-                  <label htmlFor="plan-group-select">Nhóm</label>
-                  <select
-                    id="plan-group-select"
-                    value={selectedGroupId}
-                    onChange={(e) => {
-                      void handleSelectGroup(e.target.value);
-                    }}
-                  >
-                    {groups.map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {g.name} ({g.members.length} thành viên)
-                      </option>
-                    ))}
-                  </select>
-                </div>
+            <form onSubmit={(e) => void handleStartPlanning(e)}>
+              <fieldset className="planner-form plain-fieldset" disabled={busy || switchingGroup}>
+                <legend className="sr-only">Thông tin chuyến đi</legend>
+                <div className="form-grid-2">
+                  <div className="field">
+                    <label htmlFor="plan-group-select">Nhóm</label>
+                    <select
+                      id="plan-group-select"
+                      value={selectedGroupId}
+                      onChange={(e) => {
+                        void handleSelectGroup(e.target.value);
+                      }}
+                    >
+                      {groups.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.name} ({g.members.length} thành viên)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-                <div className="field">
-                  <label htmlFor="plan-trip-select">Chuyến đi</label>
-                  <select
-                    id="plan-trip-select"
-                    value={selectedTripId}
-                    onChange={(e) => {
-                      const nextId = e.target.value;
-                      setSelectedTripId(nextId);
-                      if (nextId === '__new__') {
+                  <div className="field">
+                    <label htmlFor="plan-trip-select">Chuyến đi</label>
+                    <select
+                      id="plan-trip-select"
+                      value={selectedTripId}
+                      onChange={(e) => {
+                        const nextId = e.target.value;
+                        setSelectedTripId(nextId);
+                        setLoadedTripId(null);
                         setPlans([]);
                         setActivePlan(null);
-                      }
-                    }}
-                  >
-                    <option value="__new__">+ Tạo chuyến đi mới</option>
-                    {trips.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.title} ({t.startDate} → {t.endDate})
-                      </option>
-                    ))}
-                  </select>
+                        setError(null);
+                        setConfirmationError(null);
+                        setValidationError(null);
+                      }}
+                    >
+                      <option value="__new__">+ Tạo chuyến đi mới</option>
+                      {trips.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.title} ({t.startDate} → {t.endDate})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
-              </div>
 
-              {selectedGroup !== null && (
-                <p className="budget-context-note">
-                  Ngân sách nhóm hiện tại:{' '}
-                  <strong>
-                    {selectedGroup.budgetVnd === null
-                      ? 'Chưa đặt'
-                      : formatVnd(selectedGroup.budgetVnd)}
-                  </strong>
-                  {' · '}Mức trần cá nhân của bạn:{' '}
-                  <strong>
-                    {myMember?.spendingCapVnd === null || myMember?.spendingCapVnd === undefined
-                      ? 'Chưa đặt'
-                      : formatVnd(myMember.spendingCapVnd)}
-                  </strong>
-                </p>
-              )}
+                {selectedGroup !== null && (
+                  <p className="budget-context-note">
+                    Ngân sách nhóm hiện tại:{' '}
+                    <strong>
+                      {selectedGroup.budgetVnd === null
+                        ? 'Chưa đặt'
+                        : formatVnd(selectedGroup.budgetVnd)}
+                    </strong>
+                    {' · '}Mức trần cá nhân của bạn:{' '}
+                    <strong>
+                      {myMember?.spendingCapVnd === null || myMember?.spendingCapVnd === undefined
+                        ? 'Chưa đặt'
+                        : formatVnd(myMember.spendingCapVnd)}
+                    </strong>
+                  </p>
+                )}
 
-              {selectedTripId === '__new__' && (
+                {selectedTripId === '__new__' && (
+                  <div className="form-grid-3">
+                    <div className="field">
+                      <label htmlFor="trip-title-input">Tên chuyến đi</label>
+                      <input
+                        id="trip-title-input"
+                        type="text"
+                        required
+                        value={tripTitle}
+                        onChange={(e) => {
+                          setTripTitle(e.target.value);
+                        }}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="trip-start-date">Ngày bắt đầu</label>
+                      <input
+                        id="trip-start-date"
+                        type="date"
+                        required
+                        value={startDate}
+                        onChange={(e) => {
+                          setStartDate(e.target.value);
+                        }}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="trip-end-date">Ngày kết thúc</label>
+                      <input
+                        id="trip-end-date"
+                        type="date"
+                        required
+                        value={endDate}
+                        onChange={(e) => {
+                          setEndDate(e.target.value);
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
                 <div className="form-grid-3">
                   <div className="field">
-                    <label htmlFor="trip-title-input">Tên chuyến đi</label>
+                    <label htmlFor="plan-start-time">Giờ bắt đầu</label>
                     <input
-                      id="trip-title-input"
+                      id="plan-start-time"
+                      type="time"
+                      required
+                      value={startTime}
+                      onChange={(e) => {
+                        setStartTime(e.target.value);
+                      }}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="plan-end-time">Giờ kết thúc</label>
+                    <input
+                      id="plan-end-time"
+                      type="time"
+                      required
+                      value={endTime}
+                      onChange={(e) => {
+                        setEndTime(e.target.value);
+                      }}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="plan-start-point">Điểm xuất phát</label>
+                    <input
+                      id="plan-start-point"
                       type="text"
-                      required
-                      value={tripTitle}
+                      placeholder="Ví dụ: Quận 1, TP.HCM"
+                      value={startPoint}
                       onChange={(e) => {
-                        setTripTitle(e.target.value);
+                        setStartPoint(e.target.value);
                       }}
                     />
+                  </div>
+                </div>
+
+                <div className="form-grid-2">
+                  <div className="field">
+                    <label htmlFor="plan-budget-mode">Loại ngân sách</label>
+                    <select
+                      id="plan-budget-mode"
+                      value={budgetMode}
+                      onChange={(e) => {
+                        setBudgetMode(e.target.value as BudgetMode);
+                      }}
+                    >
+                      <option value="group">Ngân sách nhóm</option>
+                      <option value="personal">Ngân sách cá nhân</option>
+                    </select>
                   </div>
                   <div className="field">
-                    <label htmlFor="trip-start-date">Ngày bắt đầu</label>
+                    <label htmlFor="plan-budget-amount">Ngân sách dự kiến (VNĐ, tùy chọn)</label>
                     <input
-                      id="trip-start-date"
-                      type="date"
-                      required
-                      value={startDate}
+                      id="plan-budget-amount"
+                      type="number"
+                      min={0}
+                      step={1}
+                      placeholder="Ví dụ: 500000"
+                      value={budgetAmountInput}
                       onChange={(e) => {
-                        setStartDate(e.target.value);
-                      }}
-                    />
-                  </div>
-                  <div className="field">
-                    <label htmlFor="trip-end-date">Ngày kết thúc</label>
-                    <input
-                      id="trip-end-date"
-                      type="date"
-                      required
-                      value={endDate}
-                      onChange={(e) => {
-                        setEndDate(e.target.value);
+                        setBudgetAmountInput(e.target.value);
                       }}
                     />
                   </div>
                 </div>
-              )}
 
-              <div className="form-grid-3">
                 <div className="field">
-                  <label htmlFor="plan-start-time">Giờ bắt đầu</label>
-                  <input
-                    id="plan-start-time"
-                    type="time"
-                    value={startTime}
+                  <label htmlFor="plan-notes-input">Yêu cầu / sở thích thêm</label>
+                  <textarea
+                    id="plan-notes-input"
+                    rows={2}
+                    placeholder="Ví dụ: Ưu tiên bảo tàng buổi sáng, cà phê yên tĩnh và ăn tối quận 3"
+                    value={notes}
                     onChange={(e) => {
-                      setStartTime(e.target.value);
+                      setNotes(e.target.value);
                     }}
                   />
                 </div>
-                <div className="field">
-                  <label htmlFor="plan-end-time">Giờ kết thúc</label>
-                  <input
-                    id="plan-end-time"
-                    type="time"
-                    value={endTime}
-                    onChange={(e) => {
-                      setEndTime(e.target.value);
-                    }}
-                  />
-                </div>
-                <div className="field">
-                  <label htmlFor="plan-start-point">Điểm xuất phát</label>
-                  <input
-                    id="plan-start-point"
-                    type="text"
-                    placeholder="Ví dụ: Quận 1, TP.HCM"
-                    value={startPoint}
-                    onChange={(e) => {
-                      setStartPoint(e.target.value);
-                    }}
-                  />
-                </div>
-              </div>
 
-              <div className="form-grid-2">
-                <div className="field">
-                  <label htmlFor="plan-budget-mode">Loại ngân sách</label>
-                  <select
-                    id="plan-budget-mode"
-                    value={budgetMode}
-                    onChange={(e) => {
-                      setBudgetMode(e.target.value as BudgetMode);
-                    }}
-                  >
-                    <option value="group">Ngân sách nhóm</option>
-                    <option value="personal">Ngân sách cá nhân</option>
-                  </select>
+                <div className="form-actions">
+                  <button type="submit" className="btn-primary" disabled={loadingPlans}>
+                    {submittingRequest ? 'Đang tìm đề xuất...' : 'Gợi ý 8–12 địa điểm'}
+                  </button>
+                  {submittingRequest && (
+                    <span className="muted-note" role="status">
+                      Đang tìm địa điểm phù hợp. Vui lòng đợi.
+                    </span>
+                  )}
                 </div>
-                <div className="field">
-                  <label htmlFor="plan-budget-amount">Ngân sách dự kiến (VNĐ, tùy chọn)</label>
-                  <input
-                    id="plan-budget-amount"
-                    type="number"
-                    min={0}
-                    step={10000}
-                    placeholder="Ví dụ: 500000"
-                    value={budgetAmountInput}
-                    onChange={(e) => {
-                      setBudgetAmountInput(e.target.value);
-                    }}
-                  />
-                </div>
-              </div>
-
-              <div className="field">
-                <label htmlFor="plan-notes-input">Yêu cầu / sở thích thêm</label>
-                <input
-                  id="plan-notes-input"
-                  type="text"
-                  placeholder="Ví dụ: Ưu tiên bảo tàng buổi sáng, cà phê yên tĩnh và ăn tối quận 3"
-                  value={notes}
-                  onChange={(e) => {
-                    setNotes(e.target.value);
-                  }}
-                />
-              </div>
-
-              <div className="form-actions">
-                <button type="submit" className="btn-primary" disabled={submittingRequest}>
-                  {submittingRequest ? 'Đang tìm đề xuất...' : 'Gợi ý 8–12 địa điểm'}
-                </button>
-              </div>
+              </fieldset>
             </form>
           </section>
+
+          {(switchingGroup || loadingPlans) && (
+            <p className="card muted-text" role="status">
+              Đang tải lịch trình...
+            </p>
+          )}
+          {!switchingGroup &&
+            !loadingPlans &&
+            selectedTripId !== '__new__' &&
+            plans.length === 0 &&
+            !submittingRequest &&
+            error === null && (
+              <p className="card muted-text" role="status">
+                Chuyến đi này chưa có lịch trình hiển thị với bạn.
+              </p>
+            )}
 
           {plans.length > 0 && (
             <section className="card" aria-label="Danh sách lịch trình của chuyến đi">
@@ -523,9 +609,12 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
                   <button
                     key={p.id}
                     type="button"
+                    disabled={busy}
+                    aria-pressed={activePlan?.id === p.id}
                     className={`tab-btn ${activePlan?.id === p.id ? 'active' : ''}`}
                     onClick={() => {
                       setActivePlan(p);
+                      setConfirmationError(null);
                       setValidationError(null);
                     }}
                   >
@@ -542,6 +631,7 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
               plan={activePlan}
               placeMap={placeMap}
               confirming={confirmingPlaces}
+              error={confirmationError}
               onConfirm={(pinned, removed) => {
                 void handleConfirmPlaces(pinned, removed);
               }}

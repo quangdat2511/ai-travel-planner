@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AuthProvider } from './auth/AuthProvider.js';
 import { Layout } from './components/Layout.js';
 import { AuthAndProfilePage } from './pages/AuthAndProfilePage.js';
@@ -14,36 +14,58 @@ function currentPathname(): string {
 }
 
 export function App() {
-  const [pathname, setPathname] = useState<string>(currentPathname);
+  const [{ pathname, keepSearch }, setRoute] = useState(() => {
+    const path = currentPathname();
+    return { pathname: path, keepSearch: path === '/search' };
+  });
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
+  const searchScroll = useRef(0);
+  const previousPath = useRef(pathname);
+
+  const updateRoute = useCallback((nextPath: string) => {
+    setRoute((previous) => ({
+      pathname: nextPath,
+      keepSearch:
+        nextPath === '/search' || (nextPath.startsWith('/places/') && previous.keepSearch),
+    }));
+  }, []);
 
   useEffect(() => {
     const onPopState = () => {
-      setPathname(currentPathname());
+      updateRoute(currentPathname());
     };
     window.addEventListener('popstate', onPopState);
     return () => {
       window.removeEventListener('popstate', onPopState);
     };
-  }, []);
+  }, [updateRoute]);
 
-  const navigate = useCallback((nextPath: string) => {
-    if (typeof window !== 'undefined' && window.location.pathname !== nextPath) {
+  useLayoutEffect(() => {
+    if (pathname === previousPath.current) return;
+    document.getElementById('main-content')?.focus({ preventScroll: true });
+    const scroller = document.scrollingElement ?? document.documentElement;
+    scroller.scrollTop =
+      pathname === '/search' && previousPath.current.startsWith('/places/')
+        ? searchScroll.current
+        : 0;
+    if (pathname !== '/search' && !pathname.startsWith('/places/')) searchScroll.current = 0;
+    previousPath.current = pathname;
+  }, [pathname]);
+
+  const navigate = useCallback(
+    (nextPath: string) => {
+      if (window.location.pathname === nextPath) return;
+      if (window.location.pathname === '/search' && nextPath.startsWith('/places/')) {
+        searchScroll.current = window.scrollY;
+      }
       window.history.pushState(null, '', nextPath);
-    }
-    setPathname(nextPath);
-  }, []);
+      updateRoute(nextPath);
+    },
+    [updateRoute],
+  );
 
   function renderRoute() {
-    if (pathname === '/search') {
-      return (
-        <SearchPage
-          onSelectPlace={(placeId) => {
-            navigate(`/places/${encodeURIComponent(placeId)}`);
-          }}
-        />
-      );
-    }
+    if (pathname === '/search') return null;
 
     if (pathname.startsWith('/places/')) {
       const placeId = decodeURIComponent(pathname.slice('/places/'.length));
@@ -51,7 +73,8 @@ export function App() {
         <PlaceDetailPage
           placeId={placeId}
           onBack={() => {
-            navigate('/search');
+            if (keepSearch) window.history.back();
+            else navigate('/search');
           }}
         />
       );
@@ -63,6 +86,10 @@ export function App() {
           initialGroupId={selectedGroupId}
           onGoToAuth={() => {
             navigate('/account');
+          }}
+          onPlanGroup={(groupId) => {
+            setSelectedGroupId(groupId);
+            navigate('/plans');
           }}
         />
       );
@@ -105,6 +132,15 @@ export function App() {
   return (
     <AuthProvider>
       <Layout currentPath={pathname} onNavigate={navigate}>
+        {keepSearch && (
+          <div hidden={pathname !== '/search'}>
+            <SearchPage
+              onSelectPlace={(placeId) => {
+                navigate(`/places/${encodeURIComponent(placeId)}`);
+              }}
+            />
+          </div>
+        )}
         {renderRoute()}
       </Layout>
     </AuthProvider>

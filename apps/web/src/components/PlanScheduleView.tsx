@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Group } from '../api/groups.js';
 import { formatVnd, type PlaceDetail } from '../api/places.js';
 import type { Plan, PlanSchedule } from '../api/plans.js';
@@ -14,20 +14,6 @@ export interface PlanScheduleViewProps {
   validationError: unknown;
   onUpdateDraft: (schedule: PlanSchedule) => void;
   onSave: (schedule: PlanSchedule) => void;
-}
-
-function cloneSchedule(schedule: PlanSchedule): PlanSchedule {
-  return {
-    days: schedule.days.map((day) => ({
-      date: day.date,
-      stops: day.stops.map((stop) => ({
-        placeId: stop.placeId,
-        arrive: stop.arrive,
-        leave: stop.leave,
-        items: stop.items.map((item) => ({ ...item })),
-      })),
-    })),
-  };
 }
 
 function parseRuleAndStopLabel(
@@ -65,20 +51,29 @@ export function PlanScheduleView({
   onUpdateDraft,
   onSave,
 }: PlanScheduleViewProps) {
-  const [draftSchedule, setDraftSchedule] = useState<PlanSchedule>(() =>
-    plan.schedule ? cloneSchedule(plan.schedule) : { days: [] },
+  const [draftSchedule, setDraftSchedule] = useState<PlanSchedule>(
+    () => plan.schedule ?? { days: [] },
   );
   const [selectedMemberByStop, setSelectedMemberByStop] = useState<Record<string, string>>({});
   const [selectedItemByStop, setSelectedItemByStop] = useState<Record<string, string>>({});
 
   const isSaved = plan.status === 'saved';
+  const isDirty = plan.schedule !== null && draftSchedule !== plan.schedule;
   const totalStops = draftSchedule.days.reduce((sum, day) => sum + day.stops.length, 0);
+  const errorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (validationError !== null && validationError !== undefined) errorRef.current?.focus();
+  }, [validationError]);
 
   const memberNameById = new Map<string, string>();
   const memberCapById = new Map<string, number | null>();
+  let lowestCapVnd: number | null = null;
   for (const member of group.members) {
     memberNameById.set(member.userId, member.displayName);
     memberCapById.set(member.userId, member.spendingCapVnd);
+    if (member.spendingCapVnd !== null) {
+      lowestCapVnd = Math.min(lowestCapVnd ?? member.spendingCapVnd, member.spendingCapVnd);
+    }
   }
 
   function updateStopTime(
@@ -162,7 +157,7 @@ export function PlanScheduleView({
     <section className="card planner-step" aria-labelledby="schedule-heading">
       <div className="step-header">
         <div>
-          <h2 id="schedule-heading">
+          <h2 id="schedule-heading" tabIndex={-1}>
             Bước 3: {isSaved ? 'Lịch trình đã lưu' : 'Lịch trình dự kiến & Chỉnh sửa'}
           </h2>
           {isSaved ? (
@@ -193,7 +188,7 @@ export function PlanScheduleView({
       )}
 
       {isPlanInvalid && (
-        <div role="alert" className="validator-error-box">
+        <div ref={errorRef} tabIndex={-1} role="alert" className="validator-error-box">
           <p className="validator-error-title">
             Lịch trình chưa hợp lệ theo bộ kiểm tra (Validator V1–V5)
           </p>
@@ -217,11 +212,19 @@ export function PlanScheduleView({
       )}
 
       {!isPlanInvalid && validationError !== null && validationError !== undefined && (
-        <ProblemBanner error={validationError} />
+        <div ref={errorRef} tabIndex={-1}>
+          <ProblemBanner error={validationError} />
+        </div>
       )}
 
       <div className="cost-summary-card" aria-label="Chi tiêu dự kiến">
-        <h3>Chi tiêu (tính từ menu thực tế bởi compute_cost)</h3>
+        <h3>Chi tiêu dự kiến</h3>
+        {isDirty && (
+          <p className="muted-note" role="status">
+            Chi phí đang hiển thị theo bản nháp gần nhất. Bấm Cập nhật bản nháp để tính lại trước
+            khi Save.
+          </p>
+        )}
         {plan.cost === null ? (
           <p className="muted-note">
             Chưa thể tính chi tiêu vì có tham chiếu địa điểm hoặc món chưa hợp lệ.
@@ -234,11 +237,17 @@ export function PlanScheduleView({
                 <span className="muted-note"> / Ngân sách nhóm: {formatVnd(group.budgetVnd)}</span>
               )}
             </p>
+            {!isSaved && lowestCapVnd !== null && (
+              <p className="muted-note">
+                Mức trần áp dụng cho mỗi người: {formatVnd(lowestCapVnd)}
+              </p>
+            )}
             <ul className="cost-member-list">
               {plan.cost.perMember.map((entry) => {
                 const name = memberNameById.get(entry.memberId) ?? entry.memberId;
                 const cap = memberCapById.get(entry.memberId) ?? null;
-                const overCap = cap !== null && entry.totalVnd > cap;
+                const overCap =
+                  !isSaved && !isDirty && lowestCapVnd !== null && entry.totalVnd > lowestCapVnd;
                 return (
                   <li key={entry.memberId} className={overCap ? 'over-cap-item' : ''}>
                     <span>{name}</span>: <strong>{formatVnd(entry.totalVnd)}</strong>
@@ -253,7 +262,8 @@ export function PlanScheduleView({
         )}
       </div>
 
-      <div className="schedule-days">
+      <fieldset className="schedule-days plain-fieldset" disabled={savingDraft || savingFinal}>
+        <legend className="sr-only">Các ngày và điểm dừng</legend>
         {draftSchedule.days.map((day, dayIndex) => (
           <div key={day.date} className="schedule-day">
             <h3>
@@ -264,7 +274,7 @@ export function PlanScheduleView({
             ) : (
               <div className="stop-list">
                 {day.stops.map((stop, stopIndex) => {
-                  const stopKey = `${day.date}-${String(stopIndex)}`;
+                  const stopKey = `${day.date}-${stop.placeId}-${String(stopIndex)}`;
                   const place = placeMap.get(stop.placeId);
                   const stopCost = plan.cost?.stops.find(
                     (s) => s.dayIndex === dayIndex && s.stopIndex === stopIndex,
@@ -288,7 +298,10 @@ export function PlanScheduleView({
                           )}
                         </div>
                         <div className="stop-header-right">
-                          {stopCost !== undefined && (
+                          {plan.pinnedPlaceIds.includes(stop.placeId) && (
+                            <span className="badge">Đã ghim</span>
+                          )}
+                          {!isDirty && stopCost !== undefined && (
                             <span className="badge badge-muted">
                               Chi phí điểm dừng: {formatVnd(stopCost.totalVnd)}
                             </span>
@@ -432,7 +445,7 @@ export function PlanScheduleView({
             )}
           </div>
         ))}
-      </div>
+      </fieldset>
 
       {!isSaved && (
         <div className="confirm-bar">

@@ -16,6 +16,7 @@ import { ProblemBanner } from '../components/ProblemBanner.js';
 export interface GroupsPageProps {
   initialGroupId?: string | null;
   onGoToAuth: () => void;
+  onPlanGroup?: (groupId: string) => void;
 }
 
 function parseOptionalVnd(raw: string): number | null {
@@ -26,11 +27,11 @@ function parseOptionalVnd(raw: string): number | null {
   return Math.trunc(parsed);
 }
 
-export function GroupsPage({ initialGroupId = null, onGoToAuth }: GroupsPageProps) {
+export function GroupsPage({ initialGroupId = null, onGoToAuth, onPlanGroup }: GroupsPageProps) {
   const { status, session } = useAuth();
   const [groups, setGroups] = useState<Group[]>([]);
   const [selectedGroup, setSelectedGroup] = useState<Group | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
 
   const [newName, setNewName] = useState('');
@@ -48,6 +49,7 @@ export function GroupsPage({ initialGroupId = null, onGoToAuth }: GroupsPageProp
   const [myCapInput, setMyCapInput] = useState('');
   const [savingCap, setSavingCap] = useState(false);
   const [capSaved, setCapSaved] = useState(false);
+  const groupActionPending = loading || creating || updatingGroup || creatingInvite || savingCap;
 
   const syncSelectedGroup = useCallback(
     (group: Group | null) => {
@@ -74,6 +76,7 @@ export function GroupsPage({ initialGroupId = null, onGoToAuth }: GroupsPageProp
     const controller = new AbortController();
     void listGroups(controller.signal)
       .then((items) => {
+        if (controller.signal.aborted) return;
         setGroups(items);
         const found =
           initialGroupId === null
@@ -83,7 +86,7 @@ export function GroupsPage({ initialGroupId = null, onGoToAuth }: GroupsPageProp
         setLoading(false);
       })
       .catch((err: unknown) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (controller.signal.aborted) return;
         setError(err);
         setLoading(false);
       });
@@ -115,11 +118,14 @@ export function GroupsPage({ initialGroupId = null, onGoToAuth }: GroupsPageProp
 
   async function handleSelectGroup(groupId: string) {
     setError(null);
+    setLoading(true);
     try {
       const detail = await getGroup(groupId);
       syncSelectedGroup(detail);
     } catch (err) {
       setError(err);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -210,53 +216,60 @@ export function GroupsPage({ initialGroupId = null, onGoToAuth }: GroupsPageProp
 
   return (
     <section className="page-section" aria-labelledby="groups-heading">
-      <h1 id="groups-heading">Nhóm đi cùng &amp; Mức trần chi tiêu</h1>
+      <header className="page-heading">
+        <h1 id="groups-heading">Nhóm đi cùng</h1>
+        <p>Quản lý thành viên, ngân sách chung và mức chi tiêu của mỗi người.</p>
+      </header>
 
       <ProblemBanner error={error} />
 
       <div className="groups-layout">
         <div className="groups-sidebar">
-          <form className="card stack-form" onSubmit={(event) => void handleCreateGroup(event)}>
-            <h2>Tạo nhóm mới</h2>
-            <div className="field">
-              <label htmlFor="new-group-name">Tên nhóm</label>
-              <input
-                id="new-group-name"
-                type="text"
-                required
-                minLength={1}
-                maxLength={60}
-                value={newName}
-                onChange={(event) => {
-                  setNewName(event.target.value);
-                }}
-                placeholder="Ví dụ: Cuối tuần ở Sài Gòn"
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="new-group-budget">Ngân sách tổng của nhóm (VND, tùy chọn)</label>
-              <input
-                id="new-group-budget"
-                type="number"
-                min={0}
-                max={1000000000}
-                step={1000}
-                value={newBudget}
-                onChange={(event) => {
-                  setNewBudget(event.target.value);
-                }}
-                placeholder="Ví dụ: 6000000"
-              />
-            </div>
-            <button type="submit" className="btn-primary" disabled={creating}>
-              {creating ? 'Đang tạo...' : 'Tạo nhóm'}
-            </button>
-          </form>
+          <details className="card group-create-panel" open={groups.length === 0}>
+            <summary>Tạo nhóm mới</summary>
+            <form className="stack-form" onSubmit={(event) => void handleCreateGroup(event)}>
+              <div className="field">
+                <label htmlFor="new-group-name">Tên nhóm</label>
+                <input
+                  id="new-group-name"
+                  type="text"
+                  required
+                  minLength={1}
+                  maxLength={60}
+                  value={newName}
+                  onChange={(event) => {
+                    setNewName(event.target.value);
+                  }}
+                  placeholder="Ví dụ: Cuối tuần ở Sài Gòn"
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="new-group-budget">Ngân sách tổng của nhóm (VND, tùy chọn)</label>
+                <input
+                  id="new-group-budget"
+                  type="number"
+                  min={0}
+                  max={1000000000}
+                  step={1}
+                  value={newBudget}
+                  onChange={(event) => {
+                    setNewBudget(event.target.value);
+                  }}
+                  placeholder="Ví dụ: 6000000"
+                />
+              </div>
+              <button type="submit" className="btn-primary" disabled={groupActionPending}>
+                {creating ? 'Đang tạo...' : 'Tạo nhóm'}
+              </button>
+            </form>
+          </details>
 
           <div className="card">
             <h2>Nhóm của bạn</h2>
             {loading && groups.length === 0 ? (
-              <p className="muted-text">Đang tải danh sách nhóm...</p>
+              <p className="muted-text" role="status">
+                Đang tải danh sách nhóm...
+              </p>
             ) : groups.length === 0 ? (
               <p className="muted-text">Bạn chưa tham gia nhóm nào.</p>
             ) : (
@@ -268,6 +281,8 @@ export function GroupsPage({ initialGroupId = null, onGoToAuth }: GroupsPageProp
                       className={
                         selectedGroup?.id === group.id ? 'group-item-btn active' : 'group-item-btn'
                       }
+                      aria-pressed={selectedGroup?.id === group.id}
+                      disabled={groupActionPending}
                       onClick={() => {
                         void handleSelectGroup(group.id);
                       }}
@@ -292,8 +307,22 @@ export function GroupsPage({ initialGroupId = null, onGoToAuth }: GroupsPageProp
           ) : (
             <div className="detail-stack">
               <div className="card">
-                <h2>{selectedGroup.name}</h2>
-                <p>
+                <header className="step-header">
+                  <h2>{selectedGroup.name}</h2>
+                  {onPlanGroup !== undefined && (
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      disabled={groupActionPending}
+                      onClick={() => {
+                        onPlanGroup(selectedGroup.id);
+                      }}
+                    >
+                      Lập kế hoạch với nhóm
+                    </button>
+                  )}
+                </header>
+                <p className="group-budget">
                   Ngân sách tổng:{' '}
                   <strong>
                     {selectedGroup.budgetVnd === null
@@ -330,7 +359,7 @@ export function GroupsPage({ initialGroupId = null, onGoToAuth }: GroupsPageProp
                           type="number"
                           min={0}
                           max={1000000000}
-                          step={1000}
+                          step={1}
                           value={editBudget}
                           onChange={(event) => {
                             setEditBudget(event.target.value);
@@ -340,7 +369,7 @@ export function GroupsPage({ initialGroupId = null, onGoToAuth }: GroupsPageProp
                       </div>
                     </div>
                     <div className="form-actions">
-                      <button type="submit" className="btn-secondary" disabled={updatingGroup}>
+                      <button type="submit" className="btn-secondary" disabled={groupActionPending}>
                         {updatingGroup ? 'Đang lưu...' : 'Lưu ngân sách nhóm'}
                       </button>
                     </div>
@@ -351,13 +380,13 @@ export function GroupsPage({ initialGroupId = null, onGoToAuth }: GroupsPageProp
               <div className="card">
                 <h3>Mời thành viên</h3>
                 <p className="muted-text">
-                  Bất kỳ thành viên nào cũng có thể tạo link mời (hết hạn sau 7 ngày).
+                  Thành viên có thể gửi liên kết mời cho bạn bè. Liên kết hết hạn sau 7 ngày.
                 </p>
                 <div className="form-actions">
                   <button
                     type="button"
                     className="btn-secondary"
-                    disabled={creatingInvite}
+                    disabled={groupActionPending}
                     onClick={() => {
                       void handleCreateInvite();
                     }}
@@ -386,16 +415,17 @@ export function GroupsPage({ initialGroupId = null, onGoToAuth }: GroupsPageProp
 
               <div className="card">
                 <h3>Thành viên &amp; Mức trần chi tiêu</h3>
-                <p className="muted-text">
-                  Mỗi thành viên chỉ tự đặt mức trần cho chính mình. API từ chối mọi yêu cầu sửa mức
-                  trần của người khác.
-                </p>
+                <p className="muted-text">Mỗi thành viên tự đặt mức trần chi tiêu của mình.</p>
                 <ul className="member-list">
                   {selectedGroup.members.map((member) => {
                     const isMe = member.userId === session.id;
                     return (
                       <li key={member.userId} className="member-row">
                         <div className="member-info">
+                          <span className="member-avatar" aria-hidden="true">
+                            {Array.from(member.displayName.trim())[0]?.toLocaleUpperCase('vi-VN') ??
+                              '?'}
+                          </span>
                           <strong>{member.displayName}</strong>
                           {member.isOwner && <span className="badge">Chủ nhóm</span>}
                           {isMe && <span className="badge badge-muted">Bạn</span>}
@@ -422,7 +452,7 @@ export function GroupsPage({ initialGroupId = null, onGoToAuth }: GroupsPageProp
                                 type="number"
                                 min={0}
                                 max={1000000000}
-                                step={1000}
+                                step={1}
                                 value={myCapInput}
                                 onChange={(event) => {
                                   setMyCapInput(event.target.value);
@@ -430,13 +460,17 @@ export function GroupsPage({ initialGroupId = null, onGoToAuth }: GroupsPageProp
                                 }}
                                 placeholder="Ví dụ: 1500000"
                               />
-                              <button type="submit" className="btn-primary" disabled={savingCap}>
+                              <button
+                                type="submit"
+                                className="btn-primary"
+                                disabled={groupActionPending}
+                              >
                                 {savingCap ? 'Đang lưu...' : 'Lưu mức trần'}
                               </button>
                               <button
                                 type="button"
                                 className="btn-secondary"
-                                disabled={savingCap}
+                                disabled={groupActionPending}
                                 onClick={() => {
                                   setMyCapInput('');
                                   void handleSaveMyCap(null);
@@ -445,7 +479,11 @@ export function GroupsPage({ initialGroupId = null, onGoToAuth }: GroupsPageProp
                                 Xóa mức trần
                               </button>
                             </div>
-                            {capSaved && <span className="status-ok">Đã cập nhật mức trần.</span>}
+                            {capSaved && (
+                              <span className="status-ok" role="status">
+                                Đã cập nhật mức trần.
+                              </span>
+                            )}
                           </form>
                         )}
                       </li>

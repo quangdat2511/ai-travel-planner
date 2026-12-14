@@ -1,4 +1,4 @@
-import { type SubmitEvent, useEffect, useState } from 'react';
+import { type SubmitEvent, useEffect, useRef, useState } from 'react';
 import {
   DISTRICT_OPTIONS,
   formatVnd,
@@ -18,14 +18,11 @@ export interface SearchPageProps {
 type OpenAtMode = 'any' | 'now' | 'custom';
 
 function defaultSaturdayDate(): string {
-  const now = new Date();
-  const day = now.getDay();
+  const now = new Date(Date.now() + 7 * 3_600_000);
+  const day = now.getUTCDay();
   const daysUntilSaturday = (6 - day + 7) % 7;
   const target = new Date(now.getTime() + daysUntilSaturday * 86_400_000);
-  const year = target.getFullYear();
-  const month = String(target.getMonth() + 1).padStart(2, '0');
-  const date = String(target.getDate()).padStart(2, '0');
-  return `${String(year)}-${month}-${date}`;
+  return target.toISOString().slice(0, 10);
 }
 
 export function SearchPage({ onSelectPlace }: SearchPageProps) {
@@ -43,18 +40,21 @@ export function SearchPage({ onSelectPlace }: SearchPageProps) {
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const searchController = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
+    searchController.current = controller;
     void searchPlaces(activeParams, controller.signal)
       .then((page) => {
+        if (controller.signal.aborted) return;
         setItems(page.items);
         setNextCursor(page.nextCursor);
         setError(null);
         setLoading(false);
       })
       .catch((err: unknown) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (controller.signal.aborted) return;
         setError(err);
         setLoading(false);
       });
@@ -79,9 +79,17 @@ export function SearchPage({ onSelectPlace }: SearchPageProps) {
 
   function handleSearch(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    runSearch(buildParams());
+  }
+
+  function runSearch(params: SearchPlacesParams) {
+    searchController.current?.abort();
     setLoading(true);
+    setLoadingMore(false);
+    setNextCursor(null);
+    setItems([]);
     setError(null);
-    setActiveParams(buildParams());
+    setActiveParams(params);
   }
 
   function handleReset() {
@@ -92,40 +100,38 @@ export function SearchPage({ onSelectPlace }: SearchPageProps) {
     setOpenAtMode('any');
     setOpenDate(defaultSaturdayDate());
     setOpenTime('12:30');
-    setLoading(true);
-    setError(null);
-    setActiveParams({});
+    runSearch({});
   }
 
   async function handleLoadMore() {
-    if (nextCursor === null) return;
+    const signal = searchController.current?.signal;
+    if (nextCursor === null || signal === undefined || loadingMore) return;
     setLoadingMore(true);
     setError(null);
     try {
-      const page = await searchPlaces({ ...activeParams, cursor: nextCursor });
+      const page = await searchPlaces({ ...activeParams, cursor: nextCursor }, signal);
+      if (signal.aborted) return;
       setItems((prev) => [...prev, ...page.items]);
       setNextCursor(page.nextCursor);
     } catch (err) {
-      if (err instanceof ApiProblemError && err.kind === 'invalidCursor') {
-        setError(err);
-        const firstPage = await searchPlaces(activeParams);
-        setItems(firstPage.items);
-        setNextCursor(firstPage.nextCursor);
-      } else {
-        setError(err);
-      }
+      if (signal.aborted) return;
+      if (err instanceof ApiProblemError && err.kind === 'invalidCursor') runSearch(activeParams);
+      else setError(err);
     } finally {
-      setLoadingMore(false);
+      if (!signal.aborted) setLoadingMore(false);
     }
   }
 
   return (
     <section className="page-section" aria-labelledby="search-heading">
-      <h1 id="search-heading">Tìm kiếm địa điểm tại TP.HCM</h1>
+      <header className="page-heading">
+        <h1 id="search-heading">Tìm kiếm địa điểm tại TP.HCM</h1>
+        <p>Xem giờ mở cửa, thực đơn và giá vé để chọn điểm dừng phù hợp.</p>
+      </header>
 
       <form className="card filter-form" onSubmit={handleSearch}>
         <div className="filter-grid">
-          <div className="field">
+          <div className="field search-query">
             <label htmlFor="search-q">Từ khóa</label>
             <input
               id="search-q"
@@ -249,15 +255,22 @@ export function SearchPage({ onSelectPlace }: SearchPageProps) {
 
       <ProblemBanner error={error} />
 
-      {loading && items.length === 0 ? (
-        <p className="muted-text">Đang tải danh sách địa điểm...</p>
+      {loading ? (
+        <p className="card muted-text" role="status">
+          Đang tải danh sách địa điểm...
+        </p>
       ) : items.length === 0 ? (
-        <div className="card">
-          <p>Không tìm thấy địa điểm nào phù hợp với bộ lọc hiện tại.</p>
-        </div>
+        error === null && (
+          <div className="card" role="status">
+            <h2>Không tìm thấy địa điểm phù hợp</h2>
+            <p className="muted-text">Thử đổi từ khóa, ngày giờ hoặc xóa bộ lọc.</p>
+          </div>
+        )
       ) : (
         <>
-          <p className="results-meta">Đang hiển thị {items.length} địa điểm</p>
+          <p className="results-meta" role="status">
+            Đang hiển thị {items.length} địa điểm
+          </p>
           <div className="place-grid">
             {items.map((place) => (
               <article key={place.id} className="card place-card">
@@ -278,11 +291,12 @@ export function SearchPage({ onSelectPlace }: SearchPageProps) {
                     href={`/places/${encodeURIComponent(place.id)}`}
                     className="btn-secondary"
                     onClick={(event) => {
+                      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                       event.preventDefault();
                       onSelectPlace(place.id);
                     }}
                   >
-                    Xem chi tiết &amp; menu
+                    Xem chi tiết &amp; menu <span aria-hidden="true">→</span>
                   </a>
                 </div>
               </article>
