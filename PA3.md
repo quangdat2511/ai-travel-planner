@@ -69,7 +69,7 @@ Gemini run of 11/12 valid at p90 49.8 s on `runs/dev` and 3/3 valid at p90 6 s o
 
 ## Recording
 
-Link: TODO, the team adds the link here before the `pa3` tag.
+Link: https://drive.google.com/file/d/1CySjM2RYJAznPhp3I-9biJY6GQC3sjTO/view?usp=sharing
 
 The recording shows one group plan on the deployment, from the request to Save.
 
