@@ -5,29 +5,29 @@ requests /home/hvk/Documents/ai-travel-planner/travel-eval/dev-set/requests.json
 
 Plans
   request      stops calls  seconds violations  cost per person, from the data
-  d01              2     7      7.4          0  me 60,000
-  d02              2     8      7.7          0  me 107,000
-  d03              3     9      7.9          0  m1 165,000, m2 165,000, m3 165,000
-  d04              4    11     16.7          0  m1 80,000, m2 80,000, m3 80,000, m4 80,000
-  d05              2     7        6          0  me 400,000
-  d06              2     7        8          0  m1 24,000, m2 24,000
-  d07              3     8      8.4          0  me 15,000
-  d08              3    11     10.4          0  m1 35,000, m2 35,000, m3 35,000, m4 35,000, m5 35,000
-  d09              3    12      9.7          0  me 74,000
-  d10              4    12     12.3          0  me 0
-  d11              2     7      8.5          0  m1 316,320, m2 316,320
-  d12              3     8      6.4          0  me 0
+  d01              3     9       10          0  me 60,000
+  d02              3    12      7.3          0  me 96,000
+  d03              3    10      9.2          0  m1 185,000, m2 185,000, m3 185,000
+  d04              2    12     14.7          0  m1 290,000, m2 290,000, m3 290,000, m4 290,000
+  d05              2     7        8          0  me 410,000
+  d06              2     8     11.9          0  m1 28,000, m2 33,000
+  d07              2    12     11.1          0  me 5,000
+  d08              3    11     11.3          0  m1 5,000, m2 5,000, m3 5,000, m4 5,000, m5 5,000
+  d09              2    11      8.9          0  me 24,000
+  d10              3    12     10.1          0  me 60,000
+  d11              2     7      7.8          0  m1 188,000, m2 195,000
+  d12              2     6     15.9          0  me 0
 
 Violations (0)
 
-Tool calls with the wrong structure (0 of 107)
+Tool calls with the wrong structure (0 of 117)
 
 The bar
   plans over a cap or the group total  0                  ok    (target = 0)
   plans with any violation             0                  ok    (target = 0)
-  tool calls with correct structure    100.0% (107/107)   ok    (target >= 80.0%)
-  time for one plan, p90               12.3 s             ok    (target < 60 s)
-  slowest plan                         16.7 s             ok    (target <= 90 s)
+  tool calls with correct structure    100.0% (117/117)   ok    (target >= 80.0%)
+  time for one plan, p90               14.7 s             ok    (target < 60 s)
+  slowest plan                         15.9 s             ok    (target <= 90 s)
   most tool calls in a plan            12                 ok    (target <= 12)
 
 Not scored here
