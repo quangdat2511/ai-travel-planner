@@ -102,9 +102,11 @@ Vitest, gitleaks and the six required checks on main) checked every pull request
   building the trips API with two-step confirmation, private draft editing, and validation on Save
   (PR #30). He also built the account, profile, place search, place detail, and group screens
   (PR #31), followed by the place confirmation, schedule editing, and Save screens (PR #32).
-- Ho Van Khai: TODO, Khai names the tool. Parts: the model client, the fake client and the daily
-  quota (PR #33), the seven tools (PR #34), the agent loop and its three limits (PR #35), the eval
-  command and the committed runs (PR #36), and headless mode in the Docker image (PR #38).
+- Ho Van Khai used Antigravity (Gemini) and OpenCode CLI for his PA#3 work. Parts: the model
+  client, the fake client and the daily quota (PR #33), the seven tools (PR #34), the agent loop
+  and its three limits (PR #35), the eval command and the committed runs (PR #36), headless mode in
+  the Docker image (PR #38), and the OpenRouter migration, `httpOnly` cookie session persistence, and
+  eval/schedule-builder fixes (PR #44, PR #45).
 
 ## Decisions
 
@@ -163,13 +165,14 @@ Vitest, gitleaks and the six required checks on main) checked every pull request
   plan (~2,898 plans/month under US\$10). `InMemoryDailyPlanLimiter` (`PLAN_DAILY_LIMIT=20` per
   account per city day UTC+7) enforces `429 rate-limited` on `POST /v1/trips/:tripId/plans` (not on
   `Idempotency-Key` replays).
-- D11. Model of the deploy (#18, 12 Dec 2026): `gemini-3.5-flash-lite` on the free tier of the
-  Gemini API, through its OpenAI-compatible endpoint, at US\$0.0000 for each plan. D10 no longer
-  holds on the deploy, for four reasons. The OpenCode account reached its free limit
-  (`FreeUsageLimitError`, HTTP 429). `gpt-4o-mini` is no longer on the model list of OpenCode Zen.
-  Headless mode with the OpenCode CLI (PR #38) used more than 512 MB, and Render stopped the free
-  instance twice. A second key with a `:free` model allowed only 60 requests each day. With Gemini,
-  the deploy passed the steps of criteria 3 and 4 (comments on #18).
+- D11. Model of the deploy (#18, 12 Dec 2026): Earlier deploy used `gemini-3.5-flash-lite` on the
+  free tier of the Gemini API after OpenCode Zen hit `FreeUsageLimitError` (HTTP 429) and headless
+  mode (PR #38) exceeded Render's 512 MB limit.
+- D12. Migration to OpenRouter & session persistence (14 Dec 2026, PR #44): Renamed `OPENCODE_*`
+  environment variables to `OPENROUTER_*`, configured `deepseek/deepseek-v4.1-flash-1017` on
+  OpenRouter with provider `relace/fp4` and `reasoning.effort = low` (\$0.08/\$0.10 per 1M
+  input/output tokens), and added `httpOnly` `atp_session` cookie transport so browser refreshes
+  preserve signed-in sessions.
 
 ## Changed
 
