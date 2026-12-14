@@ -60,6 +60,9 @@ export function PlanScheduleView({
   const isSaved = plan.status === 'saved';
   const isDirty = plan.schedule !== null && draftSchedule !== plan.schedule;
   const totalStops = draftSchedule.days.reduce((sum, day) => sum + day.stops.length, 0);
+  const hasAnyInvalidTime = draftSchedule.days.some((day) =>
+    day.stops.some((stop) => stop.arrive === '' || stop.leave === '' || stop.arrive >= stop.leave),
+  );
   const errorRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (validationError !== null && validationError !== undefined) errorRef.current?.focus();
@@ -337,6 +340,7 @@ export function PlanScheduleView({
                               <span>Giờ đến</span>
                               <input
                                 type="time"
+                                max={stop.leave || undefined}
                                 aria-label={`Giờ đến ${place?.name ?? stop.placeId} #${String(stopIndex + 1)}`}
                                 value={stop.arrive}
                                 onChange={(e) => {
@@ -348,6 +352,7 @@ export function PlanScheduleView({
                               <span>Giờ đi</span>
                               <input
                                 type="time"
+                                min={stop.arrive || undefined}
                                 aria-label={`Giờ đi ${place?.name ?? stop.placeId} #${String(stopIndex + 1)}`}
                                 value={stop.leave}
                                 onChange={(e) => {
@@ -358,6 +363,12 @@ export function PlanScheduleView({
                           </>
                         )}
                       </div>
+                      {!isSaved &&
+                        (stop.arrive === '' || stop.leave === '' || stop.arrive >= stop.leave) && (
+                          <p className="field-error" role="alert">
+                            Giờ đến phải nhỏ hơn giờ đi.
+                          </p>
+                        )}
 
                       <div className="stop-items-section">
                         <p className="stop-items-title">Món đã chọn:</p>
@@ -452,7 +463,7 @@ export function PlanScheduleView({
           <button
             type="button"
             className="btn-secondary"
-            disabled={savingDraft || savingFinal}
+            disabled={savingDraft || savingFinal || hasAnyInvalidTime}
             onClick={() => {
               onUpdateDraft(draftSchedule);
             }}
@@ -462,7 +473,7 @@ export function PlanScheduleView({
           <button
             type="button"
             className="btn-primary"
-            disabled={savingDraft || savingFinal}
+            disabled={savingDraft || savingFinal || hasAnyInvalidTime}
             onClick={() => {
               onSave(draftSchedule);
             }}
