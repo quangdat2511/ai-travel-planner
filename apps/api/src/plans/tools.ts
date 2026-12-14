@@ -110,9 +110,19 @@ const idSchema = z
 
 const getMenuInputSchema = z
   .object({
-    placeId: idSchema,
+    placeId: idSchema.optional(),
+    placeIds: z.array(idSchema).min(1).max(12).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((val, ctx) => {
+    if (val.placeId === undefined && val.placeIds === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['placeId'],
+        message: 'Provide placeId or placeIds.',
+      });
+    }
+  });
 
 const getTravelTimeInputSchema = z
   .object({
@@ -457,65 +467,91 @@ const searchPlacesSpec = makeTool({
   },
 });
 
+function readPlaceMenu(
+  placeId: string,
+  deps: ToolDeps,
+): ToolResult<{
+  placeId: string;
+  placeName: string;
+  ticketPriceVnd: number;
+  items: { itemId: string; name: string; kind: string; priceVnd: number }[];
+}> {
+  const place = deps.catalog.place(placeId);
+  if (place === undefined) {
+    return {
+      ok: false,
+      error: {
+        code: 'not_found',
+        message: `Place ${placeId} does not exist.`,
+      },
+    };
+  }
+  if (placeStatus(place) !== 'checked') {
+    return {
+      ok: false,
+      error: {
+        code: 'unavailable',
+        message: `Place ${placeId} does not have complete hours and menu.`,
+      },
+    };
+  }
+  const items = deps
+    .menuOf(place.id)
+    .slice(0, MAX_MENU_ITEMS)
+    .map((item) => ({
+      itemId: item.itemId,
+      name: item.name,
+      kind: item.kind,
+      priceVnd: item.priceVnd,
+    }));
+  return {
+    ok: true,
+    data: {
+      placeId: place.id,
+      placeName: place.name,
+      ticketPriceVnd: place.ticketPriceVnd,
+      items,
+    },
+  };
+}
+
 const getMenuSpec = makeTool({
   definition: {
     name: 'get_menu',
-    description: 'Get up to 8 menu items or tickets with integer VND prices for a verified place.',
+    description:
+      'Get up to 8 menu items or tickets with integer VND prices for one placeId or a batch of placeIds.',
     parameters: {
       type: 'object',
       properties: {
         placeId: { type: 'string', pattern: '^[a-z0-9-]{1,64}$' },
+        placeIds: {
+          type: 'array',
+          items: { type: 'string', pattern: '^[a-z0-9-]{1,64}$' },
+          minItems: 1,
+          maxItems: 12,
+        },
       },
-      required: ['placeId'],
       additionalProperties: false,
     },
   },
   schema: getMenuInputSchema,
   run: (args, _context, deps) => {
-    const place = deps.catalog.place(args.placeId);
-    if (place === undefined) {
-      return Promise.resolve({
-        ok: false,
-        error: {
-          code: 'not_found',
-          message: `Place ${args.placeId} does not exist.`,
-        },
-      });
+    if (args.placeIds !== undefined && args.placeId === undefined) {
+      const menus = [];
+      for (const id of args.placeIds) {
+        const res = readPlaceMenu(id, deps);
+        if (!res.ok) return Promise.resolve(res);
+        menus.push(res.data);
+      }
+      return Promise.resolve({ ok: true, data: { menus } });
     }
-    if (placeStatus(place) !== 'checked') {
-      return Promise.resolve({
-        ok: false,
-        error: {
-          code: 'unavailable',
-          message: `Place ${args.placeId} does not have complete hours and menu.`,
-        },
-      });
-    }
-
-    const items = deps
-      .menuOf(place.id)
-      .slice(0, MAX_MENU_ITEMS)
-      .map((item) => ({
-        itemId: item.itemId,
-        name: item.name,
-        kind: item.kind,
-        priceVnd: item.priceVnd,
-      }));
-
-    return Promise.resolve({
-      ok: true,
-      data: {
-        placeId: place.id,
-        placeName: place.name,
-        ticketPriceVnd: place.ticketPriceVnd,
-        items,
-      },
-    });
+    return Promise.resolve(readPlaceMenu(args.placeId ?? args.placeIds?.[0] ?? '', deps));
   },
   summarize: (result) => {
     if (!result.ok) return `error: ${result.error.code}`;
-    const data = result.data as { placeId: string; items: unknown[] };
-    return `${data.placeId}: ${data.items.length} menu items`;
+    const data = result.data as { placeId?: string; items?: unknown[]; menus?: unknown[] };
+    if (Array.isArray(data.menus)) return `menus for ${data.menus.length} places`;
+    return `${data.placeId ?? 'place'}: ${data.items?.length ?? 0} menu items`;
   },
 });
 
