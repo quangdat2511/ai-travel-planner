@@ -325,8 +325,10 @@ export class ModelPlanAgent implements PlanAgent {
           role: 'system',
           content: [
             'You are a travel schedule builder for Ho Chi Minh City.',
-            'Build a valid schedule JSON with days, stops (placeId, arrive HH:MM, leave HH:MM, items: [{memberId, itemId}]).',
-            'Include ALL pinnedPlaceIds and NEVER include any removedPlaceIds.',
+            'spending, keptPlaceIds, pinnedPlaceIds, and removedPlaceIds are ALREADY in the user JSON — do NOT call get_profile or search_places.',
+            'Batch get_menu and get_travel_time in parallel (call get_weather only if hasForecast is true). Aim for <= 9 tool calls total.',
+            'Build a valid schedule JSON with days (every date from startDate to endDate needs >= 1 stop), stops (placeId, arrive HH:MM, leave HH:MM with arrive < leave, items: [{memberId, itemId}]).',
+            'Every stop must be inside an openingHours interval, consecutive stops must have gap >= motorbike travel time, include ALL pinnedPlaceIds, and NEVER include any removedPlaceIds.',
             'Use compute_cost and validate_plan tools to verify rules V1-V5 and spending limits.',
             'Return JSON ONLY: {"schedule":{"days":[...]}}.',
           ].join(' '),
@@ -381,6 +383,53 @@ export class ModelPlanAgent implements PlanAgent {
       if (turn.kind === 'limit') {
         state.limitReached = turn.reason;
         warnings.push(limitWarning(turn.reason));
+        if (
+          turn.reason === 'tool_calls' &&
+          (bestSchedule === null || !bestSatisfiesPinRemove || bestViolationCount > 0) &&
+          this.now().getTime() < state.deadlineMs
+        ) {
+          try {
+            const finalResp = await this.modelClient.generate({
+              messages: [
+                ...state.messages,
+                {
+                  role: 'user',
+                  content:
+                    'Tool call limit reached. Using ONLY the tool results already in this conversation, output your best valid schedule JSON ONLY: {"schedule":{"days":[...]}}.',
+                },
+              ],
+              timeoutMs: Math.max(1, state.deadlineMs - this.now().getTime()),
+            });
+            state.usage = addTokenUsage(state.usage, finalResp.usage);
+            const extracted = extractScheduleCandidate(finalResp.content);
+            if (extracted.ok) {
+              const pinRemoveErrors = checkPinRemoveInvariants(
+                extracted.plan,
+                input.pinnedPlaceIds,
+                input.removedPlaceIds,
+              );
+              const validation = validatePlan(extracted.plan, {
+                catalog: input.catalog,
+                spending: input.spending,
+                forecast: input.forecast,
+              });
+              computeCost(extracted.plan, input.catalog, input.spending);
+              const satisfiesPinRemove = pinRemoveErrors.length === 0;
+              const isBetter =
+                bestSchedule === null ||
+                (satisfiesPinRemove && !bestSatisfiesPinRemove) ||
+                (satisfiesPinRemove === bestSatisfiesPinRemove &&
+                  validation.violations.length < bestViolationCount);
+              if (isBetter) {
+                bestSchedule = extracted.plan;
+                bestViolationCount = validation.violations.length;
+                bestSatisfiesPinRemove = satisfiesPinRemove;
+              }
+            }
+          } catch {
+            // Keep bestSchedule / fallback if finalization fails.
+          }
+        }
         break;
       }
 
@@ -661,26 +710,87 @@ export class FakePlanAgent implements PlanAgent {
     const pinned = input.pinnedPlaceIds.filter((id) => !removed.has(id));
     const pinnedSet = new Set(pinned);
     const others = input.keptPlaceIds.filter((id) => !removed.has(id) && !pinnedSet.has(id));
-    const orderedIds = [...pinned, ...others].slice(0, SLOT_HOURS.length);
+    const orderedIds = [...pinned, ...others];
 
-    const date = input.trip.startDate;
-    const weekday = weekdayOfDayNumber(dayNumberOf(date));
-    const stops: PlanStop[] = [];
+    const dates = enumerateTripDates(input.trip.startDate, input.trip.endDate);
+    const dayStops = new Map<string, PlanStop[]>(dates.map((d) => [d, []]));
+    const daySlotCursor = new Map<string, number>(dates.map((d) => [d, 0]));
+    const placedIds = new Set<string>();
 
-    orderedIds.forEach((placeId, index) => {
-      const place = input.catalog.place(placeId);
-      const slot = pickSlotForPlace(place, weekday, index);
-      stops.push({
-        placeId,
-        arrive: slot.arrive,
-        leave: slot.leave,
-        items: [],
+    // Pass 1: Ensure every day gets at least 1 valid stop (prioritizing pinned places).
+    for (const date of dates) {
+      const weekday = weekdayOfDayNumber(dayNumberOf(date));
+      const candidate = orderedIds.find((id) => {
+        if (placedIds.has(id)) return false;
+        return (
+          pickNextSlotForPlace(input.catalog, input.catalog.place(id), weekday, 0, null) !== null
+        );
       });
-    });
+      if (candidate !== undefined) {
+        const slot = pickNextSlotForPlace(
+          input.catalog,
+          input.catalog.place(candidate),
+          weekday,
+          0,
+          null,
+        );
+        if (slot !== null) {
+          dayStops.get(date)?.push({
+            placeId: candidate,
+            arrive: slot.arrive,
+            leave: slot.leave,
+            items: [],
+          });
+          daySlotCursor.set(date, slot.nextIndex);
+          placedIds.add(candidate);
+        }
+      }
+    }
+
+    // Pass 2: Place any remaining pinned places, then optional stops across days without V2/V3 conflicts.
+    for (const placeId of orderedIds) {
+      if (placedIds.has(placeId)) continue;
+      const isPinned = pinnedSet.has(placeId);
+      let placed = false;
+      for (const date of dates) {
+        const stops = dayStops.get(date);
+        if (stops === undefined) continue;
+        if (!isPinned && stops.length >= 2) continue;
+        const weekday = weekdayOfDayNumber(dayNumberOf(date));
+        const startIndex = daySlotCursor.get(date) ?? 0;
+        const prevStop = stops.at(-1) ?? null;
+        const slot = pickNextSlotForPlace(
+          input.catalog,
+          input.catalog.place(placeId),
+          weekday,
+          startIndex,
+          prevStop,
+        );
+        if (slot !== null) {
+          stops.push({ placeId, arrive: slot.arrive, leave: slot.leave, items: [] });
+          daySlotCursor.set(date, slot.nextIndex);
+          placedIds.add(placeId);
+          placed = true;
+          break;
+        }
+      }
+      if (!placed && isPinned) {
+        const firstDate = dates[0] ?? input.trip.startDate;
+        const weekday = weekdayOfDayNumber(dayNumberOf(firstDate));
+        const fallbackSlot = pickSlotForPlace(input.catalog.place(placeId), weekday, 0);
+        dayStops.get(firstDate)?.push({
+          placeId,
+          arrive: fallbackSlot.arrive,
+          leave: fallbackSlot.leave,
+          items: [],
+        });
+        placedIds.add(placeId);
+      }
+    }
 
     return Promise.resolve({
       schedule: {
-        days: [{ date, stops }],
+        days: dates.map((date) => ({ date, stops: dayStops.get(date) ?? [] })),
       },
       warnings: [],
     });
@@ -689,10 +799,55 @@ export class FakePlanAgent implements PlanAgent {
 
 const SLOT_HOURS: readonly { arrive: string; leave: string }[] = [
   { arrive: '09:00', leave: '10:00' },
-  { arrive: '11:00', leave: '12:00' },
-  { arrive: '14:30', leave: '15:30' },
+  { arrive: '10:30', leave: '11:30' },
+  { arrive: '14:00', leave: '15:00' },
+  { arrive: '15:30', leave: '16:30' },
   { arrive: '18:00', leave: '19:00' },
 ];
+
+function toMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map(Number);
+  return (h ?? 0) * 60 + (m ?? 0);
+}
+
+function enumerateTripDates(startDate: string, endDate: string): string[] {
+  const startDay = dayNumberOf(startDate);
+  const endDay = dayNumberOf(endDate);
+  const dates: string[] = [];
+  const startMs = Date.parse(`${startDate}T00:00:00+07:00`);
+  const count = Math.max(1, endDay - startDay + 1);
+  for (let i = 0; i < count; i += 1) {
+    const d = new Date(startMs + i * 86_400_000);
+    dates.push(d.toISOString().slice(0, 10));
+  }
+  return dates;
+}
+
+function pickNextSlotForPlace(
+  catalog: PlanCatalog,
+  place: PlaceRecord | undefined,
+  weekday: Weekday,
+  startIndex: number,
+  prevStop: PlanStop | null,
+): { arrive: string; leave: string; nextIndex: number } | null {
+  if (place?.openingHours == null) return null;
+  const intervals = place.openingHours[weekday];
+  if (intervals.length === 0) return null;
+  const minArriveMin =
+    prevStop === null
+      ? 0
+      : toMinutes(prevStop.leave) + (catalog.travelTime(prevStop.placeId, place.id)?.minutes ?? 30);
+
+  for (let i = startIndex; i < SLOT_HOURS.length; i += 1) {
+    const slot = SLOT_HOURS[i];
+    if (slot === undefined) continue;
+    if (toMinutes(slot.arrive) < minArriveMin) continue;
+    if (intervals.some((iv) => slot.arrive >= iv.open && slot.leave <= iv.close)) {
+      return { arrive: slot.arrive, leave: slot.leave, nextIndex: i + 1 };
+    }
+  }
+  return null;
+}
 
 function pickSlotForPlace(
   place: PlaceRecord | undefined,

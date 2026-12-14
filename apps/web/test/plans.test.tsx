@@ -411,4 +411,40 @@ describe('Issue #16 PlansPage', () => {
     expect(screen.getByText(/Ngày 1, Điểm dừng #2/)).toBeInTheDocument();
     expect(screen.getByText(/outside opening hours/)).toBeInTheDocument();
   });
+
+  it('shows inline error and disables Save when arrive time is not before leave time', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url =
+          typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url === '/v1/groups')
+          return Promise.resolve(jsonResponse({ items: [GROUP_SAIGON] }, 200));
+        if (url === '/v1/groups/g-1/trips')
+          return Promise.resolve(jsonResponse({ items: [TRIP_1] }, 200));
+        if (url === '/v1/trips/t-1/plans')
+          return Promise.resolve(jsonResponse({ items: [PLAN_DRAFT] }, 200));
+        if (url.startsWith('/v1/places/')) {
+          const placeId = decodeURIComponent(url.slice('/v1/places/'.length));
+          return Promise.resolve(
+            jsonResponse(makePlaceDetail(placeId, `Bảo tàng ${placeId}`), 200),
+          );
+        }
+        return Promise.resolve(jsonResponse({}, 500));
+      }),
+    );
+
+    renderPlansPage();
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+    });
+
+    const arriveInput = screen.getByLabelText(/Giờ đến .* #1/);
+    fireEvent.change(arriveInput, { target: { value: '12:00' } });
+
+    expect(screen.getByText('Giờ đến phải nhỏ hơn giờ đi.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Cập nhật bản nháp' })).toBeDisabled();
+  });
 });
