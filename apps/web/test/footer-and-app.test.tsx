@@ -112,4 +112,38 @@ describe('App and AuthProvider', () => {
       expect(screen.getByText('Chưa đăng nhập')).toBeInTheDocument();
     });
   });
+
+  it('restores the session from /v1/me on initial mount when the session hint cookie is set', async () => {
+    const account: AuthSession = {
+      id: 'u-an',
+      email: 'an@example.com',
+      displayName: 'An',
+      role: 'traveler',
+      interests: ['history'],
+      createdAt: '2026-12-05T14:00:00+07:00',
+    };
+    document.cookie = 'atp_logged_in=1; path=/';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify(account), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    );
+
+    render(
+      <AuthProvider>
+        <Layout>
+          <div>Home</div>
+        </Layout>
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Đã đăng nhập (traveler)')).toBeInTheDocument();
+    });
+    document.cookie = 'atp_logged_in=; Max-Age=0; path=/';
+  });
 });

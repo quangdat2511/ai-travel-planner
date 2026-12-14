@@ -17,7 +17,13 @@ import { cityInstant } from '../http/time.js';
 import { type Interest, INTERESTS } from '../places/catalog.js';
 import type { Account, AccountRepository } from './accounts.js';
 import type { PasswordHasher } from './passwords.js';
-import { newSessionToken, SESSION_LIFETIME_MS, type SessionStore } from './sessions.js';
+import {
+  newSessionToken,
+  SESSION_COOKIE_NAME,
+  SESSION_HINT_COOKIE_NAME,
+  SESSION_LIFETIME_MS,
+  type SessionStore,
+} from './sessions.js';
 
 // docs/contract/auth.md: /v1/auth/sign-up, /v1/auth/sign-in, /v1/auth/sign-out, /v1/me and
 // /v1/me/interests.
@@ -108,7 +114,7 @@ async function signUp(deps: AuthRouteDeps, req: Request, res: Response): Promise
     sendProblem(res, 'email-taken', 'Another account uses this email. Sign in instead.');
     return;
   }
-  await startSession(deps, res, created, now, 201);
+  await startSession(deps, req, res, created, now, 201);
 }
 
 async function signIn(
@@ -137,13 +143,14 @@ async function signIn(
     sendProblem(res, 'invalid-credentials', 'The email or the password is wrong.');
     return;
   }
-  await startSession(deps, res, found.account, deps.now(), 200);
+  await startSession(deps, req, res, found.account, deps.now(), 200);
 }
 
 async function signOut(deps: AuthRouteDeps, req: Request, res: Response): Promise<void> {
   const caller = await requireCaller(req, res, deps.sessions, deps.now());
   if (caller === null) return;
   await deps.sessions.delete(caller.token);
+  clearSessionCookies(req, res);
   res.status(204).end();
 }
 
@@ -152,6 +159,7 @@ async function getMe(deps: AuthRouteDeps, req: Request, res: Response): Promise<
   if (caller === null) return;
   const account = await deps.accounts.findById(caller.session.userId);
   if (account === null) {
+    clearSessionCookies(req, res);
     sendProblem(res, 'unauthenticated', 'The account of this session no longer exists.');
     return;
   }
@@ -183,8 +191,15 @@ async function putInterests(deps: AuthRouteDeps, req: Request, res: Response): P
   res.json(accountView(account));
 }
 
+function clearSessionCookies(req: Request, res: Response): void {
+  const base = { sameSite: 'lax' as const, path: '/', secure: req.secure };
+  res.clearCookie(SESSION_COOKIE_NAME, { ...base, httpOnly: true });
+  res.clearCookie(SESSION_HINT_COOKIE_NAME, { ...base, httpOnly: false });
+}
+
 async function startSession(
   deps: AuthRouteDeps,
+  req: Request,
   res: Response,
   account: Account,
   now: Date,
@@ -193,6 +208,14 @@ async function startSession(
   const token = newSessionToken();
   const expiresAt = new Date(now.getTime() + SESSION_LIFETIME_MS);
   await deps.sessions.create(token, { userId: account.id, role: account.role, expiresAt });
+  const base = {
+    sameSite: 'lax' as const,
+    path: '/',
+    maxAge: SESSION_LIFETIME_MS,
+    secure: req.secure,
+  };
+  res.cookie(SESSION_COOKIE_NAME, token, { ...base, httpOnly: true });
+  res.cookie(SESSION_HINT_COOKIE_NAME, '1', { ...base, httpOnly: false });
   res
     .status(status)
     .json({ token, expiresAt: cityInstant(expiresAt), account: accountView(account) });
