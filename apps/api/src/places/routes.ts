@@ -63,7 +63,12 @@ export function placesRouter(deps: PlacesRouteDeps): Router {
 
 async function getPlaceDetail(deps: PlacesRouteDeps, req: Request, res: Response): Promise<void> {
   const now = deps.now().getTime();
-  const result = await authenticate(req.get('Authorization'), deps.sessions, now);
+  const result = await authenticate(
+    req.get('Authorization'),
+    deps.sessions,
+    now,
+    req.get('Cookie'),
+  );
   const caller = result === null || result === 'invalid' ? result : result.session;
   if (caller === 'invalid') {
     sendProblem(res, 'unauthenticated', 'The session token is not valid, or it has expired.');
@@ -106,7 +111,12 @@ async function listPlaces(deps: PlacesRouteDeps, req: Request, res: Response): P
   const now = deps.now().getTime();
 
   // Step 2: a token that is present must be valid.
-  const result = await authenticate(req.get('Authorization'), deps.sessions, now);
+  const result = await authenticate(
+    req.get('Authorization'),
+    deps.sessions,
+    now,
+    req.get('Cookie'),
+  );
   const caller = result === null || result === 'invalid' ? result : result.session;
   if (caller === 'invalid') {
     sendProblem(res, 'unauthenticated', 'The session token is not valid, or it has expired.');

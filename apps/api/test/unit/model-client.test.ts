@@ -331,26 +331,26 @@ describe('createModelClient and pricing', () => {
   it('selects client by mode and key presence', () => {
     expect(
       createModelClient({
-        OPENCODE_API_KEY: undefined,
-        OPENCODE_BASE_URL: 'https://opencode.ai/zen/v1',
-        OPENCODE_MODEL: 'opencode/big-pickle',
-        OPENCODE_MODE: 'api',
+        OPENROUTER_API_KEY: undefined,
+        OPENROUTER_BASE_URL: 'https://openrouter.ai/api/v1',
+        OPENROUTER_MODEL: 'deepseek/deepseek-v4.1-flash-1017',
+        OPENROUTER_MODE: 'api',
       }),
     ).toBeNull();
 
     const apiClient = createModelClient({
-      OPENCODE_API_KEY: 'test-key',
-      OPENCODE_BASE_URL: 'https://opencode.ai/zen/v1',
-      OPENCODE_MODEL: 'gpt-4o-mini',
-      OPENCODE_MODE: 'api',
+      OPENROUTER_API_KEY: 'test-key',
+      OPENROUTER_BASE_URL: 'https://openrouter.ai/api/v1',
+      OPENROUTER_MODEL: 'gpt-4o-mini',
+      OPENROUTER_MODE: 'api',
     });
     expect(apiClient).toBeInstanceOf(OpenCodeModelClient);
 
     const headlessClient = createModelClient({
-      OPENCODE_API_KEY: undefined,
-      OPENCODE_BASE_URL: 'https://opencode.ai/zen/v1',
-      OPENCODE_MODEL: 'opencode/big-pickle',
-      OPENCODE_MODE: 'headless',
+      OPENROUTER_API_KEY: undefined,
+      OPENROUTER_BASE_URL: 'https://openrouter.ai/api/v1',
+      OPENROUTER_MODEL: 'opencode/big-pickle',
+      OPENROUTER_MODE: 'headless',
     });
     expect(headlessClient).toBeInstanceOf(OpenCodeHeadlessModelClient);
   });
@@ -376,5 +376,42 @@ describe('createModelClient and pricing', () => {
       paidPricing ?? { inputPerMillionUsd: 0, outputPerMillionUsd: 0 },
     );
     expect(cost).toBeCloseTo(0.00345, 8);
+
+    const openRouterPricing = pricingForModel('deepseek/deepseek-v4.1-flash-1017');
+    expect(openRouterPricing).toEqual({ inputPerMillionUsd: 0.08, outputPerMillionUsd: 0.1 });
+  });
+
+  it('sends OpenRouter provider routing and reasoning effort when configured', async () => {
+    let capturedBody: Record<string, unknown> | undefined;
+    let capturedUrl: string | undefined;
+    const fetchImpl: FetchLike = (url, init) => {
+      capturedUrl = url;
+      capturedBody = JSON.parse(init.body) as Record<string, unknown>;
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () =>
+          Promise.resolve({
+            model: 'deepseek/deepseek-v4.1-flash-1017',
+            choices: [{ finish_reason: 'stop', message: { content: 'ok' } }],
+            usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+          }),
+      });
+    };
+
+    const client = new OpenCodeModelClient({
+      apiKey: 'test-key',
+      baseUrl: 'https://openrouter.ai/api/v1',
+      model: 'deepseek/deepseek-v4.1-flash-1017',
+      provider: 'relace/fp4',
+      reasoningEffort: 'low',
+      fetchImpl,
+    });
+
+    await client.generate({ messages: [{ role: 'user', content: 'hi' }] });
+
+    expect(capturedUrl).toBe('https://openrouter.ai/api/v1/chat/completions');
+    expect(capturedBody?.provider).toEqual({ order: ['relace/fp4'], allow_fallbacks: false });
+    expect(capturedBody?.reasoning).toEqual({ effort: 'low' });
   });
 });

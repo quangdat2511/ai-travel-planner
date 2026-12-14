@@ -12,11 +12,16 @@ export const envSchema = z.object({
     .string()
     .regex(/^postgres(ql)?:\/\/\S+$/, 'must be a postgres:// or postgresql:// URL')
     .optional(),
-  // OpenCode Zen API key (server-side only, never exposed to browser).
-  OPENCODE_API_KEY: z.string().min(1).optional(),
-  OPENCODE_MODE: z.enum(['api', 'headless']).default('api'),
-  OPENCODE_BASE_URL: z.url().default('https://opencode.ai/zen/v1'),
-  OPENCODE_MODEL: z.string().min(1).default('big-pickle'),
+  // OpenRouter API key (server-side only, never exposed to browser).
+  OPENROUTER_API_KEY: z.string().min(1).optional(),
+  OPENROUTER_MODE: z.enum(['api', 'headless']).default('api'),
+  OPENROUTER_BASE_URL: z.url().default('https://openrouter.ai/api/v1'),
+  OPENROUTER_MODEL: z.string().min(1).default('deepseek/deepseek-v4.1-flash-1017'),
+  // Optional OpenRouter routing and reasoning settings.
+  OPENROUTER_PROVIDER: z.string().min(1).optional(),
+  OPENROUTER_REASONING_EFFORT: z
+    .enum(['none', 'minimal', 'low', 'medium', 'high', 'xhigh'])
+    .optional(),
   // Daily per-account quota for starting new plans to protect the model key.
   PLAN_DAILY_LIMIT: z.coerce.number().int().min(1).default(20),
 });
@@ -30,10 +35,12 @@ export type MigrateConfig = z.infer<typeof migrateSchema>;
 
 // npm run eval:agent needs only the model settings, not CURSOR_SECRET or DATABASE_URL.
 const evalSchema = z.object({
-  OPENCODE_API_KEY: envSchema.shape.OPENCODE_API_KEY,
-  OPENCODE_MODE: envSchema.shape.OPENCODE_MODE,
-  OPENCODE_BASE_URL: envSchema.shape.OPENCODE_BASE_URL,
-  OPENCODE_MODEL: envSchema.shape.OPENCODE_MODEL,
+  OPENROUTER_API_KEY: envSchema.shape.OPENROUTER_API_KEY,
+  OPENROUTER_MODE: envSchema.shape.OPENROUTER_MODE,
+  OPENROUTER_BASE_URL: envSchema.shape.OPENROUTER_BASE_URL,
+  OPENROUTER_MODEL: envSchema.shape.OPENROUTER_MODEL,
+  OPENROUTER_PROVIDER: envSchema.shape.OPENROUTER_PROVIDER,
+  OPENROUTER_REASONING_EFFORT: envSchema.shape.OPENROUTER_REASONING_EFFORT,
 });
 
 export type EvalConfig = z.infer<typeof evalSchema>;

@@ -44,23 +44,23 @@ describe('published travel-eval files', () => {
 });
 
 describe('loadEvalConfig', () => {
-  it('loads OpenCode defaults without requiring CURSOR_SECRET', () => {
+  it('loads OpenRouter defaults without requiring CURSOR_SECRET', () => {
     const cfg = loadEvalConfig({});
     expect(cfg).toEqual({
-      OPENCODE_API_KEY: undefined,
-      OPENCODE_MODE: 'api',
-      OPENCODE_BASE_URL: 'https://opencode.ai/zen/v1',
-      OPENCODE_MODEL: 'big-pickle',
+      OPENROUTER_API_KEY: undefined,
+      OPENROUTER_MODE: 'api',
+      OPENROUTER_BASE_URL: 'https://openrouter.ai/api/v1',
+      OPENROUTER_MODEL: 'deepseek/deepseek-v4.1-flash-1017',
     });
   });
 
-  it('reads provided OpenCode settings', () => {
+  it('reads provided OpenRouter settings', () => {
     const cfg = loadEvalConfig({
-      OPENCODE_API_KEY: 'sk-eval',
-      OPENCODE_MODEL: 'gpt-4o-mini',
+      OPENROUTER_API_KEY: 'sk-eval',
+      OPENROUTER_MODEL: 'gpt-4o-mini',
     });
-    expect(cfg.OPENCODE_API_KEY).toBe('sk-eval');
-    expect(cfg.OPENCODE_MODEL).toBe('gpt-4o-mini');
+    expect(cfg.OPENROUTER_API_KEY).toBe('sk-eval');
+    expect(cfg.OPENROUTER_MODEL).toBe('gpt-4o-mini');
   });
 });
 
