@@ -13,6 +13,7 @@ change it in its own commit that says why, in the same pull request as the match
 | `POST /v1/auth/sign-out`        | ends the session of the token           |
 | `GET /v1/me`                    | returns the account of the caller       |
 | `PUT /v1/me/interests`          | replaces the interests of the caller    |
+| `PUT /v1/me/display-name`       | updates the display name of the caller  |
 | `POST /v1/auth/forgot-password` | requests a password reset email         |
 | `POST /v1/auth/reset-password`  | sets a new password using a reset token |
 | `POST /v1/auth/change-password` | changes the signed-in caller's password |
@@ -121,7 +122,7 @@ the SHA-256 of the token. A token is a secret: the client never puts it in a URL
 | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `email`       | required string. Spaces at the start and the end go, and letters become lowercase. Then it is an email address of 254 characters at most |
 | `password`    | required string of 8 to 128 characters. The server keeps it as it is, with its spaces                                                    |
-| `displayName` | required string. Spaces at the start and the end go. Then it has 1 to 60 characters                                                      |
+| `displayName` | required Unicode string without NUL characters. Spaces at the start and end go. It then has 1 to 60 Unicode code points                  |
 
 - `201` with a Session. The account is new, and the session is its first.
 - `400 validation`: a field breaks its rule, or the body has another field, such as `role`.
@@ -209,7 +210,22 @@ Requires a valid session. The body has two required strings, `currentPassword` a
 - `401 invalid-current-password` when verification fails or another request already changed the
   password after verification started.
 
-### 4.9 Other methods
+### 4.9 `PUT /v1/me/display-name`
+
+```json
+{ "displayName": "Nguyễn An" }
+```
+
+Requires a valid session. The body has one field, `displayName`, with the same rules as sign-up.
+Different accounts may use the same display name.
+
+- `200` with the updated Account. The server updates only its `displayName`. Existing sessions
+  remain valid, and account and group reads return the new name.
+- `400 validation` when the body or display name is invalid.
+- `401 unauthenticated` when the session is missing, invalid or expired. The server checks the
+  session before validating the body.
+
+### 4.10 Other methods
 
 A method that this file does not list gets `405 method-not-allowed`, with an `Allow` header. For
 example, `GET /v1/auth/sign-in` gets `Allow: POST`.
@@ -222,7 +238,8 @@ optional field in a response does not break a client (section 1 of `get-places.m
 
 ### 5.1 Changes
 
-| Date        | Change                       | Why                                           |
-| ----------- | ---------------------------- | --------------------------------------------- |
-| 5 Dec 2026  | first version (#10)          | accounts and sessions for PA#3                |
-| 14 Dec 2026 | password recovery and change | let users recover or update their credentials |
+| Date        | Change                       | Why                                               |
+| ----------- | ---------------------------- | ------------------------------------------------- |
+| 5 Dec 2026  | first version (#10)          | accounts and sessions for PA#3                    |
+| 14 Dec 2026 | password recovery and change | let users recover or update their credentials     |
+| 14 Dec 2026 | display name updates         | let users change the name visible to their groups |
