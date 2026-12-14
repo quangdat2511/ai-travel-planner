@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Weekday } from '../places/catalog.js';
 import type { PlaceRecord } from '../places/place.js';
 import type { PlaceRepository } from '../places/repository.js';
+import { foldText } from '../places/text.js';
 import type { PlanCatalog } from './catalog.js';
 import { computeCost } from './cost.js';
 import type { Forecast } from './forecast.js';
@@ -207,8 +208,10 @@ export class ModelPlanAgent implements PlanAgent {
           role: 'system',
           content: [
             'You are a travel planning assistant for Ho Chi Minh City.',
-            'Use only the provided tools (get_profile, search_places, get_menu) to inspect candidate places.',
-            'Score each candidate 0-10 against member interests and write a one-sentence reason grounded in tool data.',
+            'You have at most 12 tool calls total (aim for 2-4 calls so you stay fast and well within the 90s limit).',
+            'memberInterests are ALREADY in the user JSON — do NOT call get_profile unless you specifically need visited places.',
+            'Use search_places 1-2 times (e.g. limit: 12) with exact types (museum, landmark, religious_site, park_nature, entertainment, art_culture, shopping_mall, market, street_food, restaurant, cafe, nightlife) or interests. If a narrow filter (e.g. shopping_mall in quan-1) returns < 8 places, broaden without districts so you still reach 8-12 places.',
+            'Score each candidate 0-10 against member interests and prompt, and write a one-sentence reason grounded in tool data.',
             'Return JSON ONLY: {"places":[{"placeId":"...","score":8,"reason":"..."}],"dayFrame":"..."} with 8 to 12 places.',
           ].join(' '),
         },
@@ -256,6 +259,35 @@ export class ModelPlanAgent implements PlanAgent {
       if (turn.kind === 'limit') {
         state.limitReached = turn.reason;
         warnings.push(limitWarning(turn.reason));
+        if (
+          turn.reason === 'tool_calls' &&
+          (bestProposal === null || bestProposal.places.length < 8) &&
+          this.now().getTime() < state.deadlineMs
+        ) {
+          try {
+            const finalResp = await this.modelClient.generate({
+              messages: [
+                ...state.messages,
+                {
+                  role: 'user',
+                  content:
+                    'Tool call limit reached. Using ONLY the tool results already in this conversation, return JSON ONLY: {"places":[{"placeId":"...","score":8,"reason":"..."}],"dayFrame":"..."} with 8 to 12 places.',
+                },
+              ],
+              timeoutMs: Math.max(1, state.deadlineMs - this.now().getTime()),
+            });
+            state.usage = addTokenUsage(state.usage, finalResp.usage);
+            const recovered = this.parseProposeResponse(finalResp.content, input.catalog);
+            if (
+              recovered.ok &&
+              (bestProposal === null || recovered.output.places.length > bestProposal.places.length)
+            ) {
+              bestProposal = recovered.output;
+            }
+          } catch {
+            // Keep bestProposal / fallback if finalization fails.
+          }
+        }
         break;
       }
 
@@ -685,7 +717,11 @@ export class FakePlanAgent implements PlanAgent {
     const all = await this.places.list();
     const candidates = all.filter((p) => p.openingHours !== null && p.menuItemCount > 0);
     const interestSet = new Set(input.memberInterests);
+    const promptRules = extractPromptKeywordRules(input.prompt);
     const scored = [...candidates].sort((a, b) => {
+      const aPrompt = promptMatchScore(a, promptRules);
+      const bPrompt = promptMatchScore(b, promptRules);
+      if (aPrompt !== bPrompt) return bPrompt - aPrompt;
       const aMatch = a.interests.some((i) => interestSet.has(i)) ? 1 : 0;
       const bMatch = b.interests.some((i) => interestSet.has(i)) ? 1 : 0;
       if (aMatch !== bMatch) return bMatch - aMatch;
@@ -864,4 +900,92 @@ function pickSlotForPlace(
     }
   }
   return defaultSlot;
+}
+
+interface PromptKeywordRule {
+  types: readonly string[];
+  interests: readonly string[];
+}
+
+const KEYWORD_GROUPS: readonly {
+  patterns: readonly string[];
+  types: readonly string[];
+  interests: readonly string[];
+}[] = [
+  {
+    patterns: ['trung tam thuong mai', 'mall'],
+    types: ['shopping_mall'],
+    interests: ['shopping'],
+  },
+  {
+    patterns: ['mua sam', 'shopping'],
+    types: ['shopping_mall', 'market'],
+    interests: ['shopping'],
+  },
+  {
+    patterns: ['cho ', 'cho ben thanh', 'cho lon', 'market'],
+    types: ['market'],
+    interests: ['shopping', 'local_life'],
+  },
+  {
+    patterns: ['ca phe', 'cafe', 'coffee', 'tra'],
+    types: ['cafe'],
+    interests: ['cafe'],
+  },
+  {
+    patterns: ['bao tang', 'museum', 'lich su', 'di tich'],
+    types: ['museum', 'landmark'],
+    interests: ['history', 'culture'],
+  },
+  {
+    patterns: ['am thuc', 'nha hang', 'an uong', 'an vat', 'street food', 'food'],
+    types: ['restaurant', 'street_food'],
+    interests: ['food', 'street_food'],
+  },
+  {
+    patterns: ['cong vien', 'thien nhien', 'park', 'nature'],
+    types: ['park_nature'],
+    interests: ['nature'],
+  },
+  {
+    patterns: ['chua', 'nha tho', 'den', 'tam linh', 'religion'],
+    types: ['religious_site'],
+    interests: ['religion'],
+  },
+  {
+    patterns: ['bar', 've dem', 'nightlife'],
+    types: ['nightlife'],
+    interests: ['nightlife'],
+  },
+  {
+    patterns: ['nghe thuat', 'show', 'workshop', 'art'],
+    types: ['art_culture'],
+    interests: ['art'],
+  },
+  {
+    patterns: ['giai tri', 'vui choi', 'entertainment'],
+    types: ['entertainment'],
+    interests: ['entertainment'],
+  },
+];
+
+function extractPromptKeywordRules(prompt: string | null): PromptKeywordRule[] {
+  if (prompt === null || prompt.trim() === '') return [];
+  const folded = foldText(prompt);
+  const rules: PromptKeywordRule[] = [];
+  for (const group of KEYWORD_GROUPS) {
+    if (group.patterns.some((p) => folded.includes(p))) {
+      rules.push({ types: group.types, interests: group.interests });
+    }
+  }
+  return rules;
+}
+
+function promptMatchScore(place: PlaceRecord, rules: readonly PromptKeywordRule[]): number {
+  let score = 0;
+  for (const rule of rules) {
+    if (rule.types.includes(place.type)) score += 3;
+    if (place.interests.some((i) => rule.interests.includes(i))) score += 1;
+  }
+  return score;
 }
