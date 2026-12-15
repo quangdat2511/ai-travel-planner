@@ -21,3 +21,6 @@ apps/api/seed/*
 .claude/launch.json
 # Checkouts of other Claude Code sessions, for example a pull request under review.
 .claude/worktrees/
+
+# Passwords of the red-team runner (docs/red-team/README.md).
+docs/red-team/*.accounts.json
