@@ -119,7 +119,7 @@ async function main(): Promise<void> {
   });
 
   console.error(
-    `Done: ${summary.validPlans}/${summary.totalRequests} valid, ${summary.totalToolCalls} tool calls, ${summary.totalUsage.totalTokens} tokens`,
+    `Done: ${summary.validPlans}/${summary.totalRequests} valid, ${summary.totalToolCalls} tool calls, ${summary.totalUsage.totalTokens} tokens (${summary.totalUsage.inputTokens} in, ${summary.totalUsage.outputTokens} out)`,
   );
   console.error(`Wrote plans: ${args.plansPath}`);
   console.error(`Wrote tools: ${args.toolsPath}`);
