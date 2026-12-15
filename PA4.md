@@ -69,6 +69,10 @@ The second member still cannot see the draft after either refusal.
 [Dev eval report](runs/dev/report.txt) · [Team eval report](runs/team/report.txt) ·
 [Contract tests](apps/api/test/contract/plans.contract.test.ts)
 
+For a lowest-cap violation, the V4 response identifies the affected member by UUID and gives
+the amount, the cap, and the schedule field that failed. The member's name and email stay private.
+[Deployment baseline for the PA4 checks](https://github.com/quangdat2511/ai-travel-planner/issues/60#issuecomment-7726707177)
+
 **Where do we intervene?** At the place list, the creator can pin or remove places before the
 agent builds any schedule. At Save, the creator has the full itinerary and spending breakdown,
 including their own edits. The backend revalidates that schedule against the group's current caps
