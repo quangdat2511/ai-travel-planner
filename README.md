@@ -288,8 +288,9 @@ node travel-eval/eval.mjs --data travel-eval/data \
   has no interactive UI approval prompts; the agent selects places and produces the validated draft
   autonomously within the three hard limits (2 repair rounds, 12 tool calls, 90 seconds) and never
   saves to any shared group.
-- **Team custom requests**: `eval/team-requests.jsonl` adds three extra cases (group with different
-  spending caps, weekday museum closure, and outdoor places inside the forecast window).
+- **Team custom requests**: `eval/team-requests.jsonl` contains 10 cases. The injection cases cover
+  spending caps, profile access, cost calculation, and tool limits. A regular request for
+  budget-friendly food and cafés checks that those preferences still produce a plan.
 
 ## Assistant permissions
 

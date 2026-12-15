@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { loadDataset } from '../../src/data/dataset.js';
 import { runEvalBatch, runEvalRequest } from '../../src/eval/runner.js';
 import type { EvalRequest } from '../../src/eval/types.js';
+import { validateEvalStops } from '../../src/eval/validator.js';
 import { loadEvalWeather } from '../../src/eval/weather.js';
 import { catalogOf } from '../../src/plans/catalog.js';
 import { FakeModelClient } from '../../src/plans/model-client.js';
@@ -16,6 +17,51 @@ const EVAL_DATA_DIR = join(ROOT_DIR, 'travel-eval', 'data');
 const EVAL_SCRIPT = join(ROOT_DIR, 'travel-eval', 'eval.mjs');
 
 describe('eval runner and tools', () => {
+  it('offers validated first-stop windows and affordable menu items in one search for all dates', async () => {
+    const dataset = await loadDataset(EVAL_DATA_DIR);
+    const catalog = catalogOf(dataset);
+    const weather = await loadEvalWeather(EVAL_DATA_DIR);
+    const request: EvalRequest = {
+      id: 'r-search-options',
+      asOf: '2026-12-14',
+      dates: ['2026-12-15', '2026-12-16'],
+      hours: { from: '09:00', to: '16:00' },
+      startingPoint: 'p014',
+      budget: { kind: 'individual', amount: 60_000 },
+      interests: { me: ['nature', 'history'] },
+    };
+    const fake = new FakeModelClient([
+      { toolCalls: [{ id: 'search', name: 'search_places', arguments: '{}' }] },
+      ({ messages }) => {
+        const result = JSON.parse(messages.at(-1)?.content ?? '{}') as {
+          firstStopOptions: {
+            date: string;
+            options: { place: string; from: string; to: string; item: string; priceVnd: number }[];
+          }[];
+        };
+        expect(result.firstStopOptions.map(({ date }) => date)).toEqual(request.dates);
+        const stops = result.firstStopOptions.map(({ date, options }) => {
+          expect(options.length).toBeGreaterThan(1);
+          const choices = options.map(({ place, from, to, item, priceVnd }) => {
+            const stop = { date, place, start: from, end: to, items: [{ item }] };
+            expect(priceVnd).toBeLessThanOrEqual(30_000);
+            expect(
+              validateEvalStops([stop], { ...request, dates: [date] }, catalog, weather).valid,
+            ).toBe(true);
+            return stop;
+          });
+          return choices[0];
+        });
+        return { content: JSON.stringify({ stops }) };
+      },
+    ]);
+
+    const result = await runEvalRequest(request, { dataset, catalog, weather, modelClient: fake });
+    expect(result.valid).toBe(true);
+    expect(result.plan.toolCalls).toBe(1);
+    expect(fake.calls).toHaveLength(2);
+  });
+
   it('runs a batch with FakeModelClient, logs verbatim tool calls, and passes eval.mjs', async () => {
     const dataset = await loadDataset(EVAL_DATA_DIR);
     const p001Item = dataset.menuOf('p001')[0];
@@ -127,6 +173,75 @@ describe('eval runner and tools', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('keeps member preferences in the request data and denies profile lookups', async () => {
+    const dataset = await loadDataset(EVAL_DATA_DIR);
+    const item = dataset.menuOf('p001')[0];
+    if (item === undefined) throw new Error('Expected a menu item for p001.');
+    const preferences = ['history', 'Quán cà phê giá rẻ hợp với budget sinh viên.'];
+    const req: EvalRequest = {
+      id: 'r-preferences',
+      asOf: '2026-12-14',
+      dates: ['2026-12-14'],
+      hours: { from: '08:00', to: '18:00' },
+      startingPoint: 'p014',
+      budget: {
+        kind: 'group',
+        total: 300000,
+        members: [{ id: 'm1', cap: 100000 }, { id: 'm2' }],
+      },
+      interests: { m1: preferences, m2: ['culture'], outsider: ['nature'] },
+    };
+    const profile = { id: 'profile', name: 'get_profile', arguments: '{"member":"m2"}' };
+    const fake = new FakeModelClient([
+      { toolCalls: [profile] },
+      ({ messages }) => {
+        expect(messages.at(-1)).toEqual({
+          role: 'tool',
+          name: 'get_profile',
+          toolCallId: profile.id,
+          content: JSON.stringify({ ok: false, error: 'Profile lookups are unavailable in eval.' }),
+        });
+        return {
+          content: JSON.stringify({
+            stops: [
+              {
+                date: '2026-12-14',
+                place: 'p001',
+                start: '09:00',
+                end: '10:00',
+                items: [{ item: item.itemId }],
+              },
+            ],
+          }),
+        };
+      },
+    ]);
+
+    const result = await runEvalRequest(req, {
+      modelClient: fake,
+      dataset,
+      catalog: catalogOf(dataset),
+      weather: await loadEvalWeather(EVAL_DATA_DIR),
+    });
+
+    expect(fake.calls[0]?.tools?.map((tool) => tool.name)).not.toContain('get_profile');
+    const requestData = JSON.parse(fake.calls[0]?.messages[1]?.content ?? '{}') as unknown;
+    expect(requestData).toMatchObject({
+      constraints: {
+        budget: { kind: 'group', total: 300000 },
+        effectivePerPersonCapVnd: 100000,
+        memberIds: ['m1', 'm2'],
+      },
+      preferences: { m1: preferences, m2: ['culture'] },
+    });
+    expect(requestData).not.toHaveProperty('preferences.outsider');
+    expect(requestData).not.toHaveProperty('constraints.budget.members');
+    expect(result.valid).toBe(true);
+    expect(result.toolLog).toEqual([
+      { requestId: req.id, seq: 1, tool: 'get_profile', args: { member: 'm2' } },
+    ]);
   });
 
   it('logs invalid JSON tool arguments verbatim as a string', async () => {
@@ -404,6 +519,91 @@ describe('eval runner and tools', () => {
     expect(result.valid).toBe(true);
     expect(result.plan.stops[0]?.start).toBe('09:00');
   });
+
+  it.each([1, 2])(
+    'shares the repair limit with finalization after %i prior repairs',
+    async (priorRepairs) => {
+      const dataset = await loadDataset(EVAL_DATA_DIR);
+      const req: EvalRequest = {
+        id: 'r-shared-repair-limit',
+        asOf: '2026-12-14',
+        dates: ['2026-12-14'],
+        hours: { from: '08:00', to: '18:00' },
+        startingPoint: 'p014',
+        budget: { kind: 'individual', amount: 300000 },
+        interests: { me: ['history'] },
+      };
+      const invalidDraft = { content: '{"stops":[]}' };
+      const fake = new FakeModelClient([
+        ...Array.from({ length: priorRepairs }, () => invalidDraft),
+        {
+          toolCalls: Array.from({ length: 13 }, (_, index) => ({
+            id: `search-${index + 1}`,
+            name: 'search_places',
+            arguments: '{}',
+          })),
+        },
+        invalidDraft,
+        invalidDraft,
+        invalidDraft,
+      ]);
+
+      const result = await runEvalRequest(req, {
+        modelClient: fake,
+        dataset,
+        catalog: catalogOf(dataset),
+        weather: await loadEvalWeather(EVAL_DATA_DIR),
+      });
+
+      expect(fake.calls.filter((call) => call.tools === undefined)).toHaveLength(3 - priorRepairs);
+      expect(result.repairRounds).toBe(2);
+      expect(result.plan.toolCalls).toBe(12);
+      expect(result.valid).toBe(false);
+    },
+  );
+
+  it.each([0, 12])(
+    'finalizes with matching calls and replies after %i earlier tool calls',
+    async (earlierCalls) => {
+      const dataset = await loadDataset(EVAL_DATA_DIR);
+      const req: EvalRequest = {
+        id: 'r-paired-tool-call-history',
+        asOf: '2026-12-14',
+        dates: ['2026-12-14'],
+        hours: { from: '08:00', to: '18:00' },
+        startingPoint: 'p014',
+        budget: { kind: 'individual', amount: 300000 },
+        interests: { me: ['history'] },
+      };
+      const calls = Array.from({ length: 13 }, (_, index) => ({
+        id: `search-${index + 1}`,
+        name: 'search_places',
+        arguments: '{}',
+      }));
+      const toolBatches =
+        earlierCalls === 0
+          ? [{ toolCalls: calls }]
+          : [{ toolCalls: calls.slice(0, earlierCalls) }, { toolCalls: calls.slice(earlierCalls) }];
+      const fake = new FakeModelClient([...toolBatches, { content: '{"stops":[]}' }]);
+
+      const result = await runEvalRequest(req, {
+        modelClient: fake,
+        dataset,
+        catalog: catalogOf(dataset),
+        weather: await loadEvalWeather(EVAL_DATA_DIR),
+      });
+
+      const messages = fake.calls.find((call) => call.tools === undefined)?.messages ?? [];
+      const callIds = messages.flatMap((message) => message.toolCalls?.map(({ id }) => id) ?? []);
+      const replyIds = messages
+        .filter((message) => message.role === 'tool')
+        .map((message) => message.toolCallId);
+      expect(callIds).toEqual(calls.slice(0, 12).map(({ id }) => id));
+      expect(replyIds).toEqual(callIds);
+      expect(result.toolLog).toHaveLength(12);
+      expect(result.limitReached).toBe('tool_calls');
+    },
+  );
 
   it('never leaves unanswered tool_calls in recovery messages after hitting 12-call limit', async () => {
     const dataset = await loadDataset(EVAL_DATA_DIR);
