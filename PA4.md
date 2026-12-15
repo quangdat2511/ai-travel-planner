@@ -30,11 +30,58 @@
     [#49489263114](https://github.com/quangdat2511/ai-travel-planner/actions/runs/49489263114)
     passed all 7 checks (`eval` in 1m54s: dev set 12/12 valid, 100% tool structure 105/105,
     p90 9.2 s; team requests 3/3 valid, 100% tool structure 29/29, p90 8.2 s).
-- **Cost of one CI run:** `upstage/solar-mini-4-5` on OpenRouter is priced at US\$0.01 per 1M input
-  tokens and US\$0.04 per 1M output tokens (cache read US\$0.001 per 1M). One full CI run
-  (12 dev + 3 team = 15 requests, ~288k total tokens in run `#49489263114`) costs roughly
-  **US\$0.004**. Final three-run variance and post-#53 cost (after expanding
-  `eval/team-requests.jsonl` to ≥10 requests) will be recorded in Issue #55.
+- **Cost of one CI run:** About **US\$0.0048** (range **US\$0.0043–US\$0.0054**) for the full
+  22-request suite (12 dev + 10 team requests) on `upstage/solar-mini-4-5`; full token counts and
+  calculation are below.
+
+### Three repeated dev-set runs (same commit)
+
+- **Commit:** `c3e1b91` (same agent, tools, and validator as `main` at `5de8df5`, plus input/output
+  token breakdown logging in `apps/api/src/eval/cli.ts`).
+- **Environment:** Local Linux workstation (Node `v22.15.1`) running `npm run eval:agent` against
+  the same CI model and endpoint (`upstage/solar-mini-4-5` via `https://openrouter.ai/api/v1`,
+  `OPENROUTER_MODE=api`, no provider override or reasoning effort) on all 12 requests in
+  `travel-eval/dev-set/requests.jsonl` with `travel-eval/data`, scored by unmodified
+  `travel-eval/eval.mjs`.
+
+| Run   | Valid plans  | Violations | Tool calls (correct structure) | p90    | Slowest plan | Input tokens | Output tokens | Total tokens |
+| ----- | ------------ | ---------- | ------------------------------ | ------ | ------------ | ------------ | ------------- | ------------ |
+| Run 1 | 12/12 (PASS) | 0          | 100.0% (112/112)               | 15.5 s | 17.3 s       | 293,449      | 8,832         | 302,281      |
+| Run 2 | 12/12 (PASS) | 0          | 100.0% (100/100)               | 15.0 s | 15.5 s       | 215,418      | 7,022         | 222,440      |
+| Run 3 | 12/12 (PASS) | 0          | 100.0% (91/91)                 | 13.9 s | 21.9 s       | 192,416      | 5,937         | 198,353      |
+
+- **Requests changing between pass and fail across the three runs:** **0** (all 12 requests
+  `d01`–`d12` passed with 0 violations in all three runs).
+- **Tool-call structure rate (lowest to highest):** **100.0%** (91/91 in Run 3) to **100.0%**
+  (112/112 in Run 1).
+- **p90 latency (lowest to highest):** **13.9 s** (Run 3) to **15.5 s** (Run 1) — well below the
+  60 s target.
+
+### Cost of one CI run
+
+- **Model and OpenRouter pricing:** `upstage/solar-mini-4-5` on OpenRouter is priced at
+  **US\$0.01 per 1M input tokens** and **US\$0.04 per 1M output tokens** (cache reads are
+  US\$0.001 per 1M; pricing all input tokens at the full uncached US\$0.01 rate gives an upper
+  bound).
+- **Measured real token usage on `c3e1b91` (22 requests = 12 dev + 10 team):**
+  - **Dev set (12 requests, mean of Runs 1–3):**
+    `233,761` input tokens (`(293,449 + 215,418 + 192,416) / 3`) and `7,264` output tokens
+    (`(8,832 + 7,022 + 5,937) / 3`) = `241,025` total tokens →
+    `(233,761 / 1,000,000) × US$0.01 + (7,264 / 1,000,000) × US$0.04 = US$0.002338 + US$0.000291 = US$0.002628`
+    (range US\$0.002162 in Run 3 to US\$0.003288 in Run 1).
+  - **Team requests (`eval/team-requests.jsonl`, 10 requests, 10/10 PASS, 100.0% tool structure
+    88/88, p90 12.2 s):** `189,116` input tokens and `5,789` output tokens = `194,905` total
+    tokens →
+    `(189,116 / 1,000,000) × US$0.01 + (5,789 / 1,000,000) × US$0.04 = US$0.001891 + US$0.000232 = US$0.002123`.
+- **Total for one full CI `eval` run (22 requests):**
+  - Input: `233,761 + 189,116 = 422,877` tokens → `422,877 / 1,000,000 × US$0.01 = US$0.004229`
+  - Output: `7,264 + 5,789 = 13,053` tokens → `13,053 / 1,000,000 × US$0.04 = US$0.000522`
+  - **Total:** `US$0.004229 + US$0.000522 =` **US\$0.004751** (**~US\$0.0048** per CI run; range
+    **US\$0.0043–US\$0.0054** across the dev-set runs).
+- **CI cross-check:** GitHub Actions CI run
+  [#49495447441](https://github.com/quangdat2511/ai-travel-planner/actions/runs/49495447441) on
+  `5de8df5` ran the same 22 requests (12 dev + 10 team) and consumed `266,370 + 171,417 = 437,787`
+  total tokens (within 0.4% of the `435,930`-token mean above).
 
 ## Promotional posts and the planning agent
 
