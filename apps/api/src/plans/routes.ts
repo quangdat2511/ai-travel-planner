@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import express, { type Request, type Response, type Router } from 'express';
 import { z } from 'zod';
 import type { AccountRepository } from '../auth/accounts.js';
@@ -404,7 +405,10 @@ async function editPlan(deps: PlanRouteDeps, req: Request, res: Response): Promi
     cost: costResult.ok ? costResult.cost : null,
     updatedAt: deps.now(),
   });
-  if (updated === null) throw new Error('editDraft returned null');
+  if (updated === null) {
+    sendProblem(res, 'invalid-plan-state', 'Saved plans cannot be edited.');
+    return;
+  }
   res.status(200).json(planView(updated));
 }
 
@@ -427,27 +431,12 @@ async function savePlan(deps: PlanRouteDeps, req: Request, res: Response): Promi
   const hasSchedule = 'schedule' in body;
   const parsedSchedule = hasSchedule ? readScheduleField(body, true, errors) : found.plan.schedule;
 
-  if (found.plan.status === 'saved') {
-    if (errors.length > 0 || parsedSchedule === null) {
-      sendInvalidBody(res, errors);
-      return;
-    }
-    if (hasSchedule && hashValue(parsedSchedule) !== hashValue(found.plan.schedule)) {
-      sendProblem(
-        res,
-        'invalid-plan-state',
-        'This plan is already saved with a different schedule.',
-      );
-      return;
-    }
-    res.status(200).json(planView(found.plan));
-    return;
-  }
-
   if (errors.length > 0 || parsedSchedule === null) {
     sendInvalidBody(res, errors);
     return;
   }
+  const replacement = hasSchedule ? parsedSchedule : undefined;
+  if (respondToSavedPlan(res, found.plan, replacement)) return;
 
   const spending = spendingFromGroup(found.group);
   const validation = validatePlan(parsedSchedule, {
@@ -477,9 +466,29 @@ async function savePlan(deps: PlanRouteDeps, req: Request, res: Response): Promi
     schedule: parsedSchedule,
     cost: costResult.cost,
     savedAt: deps.now(),
+    ...(hasSchedule ? {} : { expectedSchedule: parsedSchedule }),
   });
-  if (saved === null) throw new Error('save returned null');
+  if (saved === null) {
+    const current = await deps.plans.findById(found.plan.id);
+    if (current !== null && respondToSavedPlan(res, current, replacement)) return;
+    sendProblem(res, 'invalid-plan-state', 'The draft changed. Review it before saving.');
+    return;
+  }
   res.status(200).json(planView(saved));
+}
+
+function respondToSavedPlan(
+  res: Response,
+  plan: PlanRecord,
+  replacement: Plan | undefined,
+): boolean {
+  if (plan.status !== 'saved') return false;
+  if (replacement !== undefined && !isDeepStrictEqual(replacement, plan.schedule)) {
+    sendProblem(res, 'invalid-plan-state', 'This plan is already saved with a different schedule.');
+  } else {
+    res.status(200).json(planView(plan));
+  }
+  return true;
 }
 
 async function memberGroup(

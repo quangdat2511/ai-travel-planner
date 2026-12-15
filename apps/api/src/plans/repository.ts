@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { Db } from '../db/db.js';
 import type { AgentUsage, ProposedPlace } from './agent.js';
 import type { CostBreakdown } from './cost.js';
@@ -83,6 +84,7 @@ export interface SavePlanUpdate {
   schedule: Plan;
   cost: CostBreakdown;
   savedAt: Date;
+  expectedSchedule?: Plan;
 }
 
 export interface TripRepository {
@@ -236,7 +238,7 @@ export class InMemoryPlanRepository implements PlanRepository {
 
   editDraft(id: string, update: EditDraftUpdate): Promise<PlanRecord | null> {
     const plan = this.plans.get(id);
-    if (plan === undefined) return Promise.resolve(null);
+    if (plan?.status !== 'draft') return Promise.resolve(null);
     plan.schedule = structuredClone(update.schedule);
     plan.cost = update.cost === null ? null : structuredClone(update.cost);
     plan.updatedAt = new Date(update.updatedAt);
@@ -245,7 +247,12 @@ export class InMemoryPlanRepository implements PlanRepository {
 
   save(id: string, update: SavePlanUpdate): Promise<PlanRecord | null> {
     const plan = this.plans.get(id);
-    if (plan === undefined) return Promise.resolve(null);
+    if (plan?.status !== 'draft') return Promise.resolve(null);
+    if (
+      update.expectedSchedule !== undefined &&
+      !isDeepStrictEqual(plan.schedule, update.expectedSchedule)
+    )
+      return Promise.resolve(null);
     plan.status = 'saved';
     plan.schedule = structuredClone(update.schedule);
     plan.cost = structuredClone(update.cost);
@@ -467,7 +474,7 @@ export class PostgresPlanRepository implements PlanRepository {
        SET schedule = $2::jsonb,
            cost = $3::jsonb,
            updated_at = $4
-       WHERE id = $1
+       WHERE id = $1 AND status = 'draft'
        RETURNING ${PLAN_COLUMNS}`,
       [
         id,
@@ -488,9 +495,15 @@ export class PostgresPlanRepository implements PlanRepository {
            warnings = '{}',
            updated_at = $4,
            saved_at = $4
-       WHERE id = $1
+       WHERE id = $1 AND status = 'draft' AND ($5::jsonb IS NULL OR schedule = $5::jsonb)
        RETURNING ${PLAN_COLUMNS}`,
-      [id, JSON.stringify(update.schedule), JSON.stringify(update.cost), update.savedAt],
+      [
+        id,
+        JSON.stringify(update.schedule),
+        JSON.stringify(update.cost),
+        update.savedAt,
+        update.expectedSchedule === undefined ? null : JSON.stringify(update.expectedSchedule),
+      ],
     );
     return rows[0] === undefined ? null : toPlanRecord(rows[0]);
   }

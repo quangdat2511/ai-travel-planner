@@ -208,6 +208,21 @@ describe('5.4-5.7 Two-step confirmation and privacy before Save', () => {
     ]);
   });
 
+  it('does not return another member’s draft when starting a plan with the same Idempotency-Key', async () => {
+    const { app } = makeTestApp();
+    const { an, binh, group } = await world(app);
+    const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
+    const body = { prompt: 'Food and culture' };
+    const key = 'shared-client-key';
+    const proposed = expectPlan(await startPlan(app, an.token, trip.id, body, key), 201);
+    const draft = expectPlan(await confirmPlaces(app, an.token, proposed.id, {}));
+    const ownPlan = expectPlan(await startPlan(app, binh.token, trip.id, body, key), 201);
+    expect(ownPlan.id).not.toBe(draft.id);
+    expect(ownPlan.createdBy).toBe(binh.account.id);
+    expect(ownPlan.schedule).toBeNull();
+    expect(expectPlanList(await listPlans(app, binh.token, trip.id))).toEqual([ownPlan]);
+  });
+
   it('includes pinned places and excludes removed places in the draft schedule', async () => {
     const { app } = makeTestApp();
     const { an, group } = await world(app);
@@ -253,8 +268,8 @@ describe('5.4-5.7 Two-step confirmation and privacy before Save', () => {
 
 describe('5.8-5.9 Manual edit, idempotent Save, and validator V1-V5 at Save', () => {
   it('pressing Save twice shares only one schedule, and rejects unauthenticated or outsider calls', async () => {
-    const { app } = makeTestApp();
-    const { an, chi, group } = await world(app);
+    const { app, clock } = makeTestApp();
+    const { an, binh, chi, group } = await world(app);
     const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
     const proposed = expectPlan(await startPlan(app, an.token, trip.id, {}), 201);
     const draft = expectPlan(
@@ -265,10 +280,13 @@ describe('5.8-5.9 Manual edit, idempotent Save, and validator V1-V5 at Save', ()
     expectProblem(await savePlan(app, chi.token, draft.id), 'plan-not-found');
 
     const firstSave = expectPlan(await savePlan(app, an.token, draft.id));
-    const secondSave = expectPlan(await savePlan(app, an.token, draft.id));
-    expect(secondSave.id).toBe(firstSave.id);
-    expect(secondSave.savedAt).toBe(firstSave.savedAt);
-    expect(expectPlanList(await listPlans(app, an.token, trip.id))).toHaveLength(1);
+    clock.advance(60_000);
+    const secondSave = expectPlan(
+      await savePlan(app, an.token, draft.id, { schedule: firstSave.schedule }),
+    );
+    expect(secondSave).toEqual(firstSave);
+    expectProblem(await savePlan(app, chi.token, firstSave.id), 'plan-not-found');
+    expect(expectPlanList(await listPlans(app, binh.token, trip.id))).toEqual([firstSave]);
   });
 
   it('runs the validator on a manually edited draft when saving', async () => {

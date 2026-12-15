@@ -72,6 +72,7 @@ describe('migration 0003_trips_and_plans and Postgres repositories', () => {
     });
 
     expect(await plans.findByIdempotencyKey('t-1', 'u-linh', 'idem-1')).toEqual(proposed);
+    expect(await plans.findByIdempotencyKey('t-1', 'u-an', 'idem-1')).toBeNull();
     expect(await plans.listVisibleForUser('t-1', 'u-linh')).toHaveLength(1);
     expect(await plans.listVisibleForUser('t-1', 'u-an')).toEqual([]);
 
@@ -109,13 +110,32 @@ describe('migration 0003_trips_and_plans and Postgres repositories', () => {
     expect(draft?.status).toBe('draft');
     expect(await plans.listVisibleForUser('t-1', 'u-an')).toEqual([]);
 
+    const changed = {
+      days: [
+        {
+          date: '2026-12-12',
+          stops: [{ placeId: 'banh-mi-anh', arrive: '08:30', leave: '09:00', items: [] }],
+        },
+      ],
+    };
+    const edit = { schedule: changed, cost, updatedAt: new Date('2026-12-08T07:06:00Z') };
+    const savedAt = new Date('2026-12-08T07:10:00Z');
+    expect((await plans.editDraft('p-1', edit))?.schedule).toEqual(changed);
+    expect(
+      await plans.save('p-1', { schedule, cost, savedAt, expectedSchedule: schedule }),
+    ).toBeNull();
+    expect(await plans.listVisibleForUser('t-1', 'u-an')).toEqual([]);
+
     const saved = await plans.save('p-1', {
       schedule,
       cost,
-      savedAt: new Date('2026-12-08T07:10:00Z'),
+      savedAt,
+      expectedSchedule: changed,
     });
     expect(saved?.status).toBe('saved');
-    expect(await plans.listVisibleForUser('t-1', 'u-an')).toHaveLength(1);
+    expect(await plans.editDraft('p-1', edit)).toBeNull();
+    expect(await plans.save('p-1', { schedule: changed, cost, savedAt })).toBeNull();
+    expect(await plans.listVisibleForUser('t-1', 'u-an')).toEqual([saved]);
   });
 
   it('preserves budget after a failed confirmation and prevents concurrent or expired reuse', async () => {
