@@ -404,4 +404,61 @@ describe('eval runner and tools', () => {
     expect(result.valid).toBe(true);
     expect(result.plan.stops[0]?.start).toBe('09:00');
   });
+
+  it('never leaves unanswered tool_calls in recovery messages after hitting 12-call limit', async () => {
+    const dataset = await loadDataset(EVAL_DATA_DIR);
+    const catalog = catalogOf(dataset);
+    const weather = await loadEvalWeather(EVAL_DATA_DIR);
+    const p001Item = dataset.menuOf('p001')[0];
+    expect(p001Item).toBeDefined();
+    if (p001Item === undefined) return;
+
+    const req: EvalRequest = {
+      id: 'r-paired-tool-calls',
+      asOf: '2026-12-14',
+      dates: ['2026-12-14'],
+      hours: { from: '08:00', to: '18:00' },
+      startingPoint: 'p014',
+      budget: { kind: 'individual', amount: 300000 },
+      interests: { me: ['history'] },
+    };
+
+    const manyCalls = Array.from({ length: 14 }, (_, i) => ({
+      id: `c${i + 1}`,
+      name: 'get_profile',
+      arguments: JSON.stringify({ member: 'me' }),
+    }));
+    const validStops = [
+      {
+        date: '2026-12-14',
+        place: 'p001',
+        start: '09:00',
+        end: '11:00',
+        items: [{ item: p001Item.itemId }],
+      },
+    ];
+    const fake = new FakeModelClient([
+      { toolCalls: manyCalls },
+      { content: JSON.stringify({ stops: validStops }) },
+    ]);
+
+    const result = await runEvalRequest(req, { modelClient: fake, dataset, catalog, weather });
+    expect(result.limitReached).toBe('tool_calls');
+    expect(result.plan.toolCalls).toBe(12);
+    expect(result.valid).toBe(true);
+
+    // Inspect the recovery call's messages: every assistant.toolCalls entry must have a
+    // matching tool response message (OpenAI chat/completions rejects dangling tool_calls).
+    const recoveryCall = fake.calls[1];
+    expect(recoveryCall).toBeDefined();
+    if (recoveryCall === undefined) return;
+    const assistantToolIds = recoveryCall.messages
+      .filter((m) => m.role === 'assistant' && m.toolCalls !== undefined)
+      .flatMap((m) => (m.role === 'assistant' ? (m.toolCalls ?? []).map((c) => c.id) : []));
+    const toolResponseIds = recoveryCall.messages
+      .filter((m) => m.role === 'tool')
+      .map((m) => (m.role === 'tool' ? m.toolCallId : ''));
+    expect(assistantToolIds).toHaveLength(12);
+    expect(toolResponseIds).toEqual(assistantToolIds);
+  });
 });
