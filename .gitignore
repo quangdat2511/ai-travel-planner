@@ -8,6 +8,8 @@ coverage/
 .env
 .env.*
 !.env.example
+# The model key for the PA#4 held-out run. It goes to Classroom beside the zip, never into git.
+marking.env
 # A seed file with real passwords (npm run seed:accounts). The example files are committed.
 # groups.example.json holds no password. It is the test group of the deploy.
 apps/api/seed/*
