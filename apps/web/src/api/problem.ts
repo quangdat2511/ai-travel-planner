@@ -5,6 +5,9 @@ export const PROBLEM_TYPES = {
   invalidCursor: `${PROBLEM_TYPE_BASE}invalid-cursor`,
   unauthenticated: `${PROBLEM_TYPE_BASE}unauthenticated`,
   invalidCredentials: `${PROBLEM_TYPE_BASE}invalid-credentials`,
+  invalidCurrentPassword: `${PROBLEM_TYPE_BASE}invalid-current-password`,
+  invalidResetToken: `${PROBLEM_TYPE_BASE}invalid-reset-token`,
+  passwordRecoveryUnavailable: `${PROBLEM_TYPE_BASE}password-recovery-unavailable`,
   emailTaken: `${PROBLEM_TYPE_BASE}email-taken`,
   forbidden: `${PROBLEM_TYPE_BASE}forbidden`,
   groupNotFound: `${PROBLEM_TYPE_BASE}group-not-found`,
@@ -130,6 +133,18 @@ const PROBLEM_MESSAGES: Readonly<Record<KnownProblemKind, { title: string; detai
   invalidCredentials: {
     title: 'Sai email hoặc mật khẩu',
     detail: 'Email hoặc mật khẩu không đúng. Vui lòng thử lại.',
+  },
+  invalidCurrentPassword: {
+    title: 'Sai mật khẩu hiện tại',
+    detail: 'Kiểm tra mật khẩu hiện tại và thử lại.',
+  },
+  invalidResetToken: {
+    title: 'Liên kết đặt lại không hợp lệ',
+    detail: 'Hãy yêu cầu một liên kết mới để đặt lại mật khẩu.',
+  },
+  passwordRecoveryUnavailable: {
+    title: 'Chưa thể gửi email đặt lại mật khẩu',
+    detail: 'Vui lòng thử lại sau.',
   },
   emailTaken: {
     title: 'Email đã được sử dụng',

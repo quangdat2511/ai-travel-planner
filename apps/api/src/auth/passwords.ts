@@ -62,3 +62,5 @@ function derive(password: string, salt: Buffer, { N, r, p }: ScryptCost): Promis
     });
   });
 }
+export const RESET_LIFETIME_MS = 30 * 60_000;
+export const RESET_COOLDOWN_MS = 5 * 60_000;

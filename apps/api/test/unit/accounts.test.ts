@@ -48,7 +48,10 @@ beforeEach(async () => {
 const implementations: [string, () => { accounts: AccountRepository; sessions: SessionStore }][] = [
   [
     'in memory',
-    () => ({ accounts: new InMemoryAccountRepository(), sessions: new InMemorySessionStore() }),
+    () => {
+      const accounts = new InMemoryAccountRepository();
+      return { accounts, sessions: new InMemorySessionStore((id) => accounts.passwordVersion(id)) };
+    },
   ],
   [
     'Postgres',
@@ -100,6 +103,27 @@ describe.each(implementations)('accounts, %s', (_name, make) => {
     expect((await accounts.findById('u-1'))?.interests).toEqual(['street_food', 'history']);
     expect((await accounts.findById('u-2'))?.interests).toEqual([]);
     expect(await accounts.setInterests('u-none', ['cafe'])).toBeNull();
+  });
+
+  it('renames one account independently of other profile edits', async () => {
+    const { accounts } = make();
+    const created = await accounts.create(newAccount('u-1', 'an@example.com'));
+    const other = await accounts.create(newAccount('u-2', 'binh@example.com'));
+    if (created === 'email-taken') throw new Error('Expected a new account.');
+
+    const [renamed] = await Promise.all([
+      accounts.setDisplayName(created.id, 'Nguyễn An'),
+      accounts.setInterests(created.id, ['cafe']),
+    ]);
+    expect(renamed?.displayName).toBe('Nguyễn An');
+    expect(await accounts.findById(created.id)).toEqual({
+      ...created,
+      displayName: 'Nguyễn An',
+      interests: ['cafe'],
+    });
+    expect(await accounts.findById('u-2')).toEqual(other);
+    expect(await accounts.findPasswordHash(created.id)).toBe('hash-of-u-1');
+    expect(await accounts.setDisplayName('u-none', 'Nobody')).toBeNull();
   });
 
   it('makes or updates an account by email for the seed, and keeps its id', async () => {
@@ -158,7 +182,7 @@ describe('PostgresSessionStore.create', () => {
   });
 
   it('authenticates via session cookie when Authorization header is absent', async () => {
-    const store = new InMemorySessionStore();
+    const store = new InMemorySessionStore(() => 0);
     const expiresAt = new Date('2026-12-12T07:00:00Z');
     await store.create('cookie-tok-1', { userId: 'u-1', role: 'traveler', expiresAt });
     const now = new Date('2026-12-06T07:00:00Z').getTime();

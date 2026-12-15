@@ -5,6 +5,7 @@ import { AuthAndProfilePage } from './pages/AuthAndProfilePage.js';
 import { GroupsPage } from './pages/GroupsPage.js';
 import { HomePage } from './pages/HomePage.js';
 import { JoinInvitePage } from './pages/JoinInvitePage.js';
+import { ForgotPasswordPage, ResetPasswordPage } from './pages/PasswordRecoveryPage.js';
 import { PlaceDetailPage } from './pages/PlaceDetailPage.js';
 import { PlansPage } from './pages/PlansPage.js';
 import { SearchPage } from './pages/SearchPage.js';
@@ -123,7 +124,36 @@ export function App() {
     }
 
     if (pathname === '/account') {
-      return <AuthAndProfilePage />;
+      return (
+        <AuthAndProfilePage
+          onForgotPassword={() => {
+            navigate('/forgot-password');
+          }}
+        />
+      );
+    }
+
+    if (pathname === '/forgot-password') {
+      return (
+        <ForgotPasswordPage
+          onBack={() => {
+            navigate('/account');
+          }}
+        />
+      );
+    }
+
+    if (pathname === '/reset-password') {
+      return (
+        <ResetPasswordPage
+          onBack={() => {
+            navigate('/account');
+          }}
+          onRequestLink={() => {
+            navigate('/forgot-password');
+          }}
+        />
+      );
     }
 
     return <HomePage onNavigate={navigate} />;

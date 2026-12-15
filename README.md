@@ -66,13 +66,49 @@ inside the test process, and the contract tests use the in-memory repositories.
 
 ## Accounts
 
-[`docs/contract/auth.md`](docs/contract/auth.md) specifies sign-up, sign-in, sign-out, `GET /v1/me`
-and `PUT /v1/me/interests`. A session token lasts 7 days. The server stores only its SHA-256. A
-password is stored as a scrypt hash.
+[`docs/contract/auth.md`](docs/contract/auth.md) specifies account, session and password
+endpoints. A session token lasts 7 days. The server stores only its SHA-256. A password is stored
+as a scrypt hash.
 
-The session is the only source of the user id. No endpoint takes a user id from the client. The
+Authenticated endpoints take the user id from the session. No endpoint takes a user id from the client. The
 agent sends a model only the interests and the visited places of a member
 (`apps/api/src/users/profile.ts`), never a name or an email.
+
+Users can change their password from their account page. To enable recovery by email, set the
+public web origin and configure one of the email providers on the API server.
+
+- `PASSWORD_RESET_PUBLIC_ORIGIN` is the HTTPS origin users open in their browser. For local
+  development, use `http://localhost:5173` with the Vite web app.
+
+To send through Gmail, enable 2-Step Verification for the sender account and create a
+[Google App Password](https://support.google.com/accounts/answer/185833).
+Set `GMAIL_USER` to the full sender email address and `GMAIL_APP_PASSWORD` to the generated
+16-character password. The Gmail address becomes the sender and can send to other addresses.
+Gmail takes precedence when configured. Render free web services block outbound SMTP on
+[ports 465 and 587](https://render.com/articles/can-i-send-email-over-smtp-from-render).
+
+To send through Resend, set the following.
+
+- `PASSWORD_RESET_FROM` is a sender address on a domain verified in Resend.
+- `RESEND_API_KEY` is the server-side key used to send the email through the
+  [Resend Email API](https://resend.com/docs/api-reference/emails/send-email).
+
+For local development, set the origin and your provider's settings in the root `.env` and restart
+`npm run dev`.
+If the API starts with `data in memory, lost on restart`, sign up again after the restart before
+testing recovery. To keep your test accounts across restarts, follow the [Postgres setup](#database).
+
+Test with an email registered in that environment and wait five minutes between requests for the
+same account. A `202` response confirms that the API accepted the request. For Gmail, check the
+sender's Sent folder and the API logs. If the API logs `gmailReason: 'authentication'`, check
+that the app password belongs to the configured sender account.
+For Resend, check the API logs and the Resend dashboard. If the API logs `resendStatus: 401`, check the API key.
+For `403`, check the key's sending permissions and verify the sender domain in Resend. Resend's
+`onboarding@resend.dev` sender can only send to your own Resend account email.
+[Resend error reference](https://resend.com/docs/api-reference/errors).
+
+With Postgres, apply migration `0004_password_management` with `npm run migrate` before starting the
+updated server. Changing or resetting the password ends all sessions for that account.
 
 To make the test accounts, write a seed file like `apps/api/seed/accounts.example.json` in
 `apps/api/seed/`. Git ignores every other file in that folder. Then run this command, with the path

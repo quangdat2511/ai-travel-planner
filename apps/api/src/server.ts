@@ -2,6 +2,11 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { InMemoryAccountRepository, PostgresAccountRepository } from './auth/accounts.js';
+import {
+  createGmailPasswordResetMailer,
+  createPasswordResetMailer,
+  type PasswordResetMailer,
+} from './auth/password-reset-email.js';
 import { scryptHasher } from './auth/passwords.js';
 import { InMemorySessionStore, PostgresSessionStore } from './auth/sessions.js';
 import { loadConfig } from './config.js';
@@ -37,6 +42,30 @@ if (db !== null) await assertMigrated(db, await readMigrations());
 // The eval CLI has its own retries, so it uses createModelClient without this wrapper.
 const model = createModelClient(config);
 const modelClient = model === null ? null : new RetryingModelClient(model);
+const {
+  PASSWORD_RESET_PUBLIC_ORIGIN,
+  RESEND_API_KEY,
+  PASSWORD_RESET_FROM,
+  GMAIL_USER,
+  GMAIL_APP_PASSWORD,
+} = config;
+let passwordResetMailer: PasswordResetMailer | undefined;
+if (PASSWORD_RESET_PUBLIC_ORIGIN !== undefined) {
+  if (GMAIL_USER !== undefined && GMAIL_APP_PASSWORD !== undefined) {
+    passwordResetMailer = createGmailPasswordResetMailer({
+      publicOrigin: PASSWORD_RESET_PUBLIC_ORIGIN,
+      user: GMAIL_USER,
+      appPassword: GMAIL_APP_PASSWORD,
+    });
+  } else if (RESEND_API_KEY !== undefined && PASSWORD_RESET_FROM !== undefined) {
+    passwordResetMailer = createPasswordResetMailer({
+      publicOrigin: PASSWORD_RESET_PUBLIC_ORIGIN,
+      apiKey: RESEND_API_KEY,
+      from: PASSWORD_RESET_FROM,
+    });
+  }
+}
+const memoryAccounts = new InMemoryAccountRepository();
 
 const app = createApp({
   places: new InMemoryPlaceRepository(dataset.places),
@@ -48,8 +77,8 @@ const app = createApp({
         trips: new InMemoryTripRepository(),
         plans: new InMemoryPlanRepository(),
         userPlaces: new InMemoryUserPlaceRepository(),
-        sessions: new InMemorySessionStore(),
-        accounts: new InMemoryAccountRepository(),
+        sessions: new InMemorySessionStore((id) => memoryAccounts.passwordVersion(id)),
+        accounts: memoryAccounts,
       }
     : {
         groups: new PostgresGroupRepository(db),
@@ -60,6 +89,7 @@ const app = createApp({
         accounts: new PostgresAccountRepository(db),
       }),
   passwords: scryptHasher(),
+  ...(passwordResetMailer === undefined ? {} : { passwordResetMailer }),
   cursorSecret: config.CURSOR_SECRET,
   modelClient,
   dailyPlanLimit: config.PLAN_DAILY_LIMIT,
@@ -71,4 +101,9 @@ app.listen(config.PORT, () => {
   console.log(
     `AI Travel Planner API on http://localhost:${config.PORT} (${dataset.places.length} places, ${storage})`,
   );
+  if (GMAIL_USER === undefined && PASSWORD_RESET_FROM?.toLowerCase() === 'onboarding@resend.dev') {
+    console.warn(
+      'Password reset email uses the Resend test sender. For other recipients, set PASSWORD_RESET_FROM to an address on a verified domain.',
+    );
+  }
 });

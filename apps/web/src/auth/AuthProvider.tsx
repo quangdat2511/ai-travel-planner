@@ -1,10 +1,12 @@
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import {
   type AuthSession,
+  changeAccountPassword,
   fetchCurrentSession,
   logoutSession,
   signInAccount,
   signUpAccount,
+  updateMyDisplayName,
   updateMyInterests,
 } from '../api/auth.js';
 import { setAuthToken, setUnauthenticatedHandler } from '../api/client.js';
@@ -88,9 +90,32 @@ export function AuthProvider({ children, loadSession = fetchCurrentSession }: Au
 
   const updateInterests = useCallback(async (interests: string[]): Promise<AuthSession> => {
     const updated = await updateMyInterests(interests);
-    setSession(updated);
+    setSession((current) =>
+      current?.id === updated.id ? { ...current, interests: updated.interests } : current,
+    );
     return updated;
   }, []);
+
+  const updateDisplayName = useCallback(async (displayName: string) => {
+    const updated = await updateMyDisplayName(displayName);
+    setSession((current) =>
+      current?.id === updated.id ? { ...current, displayName: updated.displayName } : current,
+    );
+  }, []);
+
+  const clearSession = useCallback(() => {
+    setAuthToken(null);
+    setSession(null);
+    setStatus('anonymous');
+  }, []);
+
+  const changePassword = useCallback(
+    async (currentPassword: string, newPassword: string) => {
+      await changeAccountPassword(currentPassword, newPassword);
+      clearSession();
+    },
+    [clearSession],
+  );
 
   const signOut = useCallback(async () => {
     try {
@@ -98,15 +123,23 @@ export function AuthProvider({ children, loadSession = fetchCurrentSession }: Au
     } catch {
       // Phiên ở máy khách vẫn bị xóa. Lỗi mạng không được thành unhandled rejection.
     } finally {
-      setAuthToken(null);
-      setSession(null);
-      setStatus('anonymous');
+      clearSession();
     }
-  }, []);
+  }, [clearSession]);
 
   return (
     <AuthContext.Provider
-      value={{ status, session, refreshSession, signIn, signUp, updateInterests, signOut }}
+      value={{
+        status,
+        session,
+        refreshSession,
+        signIn,
+        signUp,
+        updateInterests,
+        updateDisplayName,
+        changePassword,
+        signOut,
+      }}
     >
       {children}
     </AuthContext.Provider>

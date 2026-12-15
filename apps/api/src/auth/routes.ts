@@ -4,8 +4,10 @@ import { z } from 'zod';
 import {
   characters,
   jsonBody,
+  jsonBodyLater,
   objectBody,
   onBodyError,
+  readObjectBody,
   requiredString,
   sendInvalidBody,
   sendNotAnObject,
@@ -16,8 +18,10 @@ import { noStore, notAllowed, requireCaller } from '../http/routing.js';
 import { cityInstant } from '../http/time.js';
 import { type Interest, INTERESTS } from '../places/catalog.js';
 import type { Account, AccountRepository } from './accounts.js';
+import type { PasswordResetMailer } from './password-reset-email.js';
 import type { PasswordHasher } from './passwords.js';
 import {
+  hashToken,
   newSessionToken,
   SESSION_COOKIE_NAME,
   SESSION_HINT_COOKIE_NAME,
@@ -25,13 +29,14 @@ import {
   type SessionStore,
 } from './sessions.js';
 
-// docs/contract/auth.md: /v1/auth/sign-up, /v1/auth/sign-in, /v1/auth/sign-out, /v1/me and
-// /v1/me/interests.
+// Account and session endpoints from docs/contract/auth.md.
 
 export interface AuthRouteDeps {
   accounts: AccountRepository;
   sessions: SessionStore;
   passwords: PasswordHasher;
+  passwordResetMailer?: PasswordResetMailer;
+  onPasswordResetEmailError?: (error: unknown) => void;
   now: () => Date;
   newId?: () => string;
 }
@@ -58,6 +63,18 @@ export function authRouter(deps: AuthRouteDeps): Router {
     .route('/sign-out')
     .post((req, res) => signOut(deps, req, res))
     .all(notAllowed('POST'));
+  router
+    .route('/forgot-password')
+    .post(jsonBody, (req, res) => requestPasswordReset(deps, req, res))
+    .all(notAllowed('POST'));
+  router
+    .route('/reset-password')
+    .post(jsonBody, (req, res) => resetPassword(deps, req, res))
+    .all(notAllowed('POST'));
+  router
+    .route('/change-password')
+    .post(jsonBody, (req, res) => changePassword(deps, req, res))
+    .all(notAllowed('POST'));
   router.use(onBodyError);
   return router;
 }
@@ -74,6 +91,10 @@ export function meRouter(deps: AuthRouteDeps): Router {
     .route('/interests')
     .put(jsonBody, (req, res) => putInterests(deps, req, res))
     .all(notAllowed('PUT'));
+  router
+    .route('/display-name')
+    .put(jsonBodyLater, (req, res) => putDisplayName(deps, req, res))
+    .all(notAllowed('PUT'));
   router.use(onBodyError);
   return router;
 }
@@ -87,15 +108,8 @@ async function signUp(deps: AuthRouteDeps, req: Request, res: Response): Promise
   const errors: ParameterError[] = [];
   unknownFields(body, ['email', 'password', 'displayName'], errors);
   const email = readEmail(body, errors, true);
-  const password = requiredString(body, 'password', errors);
-  if (password !== null && (characters(password) < 8 || characters(password) > 128)) {
-    errors.push({ parameter: 'password', detail: 'Use 8 to 128 characters.' });
-  }
-  const rawName = requiredString(body, 'displayName', errors);
-  const displayName = rawName?.trim() ?? null;
-  if (displayName !== null && (characters(displayName) < 1 || characters(displayName) > 60)) {
-    errors.push({ parameter: 'displayName', detail: 'Use 1 to 60 characters, not only spaces.' });
-  }
+  const password = readNewPassword(body, 'password', errors);
+  const displayName = readDisplayName(body, errors);
   if (errors.length > 0 || email === null || password === null || displayName === null) {
     sendInvalidBody(res, errors);
     return;
@@ -114,7 +128,7 @@ async function signUp(deps: AuthRouteDeps, req: Request, res: Response): Promise
     sendProblem(res, 'email-taken', 'Another account uses this email. Sign in instead.');
     return;
   }
-  await startSession(deps, req, res, created, now, 201);
+  await startSession(deps, req, res, created, now, 201, 0);
 }
 
 async function signIn(
@@ -143,7 +157,7 @@ async function signIn(
     sendProblem(res, 'invalid-credentials', 'The email or the password is wrong.');
     return;
   }
-  await startSession(deps, req, res, found.account, deps.now(), 200);
+  await startSession(deps, req, res, found.account, deps.now(), 200, found.passwordVersion);
 }
 
 async function signOut(deps: AuthRouteDeps, req: Request, res: Response): Promise<void> {
@@ -152,6 +166,97 @@ async function signOut(deps: AuthRouteDeps, req: Request, res: Response): Promis
   await deps.sessions.delete(caller.token);
   clearSessionCookies(req, res);
   res.status(204).end();
+}
+
+async function requestPasswordReset(
+  deps: AuthRouteDeps,
+  req: Request,
+  res: Response,
+): Promise<void> {
+  const body = readObjectBody(req, res);
+  if (body === null) return;
+  const errors: ParameterError[] = [];
+  unknownFields(body, ['email'], errors);
+  const email = readEmail(body, errors, true);
+  if (email === null || errors.length > 0) {
+    sendInvalidBody(res, errors);
+    return;
+  }
+  const mailer = deps.passwordResetMailer;
+  if (mailer === undefined) {
+    sendProblem(
+      res,
+      'password-recovery-unavailable',
+      'Email delivery is unavailable. Try again later.',
+    );
+    return;
+  }
+  const token = newSessionToken();
+  const recipient = await deps.accounts.issuePasswordReset(email, hashToken(token), deps.now());
+  res.status(202).end();
+  if (recipient !== null) {
+    // Delivery latency and provider errors stay out of the public response.
+    void Promise.resolve()
+      .then(() => mailer(recipient, token))
+      .catch((error: unknown) => {
+        deps.onPasswordResetEmailError?.(error);
+      });
+  }
+}
+
+async function resetPassword(deps: AuthRouteDeps, req: Request, res: Response): Promise<void> {
+  const body = readObjectBody(req, res);
+  if (body === null) return;
+  const errors: ParameterError[] = [];
+  unknownFields(body, ['token', 'newPassword'], errors);
+  const token = requiredString(body, 'token', errors);
+  if (token !== null && (token.length !== 43 || !/^[A-Za-z0-9_-]{43}$/.test(token))) {
+    errors.push({ parameter: 'token', detail: 'Use the token from the password reset link.' });
+  }
+  const password = readNewPassword(body, 'newPassword', errors);
+  if (token === null || password === null || errors.length > 0) {
+    sendInvalidBody(res, errors);
+    return;
+  }
+  const tokenHash = hashToken(token);
+  if (await deps.accounts.hasPasswordReset(tokenHash, deps.now())) {
+    const passwordHash = await deps.passwords.hash(password);
+    if (await deps.accounts.resetPassword(tokenHash, passwordHash, deps.now())) {
+      res.status(204).end();
+      return;
+    }
+  }
+  sendProblem(res, 'invalid-reset-token', 'Request a new password reset link.');
+}
+
+async function changePassword(deps: AuthRouteDeps, req: Request, res: Response): Promise<void> {
+  const caller = await requireCaller(req, res, deps.sessions, deps.now());
+  if (caller === null) return;
+  const body = readObjectBody(req, res);
+  if (body === null) return;
+  const errors: ParameterError[] = [];
+  unknownFields(body, ['currentPassword', 'newPassword'], errors);
+  const currentPassword = requiredString(body, 'currentPassword', errors);
+  const newPassword = readNewPassword(body, 'newPassword', errors);
+  if (currentPassword === null || newPassword === null || errors.length > 0) {
+    sendInvalidBody(res, errors);
+    return;
+  }
+  const id = caller.session.userId;
+  const currentHash = await deps.accounts.findPasswordHash(id);
+  if (
+    currentHash !== null &&
+    (await deps.sessions.find(caller.token)) !== null &&
+    (await deps.passwords.verify(currentPassword, currentHash))
+  ) {
+    const newHash = await deps.passwords.hash(newPassword);
+    if (await deps.accounts.changePassword(id, currentHash, newHash)) {
+      clearSessionCookies(req, res);
+      res.status(204).end();
+      return;
+    }
+  }
+  sendProblem(res, 'invalid-current-password', 'The current password is wrong.');
 }
 
 async function getMe(deps: AuthRouteDeps, req: Request, res: Response): Promise<void> {
@@ -191,6 +296,28 @@ async function putInterests(deps: AuthRouteDeps, req: Request, res: Response): P
   res.json(accountView(account));
 }
 
+async function putDisplayName(deps: AuthRouteDeps, req: Request, res: Response): Promise<void> {
+  const caller = await requireCaller(req, res, deps.sessions, deps.now());
+  if (caller === null) return;
+  const body = readObjectBody(req, res);
+  if (body === null) return;
+
+  const errors: ParameterError[] = [];
+  unknownFields(body, ['displayName'], errors);
+  const displayName = readDisplayName(body, errors);
+  if (errors.length > 0 || displayName === null) {
+    sendInvalidBody(res, errors);
+    return;
+  }
+
+  const account = await deps.accounts.setDisplayName(caller.session.userId, displayName);
+  if (account === null) {
+    sendProblem(res, 'unauthenticated', 'The account of this session no longer exists.');
+    return;
+  }
+  res.json(accountView(account));
+}
+
 function clearSessionCookies(req: Request, res: Response): void {
   const base = { sameSite: 'lax' as const, path: '/', secure: req.secure };
   res.clearCookie(SESSION_COOKIE_NAME, { ...base, httpOnly: true });
@@ -204,10 +331,20 @@ async function startSession(
   account: Account,
   now: Date,
   status: 200 | 201,
+  passwordVersion: number,
 ): Promise<void> {
   const token = newSessionToken();
   const expiresAt = new Date(now.getTime() + SESSION_LIFETIME_MS);
-  await deps.sessions.create(token, { userId: account.id, role: account.role, expiresAt });
+  if (
+    !(await deps.sessions.create(
+      token,
+      { userId: account.id, role: account.role, expiresAt },
+      passwordVersion,
+    ))
+  ) {
+    sendProblem(res, 'invalid-credentials', 'The email or the password is wrong.');
+    return;
+  }
   const base = {
     sameSite: 'lax' as const,
     path: '/',
@@ -249,6 +386,34 @@ function readEmail(
   return email;
 }
 
+function readNewPassword(
+  body: Record<string, unknown>,
+  field: 'password' | 'newPassword',
+  errors: ParameterError[],
+): string | null {
+  const password = requiredString(body, field, errors);
+  if (password !== null && (characters(password) < 8 || characters(password) > 128)) {
+    errors.push({ parameter: field, detail: 'Use 8 to 128 characters.' });
+  }
+  return password;
+}
+
+function readDisplayName(body: Record<string, unknown>, errors: ParameterError[]): string | null {
+  const displayName = requiredString(body, 'displayName', errors)?.trim();
+  if (displayName === undefined) return null;
+  if (displayName === '' || characters(displayName) > 60) {
+    errors.push({ parameter: 'displayName', detail: 'Use 1 to 60 characters, not only spaces.' });
+    return null;
+  }
+  if (/\p{Surrogate}/u.test(displayName) || displayName.includes('\0')) {
+    errors.push({
+      parameter: 'displayName',
+      detail: 'Use valid Unicode text without NUL characters.',
+    });
+    return null;
+  }
+  return displayName;
+}
 function readInterests(value: unknown, errors: ParameterError[]): Interest[] | null {
   if (!Array.isArray(value)) {
     errors.push({

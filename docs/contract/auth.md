@@ -2,21 +2,25 @@
 
 AI Travel Planner API · CSC13114 · 23KTPM1 · written on 5 Dec 2026
 
-This file is the specification of five endpoints. The tests in `apps/api/test/contract/` test the
+This file is the specification of the endpoints below. The tests in `apps/api/test/contract/` test the
 server against it. If the code and this file disagree, the code is wrong. To change this file,
 change it in its own commit that says why, in the same pull request as the matching test change.
 
-| Endpoint                 | What it does                         |
-| ------------------------ | ------------------------------------ |
-| `POST /v1/auth/sign-up`  | makes an account, and signs in to it |
-| `POST /v1/auth/sign-in`  | signs in to an account               |
-| `POST /v1/auth/sign-out` | ends the session of the token        |
-| `GET /v1/me`             | returns the account of the caller    |
-| `PUT /v1/me/interests`   | replaces the interests of the caller |
+| Endpoint                        | What it does                            |
+| ------------------------------- | --------------------------------------- |
+| `POST /v1/auth/sign-up`         | makes an account, and signs in to it    |
+| `POST /v1/auth/sign-in`         | signs in to an account                  |
+| `POST /v1/auth/sign-out`        | ends the session of the token           |
+| `GET /v1/me`                    | returns the account of the caller       |
+| `PUT /v1/me/interests`          | replaces the interests of the caller    |
+| `PUT /v1/me/display-name`       | updates the display name of the caller  |
+| `POST /v1/auth/forgot-password` | requests a password reset email         |
+| `POST /v1/auth/reset-password`  | sets a new password using a reset token |
+| `POST /v1/auth/change-password` | changes the signed-in caller's password |
 
-The session is the only source of the user id, for every endpoint and for every tool of the agent.
-No endpoint takes a user id from the client. So no caller can read or change the account of another
-person.
+Authenticated endpoints and agent tools take the user id from the session. The reset endpoint
+identifies the account through a reset token delivered to its email address. No endpoint takes a
+user id from the client.
 
 ## 1. Conventions
 
@@ -33,12 +37,15 @@ Section 1 of [`get-places.md`](get-places.md) applies here too. These rules are 
 Every error is a problem details object, as section 2 of `get-places.md` tells. These endpoints use
 the slugs below, and also `not-found`, `method-not-allowed` and `internal` of `get-places.md`.
 
-| Slug                  | Status | Title                   | When                                                    |
-| --------------------- | ------ | ----------------------- | ------------------------------------------------------- |
-| `validation`          | 400    | Invalid request         | the body is not a JSON object, or a field breaks a rule |
-| `unauthenticated`     | 401    | Sign-in required        | the request has no valid session token                  |
-| `invalid-credentials` | 401    | Wrong email or password | no account has the email, or the password is wrong      |
-| `email-taken`         | 409    | Email already used      | another account has the email, whatever the letter case |
+| Slug                            | Status | Title                         | When                                                    |
+| ------------------------------- | ------ | ----------------------------- | ------------------------------------------------------- |
+| `validation`                    | 400    | Invalid request               | the body is not a JSON object, or a field breaks a rule |
+| `unauthenticated`               | 401    | Sign-in required              | the request has no valid session token                  |
+| `invalid-credentials`           | 401    | Wrong email or password       | no account has the email, or the password is wrong      |
+| `email-taken`                   | 409    | Email already used            | another account has the email, whatever the letter case |
+| `invalid-reset-token`           | 400    | Invalid reset link            | the reset token is unknown, expired, replaced or used   |
+| `invalid-current-password`      | 401    | Wrong current password        | the current password does not match                     |
+| `password-recovery-unavailable` | 503    | Password recovery unavailable | email delivery is not configured                        |
 
 For `validation`, `errors` lists one item for each wrong field:
 `{ "parameter": "<field>", "detail": "<text>" }`. The field is a name of the body, for example
@@ -115,7 +122,7 @@ the SHA-256 of the token. A token is a secret: the client never puts it in a URL
 | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `email`       | required string. Spaces at the start and the end go, and letters become lowercase. Then it is an email address of 254 characters at most |
 | `password`    | required string of 8 to 128 characters. The server keeps it as it is, with its spaces                                                    |
-| `displayName` | required string. Spaces at the start and the end go. Then it has 1 to 60 characters                                                      |
+| `displayName` | required Unicode string without NUL characters. Spaces at the start and end go. It then has 1 to 60 Unicode code points                  |
 
 - `201` with a Session. The account is new, and the session is its first.
 - `400 validation`: a field breaks its rule, or the body has another field, such as `role`.
@@ -165,7 +172,60 @@ nightlife, shopping, entertainment, local_life, family, music, view
 - `400 validation`: one item for each wrong value, for example `interests[2]`.
 - `401 unauthenticated`: the token is missing, is not valid, or is expired.
 
-### 4.6 Other methods
+### 4.6 `POST /v1/auth/forgot-password`
+
+The body has one field, `email`, with the same rules as sign-up. No session is required.
+
+- `202` with an empty body for a valid request when email delivery is configured. The status and
+  body are the same for any email, including during the cooldown or after a delivery failure.
+- `400 validation` when the body or email is invalid.
+- `503 password-recovery-unavailable` when email delivery is disabled, regardless of the address.
+
+For a registered address, the server attempts to email a link with a token. The server stores only
+the SHA-256 of the 32 random token bytes encoded as a 43-character base64url string. The token
+expires 30 minutes after issue. An account can receive one token per five minutes. A newly issued
+token replaces any previous one. The browser link carries the token in its URL fragment and sends
+it to the reset endpoint in the JSON body.
+
+### 4.7 `POST /v1/auth/reset-password`
+
+The body has two required strings, `token` and `newPassword`. The password follows the sign-up
+rules. No session is required.
+
+- `204` when the token is accepted. The server replaces the password, consumes the token and
+  revokes all sessions for that account. The user can then sign in with the new password.
+- `400 validation` when the body, password or token format is invalid.
+- `400 invalid-reset-token` for a well-formed token that cannot be used. Only one request can
+  successfully use the same token.
+
+### 4.8 `POST /v1/auth/change-password`
+
+Requires a valid session. The body has two required strings, `currentPassword` and
+`newPassword`. The new password follows the sign-up rules.
+
+- `204` when the current password matches. The server replaces the password, invalidates any
+  pending reset link, revokes all sessions for that account and clears the caller's session cookies.
+- `400 validation` when the body or password fields are invalid.
+- `401 unauthenticated` when the session is missing, invalid or expired.
+- `401 invalid-current-password` when verification fails or another request already changed the
+  password after verification started.
+
+### 4.9 `PUT /v1/me/display-name`
+
+```json
+{ "displayName": "Nguyễn An" }
+```
+
+Requires a valid session. The body has one field, `displayName`, with the same rules as sign-up.
+Different accounts may use the same display name.
+
+- `200` with the updated Account. The server updates only its `displayName`. Existing sessions
+  remain valid, and account and group reads return the new name.
+- `400 validation` when the body or display name is invalid.
+- `401 unauthenticated` when the session is missing, invalid or expired. The server checks the
+  session before validating the body.
+
+### 4.10 Other methods
 
 A method that this file does not list gets `405 method-not-allowed`, with an `Allow` header. For
 example, `GET /v1/auth/sign-in` gets `Allow: POST`.
@@ -178,6 +238,8 @@ optional field in a response does not break a client (section 1 of `get-places.m
 
 ### 5.1 Changes
 
-| Date       | Change              | Why                            |
-| ---------- | ------------------- | ------------------------------ |
-| 5 Dec 2026 | first version (#10) | accounts and sessions for PA#3 |
+| Date        | Change                       | Why                                               |
+| ----------- | ---------------------------- | ------------------------------------------------- |
+| 5 Dec 2026  | first version (#10)          | accounts and sessions for PA#3                    |
+| 14 Dec 2026 | password recovery and change | let users recover or update their credentials     |
+| 14 Dec 2026 | display name updates         | let users change the name visible to their groups |

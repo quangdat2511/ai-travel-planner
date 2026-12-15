@@ -1,26 +1,22 @@
 import { type SubmitEvent, useState } from 'react';
-import { INTEREST_OPTIONS } from '../api/auth.js';
 import { useAuth } from '../auth/useAuth.js';
 import { ProblemBanner } from '../components/ProblemBanner.js';
+import { ProfileSettings } from './ProfileSettings.js';
 
 export interface AuthAndProfilePageProps {
   onSignedIn?: () => void;
+  onForgotPassword?: () => void;
 }
 
-export function AuthAndProfilePage({ onSignedIn }: AuthAndProfilePageProps) {
-  const { status, session, signIn, signUp, updateInterests } = useAuth();
+export function AuthAndProfilePage({ onSignedIn, onForgotPassword }: AuthAndProfilePageProps) {
+  const { status, session, signIn, signUp } = useAuth();
+  const [passwordChanged, setPasswordChanged] = useState(false);
   const [mode, setMode] = useState<'sign-in' | 'sign-up'>('sign-in');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<unknown>(null);
-
-  const [draftInterests, setDraftInterests] = useState<string[] | null>(null);
-  const [savingInterests, setSavingInterests] = useState(false);
-  const [interestsSaved, setInterestsSaved] = useState(false);
-
-  const selectedInterests = draftInterests ?? session?.interests ?? [];
 
   async function handleAuthSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -33,7 +29,7 @@ export function AuthAndProfilePage({ onSignedIn }: AuthAndProfilePageProps) {
         await signUp({ email, password, displayName });
       }
       setPassword('');
-      setDraftInterests(null);
+      setPasswordChanged(false);
       onSignedIn?.();
     } catch (err) {
       setError(err);
@@ -42,85 +38,28 @@ export function AuthAndProfilePage({ onSignedIn }: AuthAndProfilePageProps) {
     }
   }
 
-  function toggleInterest(value: string) {
-    setInterestsSaved(false);
-    const current = draftInterests ?? session?.interests ?? [];
-    setDraftInterests(
-      current.includes(value) ? current.filter((item) => item !== value) : [...current, value],
+  if (status === 'authenticated' && session !== null) {
+    return (
+      <ProfileSettings
+        key={session.id}
+        account={session}
+        onPasswordChanged={() => {
+          setPassword('');
+          setMode('sign-in');
+          setError(null);
+          setPasswordChanged(true);
+        }}
+      />
     );
   }
 
-  async function handleSaveInterests(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError(null);
-    setInterestsSaved(false);
-    setSavingInterests(true);
-    try {
-      await updateInterests(selectedInterests);
-      setDraftInterests(null);
-      setInterestsSaved(true);
-    } catch (err) {
-      setError(err);
-    } finally {
-      setSavingInterests(false);
-    }
-  }
-
-  if (status === 'authenticated' && session !== null) {
+  if (status === 'loading') {
     return (
-      <section className="page-section" aria-labelledby="profile-heading">
-        <h1 id="profile-heading">Hồ sơ cá nhân &amp; Sở thích</h1>
-
-        <div className="card profile-summary">
-          <dl className="info-list">
-            <div>
-              <dt>Tên hiển thị</dt>
-              <dd>{session.displayName}</dd>
-            </div>
-            <div>
-              <dt>Email</dt>
-              <dd>{session.email}</dd>
-            </div>
-            <div>
-              <dt>Vai trò</dt>
-              <dd>{session.role}</dd>
-            </div>
-          </dl>
-        </div>
-
-        <ProblemBanner error={error} />
-
-        <form className="card" onSubmit={(event) => void handleSaveInterests(event)}>
-          <h2>Sở thích du lịch</h2>
-          <p className="muted-text">
-            Chọn các chủ đề bạn quan tâm để gợi ý lịch trình phù hợp hơn.
-          </p>
-
-          <div className="interest-grid">
-            {INTEREST_OPTIONS.map((option) => {
-              const checked = selectedInterests.includes(option.value);
-              return (
-                <label key={option.value} className="checkbox-chip">
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => {
-                      toggleInterest(option.value);
-                    }}
-                  />
-                  <span>{option.label}</span>
-                </label>
-              );
-            })}
-          </div>
-
-          <div className="form-actions">
-            <button type="submit" className="btn-primary" disabled={savingInterests}>
-              {savingInterests ? 'Đang lưu...' : 'Lưu sở thích'}
-            </button>
-            {interestsSaved && <span className="status-ok">Đã lưu sở thích thành công.</span>}
-          </div>
-        </form>
+      <section className="page-section auth-section" aria-busy="true">
+        <h1>Hồ sơ cá nhân</h1>
+        <p className="card" role="status">
+          Đang tải thông tin tài khoản...
+        </p>
       </section>
     );
   }
@@ -128,6 +67,11 @@ export function AuthAndProfilePage({ onSignedIn }: AuthAndProfilePageProps) {
   return (
     <section className="page-section auth-section" aria-labelledby="auth-heading">
       <h1 id="auth-heading">{mode === 'sign-in' ? 'Đăng nhập' : 'Đăng ký tài khoản'}</h1>
+      {passwordChanged && (
+        <p className="status-ok" role="status">
+          Đã đổi mật khẩu. Hãy đăng nhập lại bằng mật khẩu mới.
+        </p>
+      )}
 
       <div className="tab-row" role="tablist" aria-label="Chế độ tài khoản">
         <button
@@ -213,6 +157,27 @@ export function AuthAndProfilePage({ onSignedIn }: AuthAndProfilePageProps) {
           </button>
         </div>
       </form>
+      {mode === 'sign-in' && (
+        <div className="form-actions">
+          <a
+            href="/forgot-password"
+            onClick={(event) => {
+              if (
+                onForgotPassword === undefined ||
+                event.ctrlKey ||
+                event.metaKey ||
+                event.shiftKey ||
+                event.altKey
+              )
+                return;
+              event.preventDefault();
+              onForgotPassword();
+            }}
+          >
+            Quên mật khẩu?
+          </a>
+        </div>
+      )}
     </section>
   );
 }
