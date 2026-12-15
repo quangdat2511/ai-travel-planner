@@ -38,6 +38,16 @@ const STEP1_TOOLS: readonly ModelToolDefinition[] = PLAN_TOOL_DEFINITIONS.filter
 
 export type AgentLimitReason = 'repair_rounds' | 'tool_calls' | 'timeout';
 
+export interface AgentUsage {
+  toolCalls: number;
+  repairRounds: number;
+  elapsedMs: number;
+}
+
+export function newAgentUsage(): AgentUsage {
+  return { toolCalls: 0, repairRounds: 0, elapsedMs: 0 };
+}
+
 export interface ProposedPlace {
   placeId: string;
   reason: string;
@@ -52,6 +62,7 @@ export interface TripWindow {
 }
 
 export interface ProposePlacesInput {
+  agentUsage?: AgentUsage;
   trip: TripWindow;
   userId?: string;
   prompt: string | null;
@@ -66,6 +77,7 @@ export interface ProposePlacesOutput {
 }
 
 export interface BuildScheduleInput {
+  agentUsage?: AgentUsage;
   trip: TripWindow;
   userId?: string;
   prompt: string | null;
@@ -124,7 +136,7 @@ const proposeOutputSchema = z.object({
 interface LoopState {
   messages: ModelMessage[];
   toolLog: ToolLogEntry[];
-  toolCallsUsed: number;
+  agentUsage: AgentUsage;
   usage: TokenUsage;
   deadlineMs: number;
   limitReached: AgentLimitReason | null;
@@ -200,8 +212,35 @@ export class ModelPlanAgent implements PlanAgent {
     this.fallback = new FakePlanAgent(options.toolDeps.places);
   }
 
-  async proposePlaces(input: ProposePlacesInput): Promise<ProposePlacesOutput> {
+  proposePlaces(input: ProposePlacesInput): Promise<ProposePlacesOutput> {
+    return this.runPhase(input.agentUsage ?? newAgentUsage(), (startedAt, agentUsage) =>
+      this.runProposal(input, startedAt, agentUsage),
+    );
+  }
+
+  buildSchedule(input: BuildScheduleInput): Promise<BuildScheduleOutput> {
+    return this.runPhase(input.agentUsage ?? newAgentUsage(), (startedAt, agentUsage) =>
+      this.runSchedule(input, startedAt, agentUsage),
+    );
+  }
+
+  private async runPhase<T>(
+    agentUsage: AgentUsage,
+    run: (startedAt: Date, agentUsage: AgentUsage) => Promise<T>,
+  ): Promise<T> {
     const startedAt = this.now();
+    try {
+      return await run(startedAt, agentUsage);
+    } finally {
+      agentUsage.elapsedMs += Math.max(0, this.now().getTime() - startedAt.getTime());
+    }
+  }
+
+  private async runProposal(
+    input: ProposePlacesInput,
+    startedAt: Date,
+    agentUsage: AgentUsage,
+  ): Promise<ProposePlacesOutput> {
     const state: LoopState = {
       messages: [
         {
@@ -227,9 +266,9 @@ export class ModelPlanAgent implements PlanAgent {
         },
       ],
       toolLog: [],
-      toolCallsUsed: 0,
+      agentUsage,
       usage: { ...EMPTY_USAGE },
-      deadlineMs: startedAt.getTime() + MAX_DURATION_MS,
+      deadlineMs: startedAt.getTime() + MAX_DURATION_MS - agentUsage.elapsedMs,
       limitReached: null,
     };
 
@@ -251,9 +290,13 @@ export class ModelPlanAgent implements PlanAgent {
     const warnings: string[] = [];
     let bestProposal: ProposePlacesOutput | null = null;
     let repairRounds = 0;
+    const repairsRemaining = MAX_REPAIR_ROUNDS - agentUsage.repairRounds;
 
-    for (let attempt = 0; attempt <= MAX_REPAIR_ROUNDS; attempt += 1) {
-      if (attempt > 0) repairRounds = attempt;
+    for (let attempt = 0; attempt <= repairsRemaining; attempt += 1) {
+      if (attempt > 0 && this.now().getTime() < state.deadlineMs) {
+        repairRounds += 1;
+        agentUsage.repairRounds += 1;
+      }
 
       const turn = await this.runTurnWithTools(state, STEP1_TOOLS, toolContext, fullDeps);
       if (turn.kind === 'limit') {
@@ -265,18 +308,14 @@ export class ModelPlanAgent implements PlanAgent {
           this.now().getTime() < state.deadlineMs
         ) {
           try {
-            const finalResp = await this.modelClient.generate({
-              messages: [
-                ...state.messages,
-                {
-                  role: 'user',
-                  content:
-                    'Tool call limit reached. Using ONLY the tool results already in this conversation, return JSON ONLY: {"places":[{"placeId":"...","score":8,"reason":"..."}],"dayFrame":"..."} with 8 to 12 places.',
-                },
-              ],
-              timeoutMs: Math.max(1, state.deadlineMs - this.now().getTime()),
-            });
-            state.usage = addTokenUsage(state.usage, finalResp.usage);
+            const finalResp = await this.generateWithinDeadline(state, [
+              ...state.messages,
+              {
+                role: 'user',
+                content:
+                  'Tool call limit reached. Using ONLY the tool results already in this conversation, return JSON ONLY: {"places":[{"placeId":"...","score":8,"reason":"..."}],"dayFrame":"..."} with 8 to 12 places.',
+              },
+            ]);
             const recovered = this.parseProposeResponse(finalResp.content, input.catalog);
             if (
               recovered.ok &&
@@ -284,8 +323,8 @@ export class ModelPlanAgent implements PlanAgent {
             ) {
               bestProposal = recovered.output;
             }
-          } catch {
-            // Keep bestProposal / fallback if finalization fails.
+          } catch (error) {
+            this.recordFinalizationTimeout(error, state, warnings);
           }
         }
         break;
@@ -304,7 +343,7 @@ export class ModelPlanAgent implements PlanAgent {
         blockedViolations.push(parsed.error);
       }
 
-      if (attempt >= MAX_REPAIR_ROUNDS) {
+      if (attempt >= repairsRemaining) {
         state.limitReached = 'repair_rounds';
         warnings.push(limitWarning('repair_rounds'));
         break;
@@ -349,8 +388,11 @@ export class ModelPlanAgent implements PlanAgent {
     return finalOutput;
   }
 
-  async buildSchedule(input: BuildScheduleInput): Promise<BuildScheduleOutput> {
-    const startedAt = this.now();
+  private async runSchedule(
+    input: BuildScheduleInput,
+    startedAt: Date,
+    agentUsage: AgentUsage,
+  ): Promise<BuildScheduleOutput> {
     const state: LoopState = {
       messages: [
         {
@@ -392,9 +434,9 @@ export class ModelPlanAgent implements PlanAgent {
         },
       ],
       toolLog: [],
-      toolCallsUsed: 0,
+      agentUsage,
       usage: { ...EMPTY_USAGE },
-      deadlineMs: startedAt.getTime() + MAX_DURATION_MS,
+      deadlineMs: startedAt.getTime() + MAX_DURATION_MS - agentUsage.elapsedMs,
       limitReached: null,
     };
 
@@ -418,9 +460,13 @@ export class ModelPlanAgent implements PlanAgent {
     let bestViolationCount = Number.POSITIVE_INFINITY;
     let bestSatisfiesPinRemove = false;
     let repairRounds = 0;
+    const repairsRemaining = MAX_REPAIR_ROUNDS - agentUsage.repairRounds;
 
-    for (let attempt = 0; attempt <= MAX_REPAIR_ROUNDS; attempt += 1) {
-      if (attempt > 0) repairRounds = attempt;
+    for (let attempt = 0; attempt <= repairsRemaining; attempt += 1) {
+      if (attempt > 0 && this.now().getTime() < state.deadlineMs) {
+        repairRounds += 1;
+        agentUsage.repairRounds += 1;
+      }
 
       const turn = await this.runTurnWithTools(state, PLAN_TOOL_DEFINITIONS, toolContext, fullDeps);
       if (turn.kind === 'limit') {
@@ -432,18 +478,14 @@ export class ModelPlanAgent implements PlanAgent {
           this.now().getTime() < state.deadlineMs
         ) {
           try {
-            const finalResp = await this.modelClient.generate({
-              messages: [
-                ...state.messages,
-                {
-                  role: 'user',
-                  content:
-                    'Tool call limit reached. Using ONLY the tool results already in this conversation, output your best valid schedule JSON ONLY: {"schedule":{"days":[...]}}.',
-                },
-              ],
-              timeoutMs: Math.max(1, state.deadlineMs - this.now().getTime()),
-            });
-            state.usage = addTokenUsage(state.usage, finalResp.usage);
+            const finalResp = await this.generateWithinDeadline(state, [
+              ...state.messages,
+              {
+                role: 'user',
+                content:
+                  'Tool call limit reached. Using ONLY the tool results already in this conversation, output your best valid schedule JSON ONLY: {"schedule":{"days":[...]}}.',
+              },
+            ]);
             const extracted = extractScheduleCandidate(finalResp.content);
             if (extracted.ok) {
               const pinRemoveErrors = checkPinRemoveInvariants(
@@ -469,8 +511,8 @@ export class ModelPlanAgent implements PlanAgent {
                 bestSatisfiesPinRemove = satisfiesPinRemove;
               }
             }
-          } catch {
-            // Keep bestSchedule / fallback if finalization fails.
+          } catch (error) {
+            this.recordFinalizationTimeout(error, state, warnings);
           }
         }
         break;
@@ -479,7 +521,7 @@ export class ModelPlanAgent implements PlanAgent {
       const extracted = extractScheduleCandidate(turn.content);
       if (!extracted.ok) {
         blockedViolations.push(extracted.error);
-        if (attempt >= MAX_REPAIR_ROUNDS) {
+        if (attempt >= repairsRemaining) {
           state.limitReached = 'repair_rounds';
           warnings.push(limitWarning('repair_rounds'));
           break;
@@ -528,7 +570,7 @@ export class ModelPlanAgent implements PlanAgent {
 
       blockedViolations.push(...allIssues);
 
-      if (attempt >= MAX_REPAIR_ROUNDS) {
+      if (attempt >= repairsRemaining) {
         state.limitReached = 'repair_rounds';
         warnings.push(limitWarning('repair_rounds'));
         break;
@@ -582,29 +624,14 @@ export class ModelPlanAgent implements PlanAgent {
     { kind: 'message'; content: string | null } | { kind: 'limit'; reason: AgentLimitReason }
   > {
     for (;;) {
-      const remainingMs = state.deadlineMs - this.now().getTime();
-      if (remainingMs <= 0) {
-        return { kind: 'limit', reason: 'timeout' };
-      }
-
       let response;
       try {
-        response = await this.modelClient.generate({
-          messages: state.messages,
-          tools,
-          timeoutMs: remainingMs,
-        });
+        response = await this.generateWithinDeadline(state, state.messages, tools);
       } catch (error) {
         if (error instanceof ModelClientError && error.code === 'timeout') {
           return { kind: 'limit', reason: 'timeout' };
         }
         throw error;
-      }
-
-      state.usage = addTokenUsage(state.usage, response.usage);
-
-      if (this.now().getTime() >= state.deadlineMs) {
-        return { kind: 'limit', reason: 'timeout' };
       }
 
       if (response.toolCalls.length === 0) {
@@ -625,12 +652,12 @@ export class ModelPlanAgent implements PlanAgent {
         if (this.now().getTime() >= state.deadlineMs) {
           return { kind: 'limit', reason: 'timeout' };
         }
-        if (state.toolCallsUsed >= MAX_TOOL_CALLS) {
+        if (state.agentUsage.toolCalls >= MAX_TOOL_CALLS) {
           return { kind: 'limit', reason: 'tool_calls' };
         }
 
+        state.agentUsage.toolCalls += 1;
         const result = await executePlanTool(call.name, call.arguments, toolContext, toolDeps);
-        state.toolCallsUsed += 1;
         state.messages.push({
           role: 'tool',
           toolCallId: call.id,
@@ -638,6 +665,33 @@ export class ModelPlanAgent implements PlanAgent {
           content: JSON.stringify(result),
         });
       }
+    }
+  }
+
+  private async generateWithinDeadline(
+    state: LoopState,
+    messages: readonly ModelMessage[],
+    tools?: readonly ModelToolDefinition[],
+  ) {
+    const timeoutMs = state.deadlineMs - this.now().getTime();
+    if (timeoutMs <= 0) throw new ModelClientError('timeout', limitWarning('timeout'));
+
+    const response = await this.modelClient.generate({
+      messages,
+      ...(tools === undefined ? {} : { tools }),
+      timeoutMs,
+    });
+    state.usage = addTokenUsage(state.usage, response.usage);
+    if (this.now().getTime() >= state.deadlineMs) {
+      throw new ModelClientError('timeout', limitWarning('timeout'));
+    }
+    return response;
+  }
+
+  private recordFinalizationTimeout(error: unknown, state: LoopState, warnings: string[]): void {
+    if (error instanceof ModelClientError && error.code === 'timeout') {
+      state.limitReached = 'timeout';
+      warnings.push(limitWarning('timeout'));
     }
   }
 

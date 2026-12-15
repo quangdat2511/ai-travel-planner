@@ -118,6 +118,60 @@ describe('migration 0003_trips_and_plans and Postgres repositories', () => {
     expect(await plans.listVisibleForUser('t-1', 'u-an')).toHaveLength(1);
   });
 
+  it('preserves budget after a failed confirmation and prevents concurrent or expired reuse', async () => {
+    const now = new Date('2026-12-08T07:00:00Z');
+    const until = new Date(now.getTime() + 90_000);
+    const nextUntil = new Date(until.getTime() + 90_000);
+    const trip = await trips.create({
+      id: 't-budget',
+      groupId: 'g-weekend',
+      title: 'Saigon Weekend',
+      startDate: '2026-12-12',
+      endDate: '2026-12-13',
+      createdBy: 'u-linh',
+      createdAt: now,
+    });
+    const proposalUsage = { toolCalls: 8, repairRounds: 1, elapsedMs: 60_000 };
+    const plan = await plans.create({
+      id: 'p-budget',
+      tripId: trip.id,
+      groupId: trip.groupId,
+      createdBy: trip.createdBy,
+      prompt: null,
+      idempotencyKey: null,
+      requestHash: null,
+      proposedPlaces: [{ placeId: 'banh-mi-anh', reason: 'Popular' }],
+      dayFrame: null,
+      warnings: [],
+      createdAt: now,
+      agentUsage: proposalUsage,
+    });
+
+    const attempts = await Promise.all([
+      plans.reserveConfirmation(plan.id, now, until),
+      plans.reserveConfirmation(plan.id, now, until),
+    ]);
+    expect(attempts.filter((attempt) => attempt === null)).toHaveLength(1);
+    expect(attempts.find((attempt) => attempt !== null)?.agentUsage).toEqual(proposalUsage);
+
+    const retryUsage = { toolCalls: 10, repairRounds: 2, elapsedMs: 70_000 };
+    await plans.releaseConfirmation(plan.id, until, retryUsage);
+    const reopened = new PostgresPlanRepository(db);
+    expect((await reopened.reserveConfirmation(plan.id, now, until))?.agentUsage).toEqual(
+      retryUsage,
+    );
+
+    expect(await reopened.reserveConfirmation(plan.id, until, nextUntil)).toMatchObject({
+      agentUsage: null,
+      confirmationUntil: nextUntil,
+    });
+    await plans.releaseConfirmation(plan.id, until, retryUsage);
+    expect(await reopened.findById(plan.id)).toMatchObject({
+      agentUsage: null,
+      confirmationUntil: nextUntil,
+    });
+  });
+
   it('reverts 0003_trips_and_plans cleanly with migrateDown', async () => {
     const tempDb = await pgliteDb();
     try {
