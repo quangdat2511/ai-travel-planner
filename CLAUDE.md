@@ -12,8 +12,9 @@ the `AI-LOG.md` entry that caused it.
 - `apps/api`: Express 5 API. zod checks every input. Vitest and supertest for tests.
 - Data: Postgres through `pg`, behind repository interfaces. Unit tests use PGlite. The places come
   from the shared dataset in `data/`, and the agent command reads `travel-eval/data/`.
-- Model: `deepseek/deepseek-v4.1-flash-1017` on OpenRouter (README, "Model and spending cap"). Only
-  the backend calls the model, through the seven tools of the brief.
+- Model: `deepseek/deepseek-v4.1-flash-1017` on OpenRouter for the deploy, and
+  `upstage/solar-mini-4-5` on OpenRouter for the CI `eval` job (README, "Model and spending cap").
+  Only the backend calls the model, through the seven tools of the brief.
 
 ## Commands
 
