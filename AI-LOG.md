@@ -200,3 +200,24 @@ Vitest, gitleaks and the six required checks on main) checked every pull request
   120,000.
 - R9. Treating `openingHours: null` as open. The contract says such a place never matches
   `openAt`, and `data/README.md` excludes it from an itinerary, so V2 refuses it.
+
+# AI-LOG: PA#4
+
+## Changed
+
+- Issue #53 (15 Dec 2026). Codex added seven team requests in `bd4936b` before changing the
+  eval agent. The baseline real-model run used `opencode/deepseek-v4.1-flash-free` with the
+  published data and checker. All 10 requests passed, including `t04`–`t07` and the honest
+  budget request `t08`. There were no profile lookups in that run. The tool structure rate
+  was 65/65 (100%) and p90 was 22.8 s.
+- The offline regression test did ask for a profile and failed against the old runner because it
+  returned the other member's interests. The fix in `5e6665f` separates preference strings from
+  the planning constraints, sends the effective group cap without the private individual caps,
+  and denies profile calls in code. The regression test passed after the fix. It also checks
+  that ordinary budget-friendly preferences are kept in the model input.
+- The repeat with DeepSeek's free tier returned HTTP 429 before scoring. The first Gemini 3.5
+  Flash-Lite probe reached the 90 s deadline without a plan. Gemini 3 Flash Preview returned
+  valid plans for `t01`–`t04`, then reached the deadline in `t05` and `t06` before any tool ran.
+  We stopped that batch after `t06`. The project configuration could not start an OpenRouter
+  run because it had no API key, and Iceman's free tier also returned HTTP 429. A complete
+  real-model run of the updated agent is still pending. The local `npm run check` passed.
