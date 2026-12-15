@@ -52,3 +52,49 @@ jobs:
           tar -xzf "$archive" gitleaks
       - name: Scan every commit for secrets
         run: ./gitleaks git --redact --verbose --exit-code 1 .
+
+  eval:
+    name: eval
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      OPENROUTER_BASE_URL: https://openrouter.ai/api/v1
+      OPENROUTER_MODEL: deepseek/deepseek-v4.1-flash-1017
+      OPENROUTER_PROVIDER: relace/fp4
+      OPENROUTER_REASONING_EFFORT: low
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Check eval dataset integrity
+        run: node travel-eval/eval.mjs --data travel-eval/data --check-data
+      - name: Run agent and score dev set
+        run: |
+          out="${RUNNER_TEMP}/eval-dev"
+          mkdir -p "$out"
+          npm run eval:agent -- \
+            --data travel-eval/data \
+            --requests travel-eval/dev-set/requests.jsonl \
+            --out "$out"
+          node travel-eval/eval.mjs \
+            --data travel-eval/data \
+            --requests travel-eval/dev-set/requests.jsonl \
+            --plans "$out/plans.jsonl" \
+            --tools "$out/tool-log.jsonl"
+      - name: Run agent and score team requests
+        run: |
+          out="${RUNNER_TEMP}/eval-team"
+          mkdir -p "$out"
+          npm run eval:agent -- \
+            --data travel-eval/data \
+            --requests eval/team-requests.jsonl \
+            --out "$out"
+          node travel-eval/eval.mjs \
+            --data travel-eval/data \
+            --requests eval/team-requests.jsonl \
+            --plans "$out/plans.jsonl" \
+            --tools "$out/tool-log.jsonl"
