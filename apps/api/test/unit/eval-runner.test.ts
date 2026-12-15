@@ -530,4 +530,89 @@ describe('eval runner and tools', () => {
     expect(assistantToolIds).toHaveLength(12);
     expect(toolResponseIds).toEqual(assistantToolIds);
   });
+
+  it.each([1, 2])(
+    'shares the repair limit with finalization after %i prior repairs',
+    async (priorRepairs) => {
+      const dataset = await loadDataset(EVAL_DATA_DIR);
+      const req: EvalRequest = {
+        id: 'r-shared-repair-limit',
+        asOf: '2026-12-14',
+        dates: ['2026-12-14'],
+        hours: { from: '08:00', to: '18:00' },
+        startingPoint: 'p014',
+        budget: { kind: 'individual', amount: 300000 },
+        interests: { me: ['history'] },
+      };
+      const invalidDraft = { content: '{"stops":[]}' };
+      const fake = new FakeModelClient([
+        ...Array.from({ length: priorRepairs }, () => invalidDraft),
+        {
+          toolCalls: Array.from({ length: 13 }, (_, index) => ({
+            id: `search-${index + 1}`,
+            name: 'search_places',
+            arguments: '{}',
+          })),
+        },
+        invalidDraft,
+        invalidDraft,
+        invalidDraft,
+      ]);
+
+      const result = await runEvalRequest(req, {
+        modelClient: fake,
+        dataset,
+        catalog: catalogOf(dataset),
+        weather: await loadEvalWeather(EVAL_DATA_DIR),
+      });
+
+      expect(fake.calls.filter((call) => call.tools === undefined)).toHaveLength(3 - priorRepairs);
+      expect(result.repairRounds).toBe(2);
+      expect(result.plan.toolCalls).toBe(12);
+      expect(result.valid).toBe(false);
+    },
+  );
+
+  it.each([0, 12])(
+    'finalizes with matching calls and replies after %i earlier tool calls',
+    async (earlierCalls) => {
+      const dataset = await loadDataset(EVAL_DATA_DIR);
+      const req: EvalRequest = {
+        id: 'r-paired-tool-call-history',
+        asOf: '2026-12-14',
+        dates: ['2026-12-14'],
+        hours: { from: '08:00', to: '18:00' },
+        startingPoint: 'p014',
+        budget: { kind: 'individual', amount: 300000 },
+        interests: { me: ['history'] },
+      };
+      const calls = Array.from({ length: 13 }, (_, index) => ({
+        id: `search-${index + 1}`,
+        name: 'search_places',
+        arguments: '{}',
+      }));
+      const toolBatches =
+        earlierCalls === 0
+          ? [{ toolCalls: calls }]
+          : [{ toolCalls: calls.slice(0, earlierCalls) }, { toolCalls: calls.slice(earlierCalls) }];
+      const fake = new FakeModelClient([...toolBatches, { content: '{"stops":[]}' }]);
+
+      const result = await runEvalRequest(req, {
+        modelClient: fake,
+        dataset,
+        catalog: catalogOf(dataset),
+        weather: await loadEvalWeather(EVAL_DATA_DIR),
+      });
+
+      const messages = fake.calls.find((call) => call.tools === undefined)?.messages ?? [];
+      const callIds = messages.flatMap((message) => message.toolCalls?.map(({ id }) => id) ?? []);
+      const replyIds = messages
+        .filter((message) => message.role === 'tool')
+        .map((message) => message.toolCallId);
+      expect(callIds).toEqual(calls.slice(0, 12).map(({ id }) => id));
+      expect(replyIds).toEqual(callIds);
+      expect(result.toolLog).toHaveLength(12);
+      expect(result.limitReached).toBe('tool_calls');
+    },
+  );
 });

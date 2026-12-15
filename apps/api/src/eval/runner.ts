@@ -319,12 +319,14 @@ export async function runEvalRequest(
                 'Tool call limit (12) reached. Using ONLY the tool results already in this conversation, output your best valid schedule JSON ONLY: {"stops":[...]}.',
             },
           ];
-          for (let r = 0; r <= MAX_REPAIR_ROUNDS; r += 1) {
+          // The first tool-free response finishes the current round.
+          const remainingRepairs = MAX_REPAIR_ROUNDS - repairRounds;
+          for (let r = 0; r <= remainingRepairs; r += 1) {
             if (now().getTime() >= deadlineMs) {
               limitReached = 'timeout';
               break;
             }
-            if (r > 0) repairRounds = Math.max(repairRounds, r);
+            if (r > 0) repairRounds += 1;
             const finalResp = await deps.modelClient.generate({
               messages: finalMessages,
               timeoutMs: deadlineMs - now().getTime(),
@@ -337,7 +339,7 @@ export async function runEvalRequest(
             finalMessages.push({ role: 'assistant', content: finalResp.content });
             const extracted = extractStops(finalResp.content);
             if (!extracted.ok) {
-              if (r >= MAX_REPAIR_ROUNDS) break;
+              if (r >= remainingRepairs) break;
               finalMessages.push({
                 role: 'user',
                 content: `Invalid JSON output (${extracted.error}). Return JSON ONLY: {"stops":[...]}.`,
@@ -350,7 +352,7 @@ export async function runEvalRequest(
               bestViolations = v.violations;
               hasBest = true;
             }
-            if (v.valid || r >= MAX_REPAIR_ROUNDS) break;
+            if (v.valid || r >= remainingRepairs) break;
             const violationLines = v.violations
               .map((err) => `- [${err.rule}]${err.stop !== null ? ` stop ${err.stop}` : ''}: ${err.message}`)
               .join('\n');
