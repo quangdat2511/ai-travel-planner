@@ -201,9 +201,9 @@ Each check is one command. CI runs the same commands, one job each, in
 | Secrets       | CI job `secrets`        | gitleaks, over every commit in history |
 | Eval gate     | CI job `eval`           | `eval:agent` (live model) + `eval.mjs` |
 
-main is protected. A change reaches main only through a pull request, and the required checks in
-ruleset `CI-rule` must pass (including `eval` once enabled by the repo admin). The rule applies to
-admins too. Force-push and branch deletion are off.
+main is protected. A change reaches main only through a pull request, and all seven jobs above are
+required checks in ruleset `CI-rule`. The rule applies to admins too. Force-push and branch deletion
+are off.
 
 ## Configuration and secrets
 

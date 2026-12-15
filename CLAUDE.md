@@ -43,9 +43,9 @@ Run them from the repository root. CI runs exactly these commands.
   value.
 - Change files with the editor tool, then `npm run format`. A Python script on Windows wrote CRLF
   line endings, and `format:check` failed (`AI-LOG.md`, C4).
-- Work on a branch and open a pull request. main is protected by six required checks, and it takes
-  merge commits only (ruleset `CI-rule`). Use Conventional Commits (`feat:`, `fix:`, `test:`,
-  `docs:`, `ci:`, `chore:`).
+- Work on a branch and open a pull request. main is protected by seven required checks (including
+  `eval`), and it takes merge commits only (ruleset `CI-rule`). Use Conventional Commits (`feat:`,
+  `fix:`, `test:`, `docs:`, `ci:`, `chore:`).
 - Give each part its own pull request, and keep each commit to one part. The parts are search,
   groups, one tool, the agent loop, one of the two approval steps, and the validator.
 - Commit a test before the code that it tests, or in the same commit. The PA#3 rubric, criterion 6,
