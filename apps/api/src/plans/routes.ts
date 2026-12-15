@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import express, { type Request, type Response, type Router } from 'express';
 import { z } from 'zod';
 import type { AccountRepository } from '../auth/accounts.js';
@@ -20,12 +21,12 @@ import { ID_PATTERN } from '../places/catalog.js';
 import { MAX_DURATION_MS, newAgentUsage, type PlanAgent } from './agent.js';
 import type { PlanCatalog } from './catalog.js';
 import { computeCost } from './cost.js';
-import type { Forecast } from './forecast.js';
+import { forecastWindow, type Forecast } from './forecast.js';
 import type { DailyPlanLimiter } from './rate-limit.js';
 import type { PlanRecord, PlanRepository, Trip, TripRepository } from './repository.js';
 import { MAX_DAYS, parsePlan, type Plan } from './schedule.js';
 import { memberIdsOf, type SpendingLimits } from './spending.js';
-import { dayNumberOf } from './time.js';
+import { dateOfDayNumber, dayNumberOf } from './time.js';
 import { validatePlan } from './validator.js';
 
 export interface PlanRouteDeps {
@@ -36,7 +37,7 @@ export interface PlanRouteDeps {
   sessions: SessionStore;
   catalog: PlanCatalog;
   agent: PlanAgent;
-  forecast: Forecast | null;
+  loadForecast: (now: Date) => Promise<Forecast | null>;
   planLimiter?: DailyPlanLimiter;
   now: () => Date;
   newId?: () => string;
@@ -316,6 +317,7 @@ async function confirmPlaces(deps: PlanRouteDeps, req: Request, res: Response): 
       .map((p) => p.placeId)
       .filter((id) => !removedSet.has(id));
     const spending = spendingFromGroup(found.group);
+    const forecast = await deps.loadForecast(now).catch(() => null);
     const built = await deps.agent.buildSchedule({
       trip: found.trip,
       userId: caller.session.userId,
@@ -325,7 +327,7 @@ async function confirmPlaces(deps: PlanRouteDeps, req: Request, res: Response): 
       removedPlaceIds: removed,
       spending,
       catalog: deps.catalog,
-      forecast: deps.forecast,
+      forecast,
       agentUsage,
     });
 
@@ -404,7 +406,10 @@ async function editPlan(deps: PlanRouteDeps, req: Request, res: Response): Promi
     cost: costResult.ok ? costResult.cost : null,
     updatedAt: deps.now(),
   });
-  if (updated === null) throw new Error('editDraft returned null');
+  if (updated === null) {
+    sendProblem(res, 'invalid-plan-state', 'Saved plans cannot be edited.');
+    return;
+  }
   res.status(200).json(planView(updated));
 }
 
@@ -427,33 +432,35 @@ async function savePlan(deps: PlanRouteDeps, req: Request, res: Response): Promi
   const hasSchedule = 'schedule' in body;
   const parsedSchedule = hasSchedule ? readScheduleField(body, true, errors) : found.plan.schedule;
 
-  if (found.plan.status === 'saved') {
-    if (errors.length > 0 || parsedSchedule === null) {
-      sendInvalidBody(res, errors);
-      return;
-    }
-    if (hasSchedule && hashValue(parsedSchedule) !== hashValue(found.plan.schedule)) {
-      sendProblem(
-        res,
-        'invalid-plan-state',
-        'This plan is already saved with a different schedule.',
-      );
-      return;
-    }
-    res.status(200).json(planView(found.plan));
-    return;
-  }
-
   if (errors.length > 0 || parsedSchedule === null) {
     sendInvalidBody(res, errors);
     return;
   }
+  const replacement = hasSchedule ? parsedSchedule : undefined;
+  if (respondToSavedPlan(res, found.plan, replacement)) return;
 
-  const spending = spendingFromGroup(found.group);
+  const now = deps.now();
+  const { firstDay, lastDay } = forecastWindow(now);
+  const dayBefore = dateOfDayNumber(dayNumberOf(firstDay) - 1);
+  const needsForecast = parsedSchedule.days.some(({ date, stops }) =>
+    stops.some(
+      ({ placeId, arrive, leave }) =>
+        date <= lastDay &&
+        (date >= firstDay || (date === dayBefore && leave <= arrive && leave !== '00:00')) &&
+        deps.catalog.place(placeId)?.setting === 'outdoor',
+    ),
+  );
+  const forecast = needsForecast ? await deps.loadForecast(now) : null;
+  const group = needsForecast ? await deps.groups.find(found.group.id) : found.group;
+  if (group?.members.some((member) => member.userId === caller.session.userId) !== true) {
+    sendProblem(res, 'plan-not-found', NO_PLAN);
+    return;
+  }
+  const spending = spendingFromGroup(group);
   const validation = validatePlan(parsedSchedule, {
     catalog: deps.catalog,
     spending,
-    forecast: deps.forecast,
+    forecast,
   });
   if (!validation.ok) {
     sendProblem(
@@ -477,9 +484,29 @@ async function savePlan(deps: PlanRouteDeps, req: Request, res: Response): Promi
     schedule: parsedSchedule,
     cost: costResult.cost,
     savedAt: deps.now(),
+    ...(hasSchedule ? {} : { expectedSchedule: parsedSchedule }),
   });
-  if (saved === null) throw new Error('save returned null');
+  if (saved === null) {
+    const current = await deps.plans.findById(found.plan.id);
+    if (current !== null && respondToSavedPlan(res, current, replacement)) return;
+    sendProblem(res, 'invalid-plan-state', 'The draft changed. Review it before saving.');
+    return;
+  }
   res.status(200).json(planView(saved));
+}
+
+function respondToSavedPlan(
+  res: Response,
+  plan: PlanRecord,
+  replacement: Plan | undefined,
+): boolean {
+  if (plan.status !== 'saved') return false;
+  if (replacement !== undefined && !isDeepStrictEqual(replacement, plan.schedule)) {
+    sendProblem(res, 'invalid-plan-state', 'This plan is already saved with a different schedule.');
+  } else {
+    res.status(200).json(planView(plan));
+  }
+  return true;
 }
 
 async function memberGroup(

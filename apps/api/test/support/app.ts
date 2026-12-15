@@ -34,6 +34,7 @@ export interface TestAppOptions {
   placeRepository?: PlaceRepository;
   menuOf?: (placeId: string) => readonly MenuItem[];
   forecast?: Forecast | null;
+  loadPlanForecast?: (now: Date) => Promise<Forecast>;
   planAgentFactory?: (defaultAgent: PlanAgent) => PlanAgent;
   dailyPlanLimit?: number;
   passwordResetMailer?: PasswordResetMailer;
@@ -90,6 +91,9 @@ export function makeTestApp(options: TestAppOptions = {}): TestApp {
     planAgent,
     ...(options.dailyPlanLimit === undefined ? {} : { dailyPlanLimit: options.dailyPlanLimit }),
     forecast: options.forecast ?? null,
+    ...(options.loadPlanForecast === undefined
+      ? {}
+      : { loadPlanForecast: options.loadPlanForecast }),
     now: clock.now,
     logger,
   });

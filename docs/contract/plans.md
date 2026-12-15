@@ -251,6 +251,8 @@ Edits the draft schedule before Save.
 - Checks: `401 unauthenticated` -> `404 plan-not-found` -> `409 invalid-plan-state` (if `status !== "draft"`) -> `400 validation`.
 - Recomputes `cost` via `compute_cost` if V1 references pass (otherwise `cost` is `null`), updates
   `schedule` and `updatedAt`, and returns `200` with the Plan. The plan remains private (`draft`).
+- If Save completes before an in-flight edit is written, the edit returns `409 invalid-plan-state`
+  and the shared schedule stays as saved.
 
 ### 5.9 `POST /v1/plans/{planId}/save`
 
@@ -266,6 +268,8 @@ plan with the group.
 - Body is optional. If omitted or `{}` (empty object), the plan's current `schedule` is validated and
   saved. If `schedule` is provided, it must pass `parsePlan` schema validation and becomes the saved
   schedule. No unknown fields.
+- V5 uses available hourly rain probabilities for today and the next six days in
+  Asia/Ho_Chi_Minh, fetched at Save. An hour without a forecast has no rain probability to check.
 - Checks:
   1. `401 unauthenticated`
   2. `404 plan-not-found` (if missing, caller not in group, or `status !== "saved"` and
@@ -281,3 +285,7 @@ plan with the group.
      (`V1`–`V5`) in `detail`.
 - Computes `cost` via `compute_cost`, sets `status = "saved"`, `warnings = []`, `savedAt = now`, and
   returns `200` with the Plan.
+- For overlapping Save requests, the first successful write fixes the shared schedule. Later
+  requests follow the saved-plan replay rules above. If the stored draft changes during a Save
+  without a replacement schedule, returns `409 invalid-plan-state` so the creator can review the
+  new draft before confirming it.

@@ -59,6 +59,7 @@ export interface AppDeps {
   planLimiter?: DailyPlanLimiter;
   dailyPlanLimit?: number;
   forecast?: Forecast | null;
+  loadPlanForecast?: (now: Date) => Promise<Forecast>;
   /** Optional directory containing the built web static bundle (`apps/web/dist`). */
   webDistDir?: string;
   now?: () => Date;
@@ -131,7 +132,7 @@ export function createApp(deps: AppDeps): Express {
             ...(deps.onPlanRunLog === undefined ? {} : { onRunLog: deps.onPlanRunLog }),
           })
         : new FakePlanAgent(deps.places)),
-    forecast: deps.forecast ?? null,
+    loadForecast: deps.loadPlanForecast ?? (() => Promise.resolve(deps.forecast ?? null)),
     planLimiter: deps.planLimiter ?? new InMemoryDailyPlanLimiter(deps.dailyPlanLimit ?? 20),
     now,
   };
