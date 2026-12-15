@@ -4,10 +4,11 @@ import { describe, expect, it } from 'vitest';
 import { buildForecast } from '../../src/plans/forecast.js';
 import type { PlanAgent } from '../../src/plans/agent.js';
 import { ModelClientError } from '../../src/plans/model-client.js';
+import { PLAN_TOOL_DEFINITIONS } from '../../src/plans/tools.js';
 import { makeTestApp } from '../support/app.js';
 import { AN, BINH, errorFields, signedUp } from '../support/auth-contract.js';
 import { expectProblem } from '../support/contract.js';
-import { CHI, createGroup, world } from '../support/groups-contract.js';
+import { CHI, createGroup, expectMember, putCap, world } from '../support/groups-contract.js';
 import {
   confirmPlaces,
   createTrip,
@@ -69,6 +70,45 @@ describe('5.1-5.3 Trips', () => {
 });
 
 describe('5.4-5.7 Two-step confirmation and privacy before Save', () => {
+  it('builds no schedule until the creator confirms the places', async () => {
+    let buildCalls = 0;
+    const { app } = makeTestApp({
+      planAgentFactory: (inner) => ({
+        proposePlaces: (input) => inner.proposePlaces(input),
+        buildSchedule(input) {
+          buildCalls += 1;
+          return inner.buildSchedule(input);
+        },
+      }),
+    });
+    const { an, group } = await world(app);
+    const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
+    const proposed = expectPlan(await startPlan(app, an.token, trip.id, {}), 201);
+    const schedule = {
+      days: [
+        {
+          date: TRIP_BODY.startDate,
+          stops: [{ placeId: 'banh-mi-anh', arrive: '08:00', leave: '09:00', items: [] }],
+        },
+      ],
+    };
+
+    expectProblem(await editPlan(app, an.token, proposed.id, { schedule }), 'invalid-plan-state');
+    expectProblem(await savePlan(app, an.token, proposed.id, { schedule }), 'invalid-plan-state');
+    expect(expectPlan(await getPlan(app, an.token, proposed.id))).toMatchObject({
+      status: 'proposed',
+      schedule: null,
+      cost: null,
+      savedAt: null,
+    });
+    expect(buildCalls).toBe(0);
+
+    const draft = expectPlan(await confirmPlaces(app, an.token, proposed.id, {}));
+    expect(draft.status).toBe('draft');
+    expect(draft.schedule).not.toBeNull();
+    expect(buildCalls).toBe(1);
+  });
+
   it('proposes 8-12 places and does not run the agent twice for the same Idempotency-Key', async () => {
     let proposeCalls = 0;
     const { app } = makeTestApp({
@@ -142,7 +182,7 @@ describe('5.4-5.7 Two-step confirmation and privacy before Save', () => {
     );
     expect(draft.status).toBe('draft');
 
-    // Still invisible to Binh after confirmation 1 and manual edit.
+    // Still invisible to Binh after confirmation 1.
     const binhGetDraft = await getPlan(app, binh.token, draft.id);
     expectProblem(binhGetDraft, 'plan-not-found');
     expect(binhGetDraft.body).toEqual(missingGet.body);
@@ -233,12 +273,48 @@ describe('5.8-5.9 Manual edit, idempotent Save, and validator V1-V5 at Save', ()
 
   it('runs the validator on a manually edited draft when saving', async () => {
     const { app } = makeTestApp();
-    const { an, group } = await world(app);
+    const { an, binh, group } = await world(app);
+    const cap = expectMember(
+      await putCap(app, an.token, group.id, an.account.id, { spendingCapVnd: 50_000 }),
+    );
+    expect(cap.spendingCapVnd).toBe(50_000);
     const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
     const proposed = expectPlan(await startPlan(app, an.token, trip.id, {}), 201);
     const draft = expectPlan(
       await confirmPlaces(app, an.token, proposed.id, { pinnedPlaceIds: [], removedPlaceIds: [] }),
     );
+
+    const editedOverCap = {
+      days: [
+        {
+          date: TRIP_BODY.startDate,
+          stops: [
+            {
+              placeId: 'nha-hang-sang',
+              arrive: '11:00',
+              leave: '12:30',
+              items: [{ memberId: an.account.id, itemId: 'nha-hang-sang-luxury' }],
+            },
+          ],
+        },
+      ],
+    };
+    const overCap = expectPlan(
+      await editPlan(app, an.token, draft.id, { schedule: editedOverCap }),
+    );
+    expect(overCap.schedule).not.toEqual(draft.schedule);
+    expect(overCap.schedule).toEqual(editedOverCap);
+    expect(overCap.cost?.totalVnd).toBe(80_000);
+
+    const refused = expectProblem(await savePlan(app, an.token, draft.id), 'plan-invalid');
+    expect(refused.errors?.map(({ detail }) => detail.split(':')[0])).toEqual(['V4']);
+    expect(expectPlan(await getPlan(app, an.token, draft.id))).toMatchObject({
+      status: 'draft',
+      schedule: editedOverCap,
+      savedAt: null,
+    });
+    expectProblem(await getPlan(app, binh.token, draft.id), 'plan-not-found');
+    expect(expectPlanList(await listPlans(app, binh.token, trip.id))).toEqual([]);
 
     const editedValid = {
       days: [
@@ -439,6 +515,20 @@ describe('5.8-5.9 Manual edit, idempotent Save, and validator V1-V5 at Save', ()
     clock.advance(24 * 60 * 60 * 1000);
     const nextDay = await startPlan(app, an.token, trip.id, { prompt: 'Next day' });
     expect(nextDay.status).toBe(201);
+  });
+});
+
+describe('Planning agent tools', () => {
+  it('registers exactly the seven tools for reading data, calculating cost, and validating', () => {
+    expect(PLAN_TOOL_DEFINITIONS.map(({ name }) => name).sort()).toEqual([
+      'compute_cost',
+      'get_menu',
+      'get_profile',
+      'get_travel_time',
+      'get_weather',
+      'search_places',
+      'validate_plan',
+    ]);
   });
 });
 
