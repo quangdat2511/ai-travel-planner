@@ -231,7 +231,9 @@ The client works with any provider that has an OpenAI-compatible `chat/completio
 
 - Cost per plan: `deepseek/deepseek-v4.1-flash-1017` via `relace/fp4` on OpenRouter is priced at
   US\$0.08 per 1M input tokens and US\$0.10 per 1M output tokens (roughly US\$0.0014 per 15k-input /
-  2k-output plan). A spending cap is configured on the OpenRouter API key.
+  2k-output plan). The CI `eval` job uses `upstage/solar-mini-4-5` on OpenRouter (US\$0.01 per 1M
+  input tokens and US\$0.04 per 1M output tokens, roughly US\$0.004 for a full 15-request CI run). A
+  spending cap is configured on the OpenRouter API key.
 - Retries and availability: transient HTTP `429` / `500` / `503` responses are retried after 10, 15,
   20, and 20 seconds inside the 90-second limit of the agent. If the call still fails, the API
   answers `503 model-unavailable` (`docs/contract/plans.md`, section 3).
