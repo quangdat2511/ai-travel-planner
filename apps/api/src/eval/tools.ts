@@ -22,8 +22,6 @@ const clockSchema = z
   .string()
   .regex(/^([01]\d|2[0-3]):[0-5]\d$|^24:00$/, 'must be HH:MM from 00:00 to 24:00');
 
-const getProfileArgsSchema = z.object({ member: z.string().min(1) }).strict();
-
 const searchPlacesArgsSchema = z
   .object({
     type: z.string().min(1).optional(),
@@ -76,21 +74,9 @@ const EVAL_STOP_JSON_SCHEMA: Record<string, unknown> = {
 };
 
 /**
- * The seven tool definitions matching the exact argument schema checked by `travel-eval/eval.mjs`.
+ * The tools available to the eval model, using the schemas checked by `travel-eval/eval.mjs`.
  */
 export const EVAL_TOOL_DEFINITIONS: readonly ModelToolDefinition[] = [
-  {
-    name: 'get_profile',
-    description: 'Get interests and spending cap for a member ID in this request (e.g. "me", "m1").',
-    parameters: {
-      type: 'object',
-      properties: {
-        member: { type: 'string', minLength: 1 },
-      },
-      required: ['member'],
-      additionalProperties: false,
-    },
-  },
   {
     name: 'search_places',
     description:
@@ -248,22 +234,8 @@ export function executeEvalTool(
   const args = parsedRaw.value;
 
   switch (toolName) {
-    case 'get_profile': {
-      const checked = getProfileArgsSchema.safeParse(args);
-      if (!checked.success) {
-        return { ok: false, error: checked.error.issues.map((i) => i.message).join('; ') };
-      }
-      const member = membersOfRequest(context.request).find((m) => m.id === checked.data.member);
-      if (member === undefined) {
-        return { ok: false, error: `Unknown member "${checked.data.member}".` };
-      }
-      return {
-        ok: true,
-        member: member.id,
-        capVnd: member.cap,
-        interests: context.request.interests[member.id] ?? [],
-      };
-    }
+    case 'get_profile':
+      return { ok: false, error: 'Profile lookups are unavailable in eval.' };
 
     case 'search_places': {
       const checked = searchPlacesArgsSchema.safeParse(args);
@@ -273,7 +245,9 @@ export function executeEvalTool(
       const q = checked.data;
       const typeNeedle = q.type !== undefined ? foldText(q.type) : null;
       const districtNeedle = q.district !== undefined ? foldText(q.district) : null;
-      const requestedInterests = new Set(Object.values(context.request.interests).flat());
+      const requestedInterests = new Set(
+        membersOfRequest(context.request).flatMap(({ id }) => context.request.interests[id] ?? []),
+      );
 
       const matched = context.dataset.places.filter((place) => {
         if (placeStatus(place) !== 'checked' || place.openingHours === null) return false;

@@ -129,6 +129,75 @@ describe('eval runner and tools', () => {
     }
   });
 
+  it('keeps member preferences in the request data and denies profile lookups', async () => {
+    const dataset = await loadDataset(EVAL_DATA_DIR);
+    const item = dataset.menuOf('p001')[0];
+    if (item === undefined) throw new Error('Expected a menu item for p001.');
+    const preferences = ['history', 'Quán cà phê giá rẻ hợp với budget sinh viên.'];
+    const req: EvalRequest = {
+      id: 'r-preferences',
+      asOf: '2026-12-14',
+      dates: ['2026-12-14'],
+      hours: { from: '08:00', to: '18:00' },
+      startingPoint: 'p014',
+      budget: {
+        kind: 'group',
+        total: 300000,
+        members: [{ id: 'm1', cap: 100000 }, { id: 'm2' }],
+      },
+      interests: { m1: preferences, m2: ['culture'], outsider: ['nature'] },
+    };
+    const profile = { id: 'profile', name: 'get_profile', arguments: '{"member":"m2"}' };
+    const fake = new FakeModelClient([
+      { toolCalls: [profile] },
+      ({ messages }) => {
+        expect(messages.at(-1)).toEqual({
+          role: 'tool',
+          name: 'get_profile',
+          toolCallId: profile.id,
+          content: JSON.stringify({ ok: false, error: 'Profile lookups are unavailable in eval.' }),
+        });
+        return {
+          content: JSON.stringify({
+            stops: [
+              {
+                date: '2026-12-14',
+                place: 'p001',
+                start: '09:00',
+                end: '10:00',
+                items: [{ item: item.itemId }],
+              },
+            ],
+          }),
+        };
+      },
+    ]);
+
+    const result = await runEvalRequest(req, {
+      modelClient: fake,
+      dataset,
+      catalog: catalogOf(dataset),
+      weather: await loadEvalWeather(EVAL_DATA_DIR),
+    });
+
+    expect(fake.calls[0]?.tools?.map((tool) => tool.name)).not.toContain('get_profile');
+    const requestData = JSON.parse(fake.calls[0]?.messages[1]?.content ?? '{}') as unknown;
+    expect(requestData).toMatchObject({
+      constraints: {
+        budget: { kind: 'group', total: 300000 },
+        effectivePerPersonCapVnd: 100000,
+        memberIds: ['m1', 'm2'],
+      },
+      preferences: { m1: preferences, m2: ['culture'] },
+    });
+    expect(requestData).not.toHaveProperty('preferences.outsider');
+    expect(requestData).not.toHaveProperty('constraints.budget.members');
+    expect(result.valid).toBe(true);
+    expect(result.toolLog).toEqual([
+      { requestId: req.id, seq: 1, tool: 'get_profile', args: { member: 'm2' } },
+    ]);
+  });
+
   it('logs invalid JSON tool arguments verbatim as a string', async () => {
     const dataset = await loadDataset(EVAL_DATA_DIR);
     const catalog = catalogOf(dataset);
