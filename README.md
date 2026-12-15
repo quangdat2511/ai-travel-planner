@@ -199,9 +199,11 @@ Each check is one command. CI runs the same commands, one job each, in
 | Unit tests    | `npm run test`          | Vitest                                 |
 | Contract test | `npm run test:contract` | Vitest and supertest, against the API  |
 | Secrets       | CI job `secrets`        | gitleaks, over every commit in history |
+| Eval gate     | CI job `eval`           | `eval:agent` (live model) + `eval.mjs` |
 
-main is protected. A change reaches main only through a pull request, and all six jobs above are
-required checks. The rule applies to admins too. Force-push and branch deletion are off.
+main is protected. A change reaches main only through a pull request, and the required checks in
+ruleset `CI-rule` must pass (including `eval` once enabled by the repo admin). The rule applies to
+admins too. Force-push and branch deletion are off.
 
 ## Configuration and secrets
 
