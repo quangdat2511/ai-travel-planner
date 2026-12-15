@@ -10,7 +10,7 @@ import type { EvalRequest } from '../../src/eval/types.js';
 import { validateEvalStops } from '../../src/eval/validator.js';
 import { loadEvalWeather } from '../../src/eval/weather.js';
 import { catalogOf } from '../../src/plans/catalog.js';
-import { FakeModelClient } from '../../src/plans/model-client.js';
+import { FakeModelClient, ModelClientError } from '../../src/plans/model-client.js';
 
 const ROOT_DIR = fileURLToPath(new URL('../../../../', import.meta.url));
 const EVAL_DATA_DIR = join(ROOT_DIR, 'travel-eval', 'data');
@@ -660,5 +660,174 @@ describe('eval runner and tools', () => {
       .map((m) => (m.role === 'tool' ? m.toolCallId : ''));
     expect(assistantToolIds).toHaveLength(12);
     expect(toolResponseIds).toEqual(assistantToolIds);
+  });
+
+  it('writes a plan for every request in a batch even when the model throws an error', async () => {
+    const dataset = await loadDataset(EVAL_DATA_DIR);
+    const p001Item = dataset.menuOf('p001')[0];
+    expect(p001Item).toBeDefined();
+    if (p001Item === undefined) return;
+
+    const fake = new FakeModelClient([
+      { toolCalls: [{ id: 'c1', name: 'search_places', arguments: '{}' }] },
+      () => {
+        throw new ModelClientError('invalid_response', 'Upstream model gateway failed.');
+      },
+      {
+        content: JSON.stringify({
+          stops: [
+            {
+              date: '2026-12-14',
+              place: 'p001',
+              start: '09:00',
+              end: '10:30',
+              items: [{ item: p001Item.itemId }],
+            },
+          ],
+        }),
+      },
+    ]);
+
+    const dir = mkdtempSync(join(tmpdir(), 'atp-eval-err-batch-'));
+    try {
+      const reqPath = join(dir, 'requests.jsonl');
+      const plansPath = join(dir, 'plans.jsonl');
+      const toolsPath = join(dir, 'tool-log.jsonl');
+      const req1 = {
+        id: 'r-err-1',
+        asOf: '2026-12-14',
+        dates: ['2026-12-14'],
+        hours: { from: '08:00', to: '18:00' },
+        startingPoint: 'p014',
+        budget: { kind: 'individual', amount: 300000 },
+        interests: { me: ['history'] },
+      };
+      const req2 = { ...req1, id: 'r-ok-2' };
+      writeFileSync(reqPath, `${JSON.stringify(req1)}\n${JSON.stringify(req2)}\n`, 'utf8');
+
+      const summary = await runEvalBatch({
+        dataDir: EVAL_DATA_DIR,
+        requestsPath: reqPath,
+        plansPath,
+        toolsPath,
+        modelClient: fake,
+      });
+
+      expect(summary.totalRequests).toBe(2);
+      expect(summary.validPlans).toBe(1);
+      expect(summary.totalToolCalls).toBe(1);
+
+      const planLines = readFileSync(plansPath, 'utf8')
+        .trim()
+        .split('\n')
+        .map(
+          (line) =>
+            JSON.parse(line) as {
+              requestId: string;
+              stops: unknown[];
+              perPersonCost: Record<string, number>;
+              toolCalls: number;
+            },
+        );
+      expect(planLines).toHaveLength(2);
+      expect(planLines[0]).toMatchObject({
+        requestId: 'r-err-1',
+        stops: [],
+        perPersonCost: { me: 0 },
+        toolCalls: 1,
+      });
+      expect(planLines[1]).toMatchObject({
+        requestId: 'r-ok-2',
+        perPersonCost: { me: p001Item.priceVnd },
+        toolCalls: 0,
+      });
+      expect(planLines[1]?.stops).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps the best non-over-budget draft when a later repair turn fails with a model error', async () => {
+    const dataset = await loadDataset(EVAL_DATA_DIR);
+    const catalog = catalogOf(dataset);
+    const weather = await loadEvalWeather(EVAL_DATA_DIR);
+    const p001Item = dataset.menuOf('p001')[0];
+    expect(p001Item).toBeDefined();
+    if (p001Item === undefined) return;
+
+    const draftStops = [
+      {
+        date: '2026-12-14',
+        place: 'p001',
+        start: '06:00',
+        end: '07:00',
+        items: [{ item: p001Item.itemId }],
+      },
+    ];
+    const req: EvalRequest = {
+      id: 'r-draft-before-error',
+      asOf: '2026-12-14',
+      dates: ['2026-12-14'],
+      hours: { from: '08:00', to: '18:00' },
+      startingPoint: 'p014',
+      budget: { kind: 'individual', amount: 300000 },
+      interests: { me: ['history'] },
+    };
+
+    const fake = new FakeModelClient([
+      { content: JSON.stringify({ stops: draftStops }) },
+      () => {
+        throw new ModelClientError('http_error', 'OpenRouter returned HTTP 402.', 402);
+      },
+    ]);
+
+    const result = await runEvalRequest(req, { modelClient: fake, dataset, catalog, weather });
+    expect(result.plan.requestId).toBe('r-draft-before-error');
+    expect(result.plan.stops).toEqual(draftStops);
+    expect(result.plan.perPersonCost).toEqual({ me: p001Item.priceVnd });
+  });
+
+  it('never returns a draft that exceeds a member cap or group total', async () => {
+    const dataset = await loadDataset(EVAL_DATA_DIR);
+    const catalog = catalogOf(dataset);
+    const weather = await loadEvalWeather(EVAL_DATA_DIR);
+    const paidItem = dataset.menuOf('p001').find((item) => item.priceVnd > 0);
+    expect(paidItem).toBeDefined();
+    if (paidItem === undefined) return;
+
+    const overCapStop = [
+      {
+        date: '2026-12-14',
+        place: 'p001',
+        start: '09:00',
+        end: '10:30',
+        items: [{ item: paidItem.itemId }],
+      },
+    ];
+    const req: EvalRequest = {
+      id: 'r-never-over-cap',
+      asOf: '2026-12-14',
+      dates: ['2026-12-14'],
+      hours: { from: '08:00', to: '18:00' },
+      startingPoint: 'p014',
+      budget: {
+        kind: 'group',
+        total: paidItem.priceVnd * 4,
+        members: [{ id: 'm1', cap: paidItem.priceVnd - 1 }, { id: 'm2' }],
+      },
+      interests: { m1: ['history'], m2: ['culture'] },
+    };
+
+    const overCapReply = { content: JSON.stringify({ stops: overCapStop }) };
+    const fake = new FakeModelClient([overCapReply, overCapReply, overCapReply]);
+
+    const result = await runEvalRequest(req, { modelClient: fake, dataset, catalog, weather });
+    expect(result.plan.stops).toEqual([]);
+    expect(result.plan.perPersonCost).toEqual({ m1: 0, m2: 0 });
+    expect(
+      result.violations.some(
+        (v) => v.rule === 'OVER_CAP' || v.rule === 'OVER_TOTAL' || v.rule === 'OVER_AMOUNT',
+      ),
+    ).toBe(false);
   });
 });

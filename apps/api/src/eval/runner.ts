@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { z } from 'zod';
 import { loadDataset, type Dataset } from '../data/dataset.js';
@@ -43,6 +43,31 @@ export interface RunEvalRequestResult {
   limitReached: AgentLimitReason | null;
   repairRounds: number;
   usage: TokenUsage;
+  modelError?: string;
+}
+
+const BUDGET_VIOLATION_RULES = new Set(['OVER_AMOUNT', 'OVER_CAP', 'OVER_TOTAL']);
+
+function hasBudgetViolation(violations: readonly EvalViolation[]): boolean {
+  return violations.some((v) => BUDGET_VIOLATION_RULES.has(v.rule));
+}
+
+interface BestDraft {
+  stops: EvalStop[];
+  violations: EvalViolation[];
+}
+
+function pickBetterDraft(
+  current: BestDraft | null,
+  candidateStops: EvalStop[],
+  candidateViolations: EvalViolation[],
+): BestDraft | null {
+  // Fixed rule: never keep a draft that exceeds an individual budget, lowest cap, or group total.
+  if (hasBudgetViolation(candidateViolations)) return current;
+  if (current === null || candidateViolations.length < current.violations.length) {
+    return { stops: candidateStops, violations: candidateViolations };
+  }
+  return current;
 }
 
 const stopsOutputSchema = z.object({
@@ -75,7 +100,11 @@ async function generateWithRetry(
       const delayMs = retryDelaysMs[attempt];
       const isTransientStatus =
         error instanceof ModelClientError &&
-        (error.status === 429 || error.status === 503 || error.status === 500);
+        (error.status === 429 ||
+          error.status === 500 ||
+          error.status === 502 ||
+          error.status === 503 ||
+          error.status === 504);
       const isTransientToolParse =
         error instanceof ModelClientError && error.status === 400 && attempt === 0;
       if (isTransientToolParse && deadlineMs - now().getTime() > 5_000) {
@@ -215,10 +244,9 @@ export async function runEvalRequest(
 
   let usage: TokenUsage = { ...EMPTY_USAGE };
   let limitReached: AgentLimitReason | null = null;
+  let modelError: string | undefined;
   let repairRounds = 0;
-  let bestStops: EvalStop[] = [];
-  let bestViolations: EvalViolation[] = [];
-  let hasBest = false;
+  let bestDraft: BestDraft | null = null;
 
   for (let attempt = 0; attempt <= MAX_REPAIR_ROUNDS; attempt += 1) {
     if (attempt > 0) repairRounds = attempt;
@@ -237,9 +265,10 @@ export async function runEvalRequest(
       } catch (error) {
         if (error instanceof ModelClientError && error.code === 'timeout') {
           limitReached = 'timeout';
-          break;
+        } else {
+          modelError = error instanceof Error ? error.message : String(error);
         }
-        throw error;
+        break;
       }
 
       usage = addTokenUsage(usage, response.usage);
@@ -275,11 +304,7 @@ export async function runEvalRequest(
           const candidate = extractStops(call.arguments);
           if (candidate.ok) {
             const v = validateEvalStops(candidate.stops, req, deps.catalog, deps.weather);
-            if (!hasBest || v.violations.length < bestViolations.length) {
-              bestStops = candidate.stops;
-              bestViolations = v.violations;
-              hasBest = true;
-            }
+            bestDraft = pickBetterDraft(bestDraft, candidate.stops, v.violations);
           }
         }
         executedCalls.push(call);
@@ -301,10 +326,14 @@ export async function runEvalRequest(
       if (hitLimitInTools) break;
     }
 
+    if (modelError !== undefined) {
+      break;
+    }
+
     if (limitReached !== null) {
       if (
         limitReached === 'tool_calls' &&
-        (!hasBest || bestViolations.length > 0) &&
+        (bestDraft === null || bestDraft.violations.length > 0) &&
         now().getTime() < deadlineMs
       ) {
         try {
@@ -344,11 +373,7 @@ export async function runEvalRequest(
               continue;
             }
             const v = validateEvalStops(extracted.stops, req, deps.catalog, deps.weather);
-            if (!hasBest || v.violations.length < bestViolations.length) {
-              bestStops = extracted.stops;
-              bestViolations = v.violations;
-              hasBest = true;
-            }
+            bestDraft = pickBetterDraft(bestDraft, extracted.stops, v.violations);
             if (v.valid || r >= remainingRepairs) break;
             const violationLines = v.violations
               .map((err) => `- [${err.rule}]${err.stop !== null ? ` stop ${err.stop}` : ''}: ${err.message}`)
@@ -382,11 +407,7 @@ export async function runEvalRequest(
     }
 
     const validation = validateEvalStops(extracted.stops, req, deps.catalog, deps.weather);
-    if (!hasBest || validation.violations.length < bestViolations.length) {
-      bestStops = extracted.stops;
-      bestViolations = validation.violations;
-      hasBest = true;
-    }
+    bestDraft = pickBetterDraft(bestDraft, extracted.stops, validation.violations);
 
     if (validation.valid) {
       break;
@@ -407,6 +428,7 @@ export async function runEvalRequest(
   }
 
   // Always compute perPersonCost in code from the dataset menu, never from model output.
+  const bestStops = bestDraft?.stops ?? [];
   const finalValidation = validateEvalStops(bestStops, req, deps.catalog, deps.weather);
   const finalCost = computeEvalCost(bestStops, req, deps.catalog);
   const durationMs = Math.max(0, now().getTime() - startedMs);
@@ -428,6 +450,7 @@ export async function runEvalRequest(
     limitReached,
     repairRounds,
     usage,
+    ...(modelError !== undefined ? { modelError } : {}),
   };
 }
 
@@ -461,8 +484,11 @@ export async function runEvalBatch(options: RunEvalBatchOptions): Promise<RunEva
   const requestsText = await readFile(options.requestsPath, 'utf8');
   const requests = parseEvalRequestsJsonl(requestsText);
 
-  const planLines: string[] = [];
-  const toolLines: string[] = [];
+  await mkdir(dirname(options.plansPath), { recursive: true });
+  await mkdir(dirname(options.toolsPath), { recursive: true });
+  await writeFile(options.plansPath, '', 'utf8');
+  await writeFile(options.toolsPath, '', 'utf8');
+
   let validPlans = 0;
   let totalToolCalls = 0;
   let totalUsage: TokenUsage = { ...EMPTY_USAGE };
@@ -478,9 +504,10 @@ export async function runEvalBatch(options: RunEvalBatchOptions): Promise<RunEva
       ...(options.now !== undefined ? { now: options.now } : {}),
     });
 
-    planLines.push(JSON.stringify(result.plan));
-    for (const entry of result.toolLog) {
-      toolLines.push(JSON.stringify(entry));
+    await appendFile(options.plansPath, `${JSON.stringify(result.plan)}\n`, 'utf8');
+    if (result.toolLog.length > 0) {
+      const toolChunk = `${result.toolLog.map((entry) => JSON.stringify(entry)).join('\n')}\n`;
+      await appendFile(options.toolsPath, toolChunk, 'utf8');
     }
 
     if (result.valid) validPlans += 1;
@@ -496,11 +523,6 @@ export async function runEvalBatch(options: RunEvalBatchOptions): Promise<RunEva
       await sleep(options.delayBetweenRequestsMs);
     }
   }
-
-  await mkdir(dirname(options.plansPath), { recursive: true });
-  await mkdir(dirname(options.toolsPath), { recursive: true });
-  await writeFile(options.plansPath, `${planLines.join('\n')}\n`, 'utf8');
-  await writeFile(options.toolsPath, `${toolLines.join('\n')}${toolLines.length > 0 ? '\n' : ''}`, 'utf8');
 
   return {
     totalRequests: requests.length,
