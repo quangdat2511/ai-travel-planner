@@ -16,6 +16,7 @@ import { connectPostgres } from './db/postgres.js';
 import { InMemoryGroupRepository, PostgresGroupRepository } from './groups/repository.js';
 import { InMemoryPlaceRepository } from './places/repository.js';
 import { catalogOf } from './plans/catalog.js';
+import { createForecastLoader } from './plans/forecast.js';
 import { createModelClient } from './plans/model-client.js';
 import { RetryingModelClient } from './plans/model-retry.js';
 import {
@@ -71,6 +72,7 @@ const app = createApp({
   places: new InMemoryPlaceRepository(dataset.places),
   menuOf: dataset.menuOf,
   planCatalog: catalogOf(dataset),
+  loadPlanForecast: createForecastLoader(),
   ...(db === null
     ? {
         groups: new InMemoryGroupRepository(),

@@ -1,7 +1,7 @@
 // docs/contract/plans.md: trips, two-step confirmation, privacy before Save, and validator at Save.
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
-import { buildForecast } from '../../src/plans/forecast.js';
+import { buildForecast, createForecastLoader } from '../../src/plans/forecast.js';
 import type { PlanAgent } from '../../src/plans/agent.js';
 import { ModelClientError } from '../../src/plans/model-client.js';
 import { PLAN_TOOL_DEFINITIONS } from '../../src/plans/tools.js';
@@ -359,7 +359,8 @@ describe('5.8-5.9 Manual edit, idempotent Save, and validator V1-V5 at Save', ()
 
   it('refuses invalid schedules sent straight to Save and names the rule in errors', async () => {
     const rainForecast = buildForecast([{ date: '2026-12-14', hour: 10, probabilityPercent: 80 }]);
-    const { app } = makeTestApp({ forecast: rainForecast });
+    const { app, clock } = makeTestApp({ forecast: rainForecast });
+    clock.set('2026-12-12T08:00:00+07:00');
     const an = await signedUp(app, AN);
     const binh = await signedUp(app, BINH);
     const chi = await signedUp(app, CHI);
@@ -508,6 +509,57 @@ describe('5.8-5.9 Manual edit, idempotent Save, and validator V1-V5 at Save', ()
     const badBody = await savePlan(app, an.token, draft.id, { extra: true });
     expectProblem(badBody, 'validation');
     expect(errorFields(badBody)).toEqual(['extra']);
+  });
+
+  it('checks the latest seven-day forecast on Save and keeps the draft private if it rains', async () => {
+    let probability = 15;
+    let available = true;
+    const windows: string[][] = [];
+    const loadPlanForecast = createForecastLoader((url) => {
+      const { searchParams } = new URL(url);
+      windows.push([searchParams.get('start_date') ?? '', searchParams.get('end_date') ?? '']);
+      return Promise.resolve({
+        ok: available,
+        status: available ? 200 : 503,
+        json: () =>
+          Promise.resolve({
+            hourly: { time: ['2026-12-12T10:00'], precipitation_probability: [probability] },
+          }),
+      });
+    });
+    const { app, clock } = makeTestApp({ loadPlanForecast });
+    clock.set('2026-12-11T18:00:00Z');
+    const { an, binh, group } = await world(app);
+    const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
+    const proposed = expectPlan(await startPlan(app, an.token, trip.id, {}), 201);
+    const draft = expectPlan(await confirmPlaces(app, an.token, proposed.id, {}));
+    const schedule = {
+      days: [
+        {
+          date: TRIP_BODY.startDate,
+          stops: [{ placeId: 'cong-vien-xanh', arrive: '10:00', leave: '11:00', items: [] }],
+        },
+      ],
+    };
+    expectPlan(await editPlan(app, an.token, draft.id, { schedule }));
+    expect(windows).toEqual([['2026-12-12', '2026-12-18']]);
+
+    probability = 80;
+    const refused = expectProblem(await savePlan(app, an.token, draft.id), 'plan-invalid');
+    expect(refused.errors?.map(({ detail }) => detail.split(':')[0])).toEqual(['V5']);
+    expectProblem(await getPlan(app, binh.token, draft.id), 'plan-not-found');
+    expect(expectPlanList(await listPlans(app, binh.token, trip.id))).toEqual([]);
+
+    available = false;
+    expectProblem(await savePlan(app, an.token, draft.id), 'internal');
+    expect(expectPlanList(await listPlans(app, binh.token, trip.id))).toEqual([]);
+
+    available = true;
+    probability = 60;
+    const saved = expectPlan(await savePlan(app, an.token, draft.id));
+    expect(saved.schedule).toEqual(schedule);
+    expect(expectPlan(await getPlan(app, binh.token, draft.id))).toEqual(saved);
+    expect(windows).toHaveLength(4);
   });
 
   it('enforces the daily per-account plan limit with 429 rate-limited', async () => {

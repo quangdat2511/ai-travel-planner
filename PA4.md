@@ -27,15 +27,17 @@ opening hours, travel fits the gaps, spending fits the member and group limits, 
 avoid hours with rain probability above 60% in the forecast. Our committed dev and team evals
 found zero violations across 12 and 3 plans respectively. In the HTTP contract suite, Save refuses
 six deliberate invalid submissions covering V1–V5. It also refuses the separately edited
-80,000 VND draft with V4 when the user sends Save without a replacement schedule. The second
-member still cannot see the draft after the refusal.
+80,000 VND draft with V4 when the user sends Save without a replacement schedule. A separate
+case refuses Save with V5 when the latest forecast rises from 15% to 80% for an outdoor stop.
+The second member still cannot see the draft after either refusal.
 [Dev eval report](runs/dev/report.txt) · [Team eval report](runs/team/report.txt) ·
 [Contract tests](apps/api/test/contract/plans.contract.test.ts)
 
 **Where do we intervene?** At the place list, the creator can pin or remove places before the
 agent builds any schedule. At Save, the creator has the full itinerary and spending breakdown,
 including their own edits. The backend revalidates that schedule against the group's current caps
-and shares it only after Save succeeds. Requiring approval for every tool call would interrupt
+and the latest forecast, then shares it only after Save succeeds. If a draft changes during Save,
+the creator reviews it again before sharing. Requiring approval for every tool call would interrupt
 read-only lookups and calculations without giving the member a decision about the trip. Approval
 at each stop would fragment the review because travel gaps and total spending depend on multiple
 stops.

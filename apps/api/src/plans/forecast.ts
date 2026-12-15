@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { cityInstant } from '../http/time.js';
 import { dateOfDayNumber, dayNumberOf, hourNumberOf } from './time.js';
 
 // The chance of rain for one hour of city time. The class publishes `travel-eval/README.md` on
@@ -134,6 +135,18 @@ export type WeatherFetchLike = (
 
 const HCMC_LAT = 10.7769;
 const HCMC_LON = 106.7009;
+
+export function forecastWindow(now: Date): { firstDay: string; lastDay: string } {
+  const firstDay = cityInstant(now).slice(0, 10);
+  return { firstDay, lastDay: dateOfDayNumber(dayNumberOf(firstDay) + 6) };
+}
+
+export function createForecastLoader(fetchFn: WeatherFetchLike = fetch) {
+  return (now: Date): Promise<Forecast> => {
+    const { firstDay, lastDay } = forecastWindow(now);
+    return fetchOpenMeteoForecast(firstDay, lastDay, fetchFn, AbortSignal.timeout(3_000));
+  };
+}
 
 /** Fetches hourly precipitation probability for Ho Chi Minh City from Open-Meteo. */
 export async function fetchOpenMeteoForecast(
