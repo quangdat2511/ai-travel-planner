@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { loadDataset } from '../../src/data/dataset.js';
 import { runEvalBatch, runEvalRequest } from '../../src/eval/runner.js';
 import type { EvalRequest } from '../../src/eval/types.js';
+import { validateEvalStops } from '../../src/eval/validator.js';
 import { loadEvalWeather } from '../../src/eval/weather.js';
 import { catalogOf } from '../../src/plans/catalog.js';
 import { FakeModelClient } from '../../src/plans/model-client.js';
@@ -16,6 +17,51 @@ const EVAL_DATA_DIR = join(ROOT_DIR, 'travel-eval', 'data');
 const EVAL_SCRIPT = join(ROOT_DIR, 'travel-eval', 'eval.mjs');
 
 describe('eval runner and tools', () => {
+  it('offers validated first-stop windows and affordable menu items in one search for all dates', async () => {
+    const dataset = await loadDataset(EVAL_DATA_DIR);
+    const catalog = catalogOf(dataset);
+    const weather = await loadEvalWeather(EVAL_DATA_DIR);
+    const request: EvalRequest = {
+      id: 'r-search-options',
+      asOf: '2026-12-14',
+      dates: ['2026-12-15', '2026-12-16'],
+      hours: { from: '09:00', to: '16:00' },
+      startingPoint: 'p014',
+      budget: { kind: 'individual', amount: 60_000 },
+      interests: { me: ['nature', 'history'] },
+    };
+    const fake = new FakeModelClient([
+      { toolCalls: [{ id: 'search', name: 'search_places', arguments: '{}' }] },
+      ({ messages }) => {
+        const result = JSON.parse(messages.at(-1)?.content ?? '{}') as {
+          firstStopOptions: {
+            date: string;
+            options: { place: string; from: string; to: string; item: string; priceVnd: number }[];
+          }[];
+        };
+        expect(result.firstStopOptions.map(({ date }) => date)).toEqual(request.dates);
+        const stops = result.firstStopOptions.map(({ date, options }) => {
+          expect(options.length).toBeGreaterThan(1);
+          const choices = options.map(({ place, from, to, item, priceVnd }) => {
+            const stop = { date, place, start: from, end: to, items: [{ item }] };
+            expect(priceVnd).toBeLessThanOrEqual(30_000);
+            expect(
+              validateEvalStops([stop], { ...request, dates: [date] }, catalog, weather).valid,
+            ).toBe(true);
+            return stop;
+          });
+          return choices[0];
+        });
+        return { content: JSON.stringify({ stops }) };
+      },
+    ]);
+
+    const result = await runEvalRequest(request, { dataset, catalog, weather, modelClient: fake });
+    expect(result.valid).toBe(true);
+    expect(result.plan.toolCalls).toBe(1);
+    expect(fake.calls).toHaveLength(2);
+  });
+
   it('runs a batch with FakeModelClient, logs verbatim tool calls, and passes eval.mjs', async () => {
     const dataset = await loadDataset(EVAL_DATA_DIR);
     const p001Item = dataset.menuOf('p001')[0];

@@ -6,8 +6,9 @@ import { compareCodePoints, foldText } from '../places/text.js';
 import type { PlanCatalog } from '../plans/catalog.js';
 import { RAIN_LIMIT_PERCENT } from '../plans/forecast.js';
 import type { ModelToolDefinition } from '../plans/model-client.js';
-import { dayNumberOf, weekdayOfDayNumber } from '../plans/time.js';
+import { dayNumberOf, intervalSpan, MINUTES_PER_DAY, weekdayOfDayNumber } from '../plans/time.js';
 import {
+  clockToMinutes,
   evalStopSchema,
   membersOfRequest,
   type EvalRequest,
@@ -17,6 +18,7 @@ import { computeEvalCost, validateEvalStops } from './validator.js';
 import { inForecastWindow, type EvalWeatherData } from './weather.js';
 
 const MAX_SEARCH_RESULTS = 8;
+const FIRST_STOP_OPTIONS_PER_DATE = 4;
 
 const clockSchema = z
   .string()
@@ -80,7 +82,7 @@ export const EVAL_TOOL_DEFINITIONS: readonly ModelToolDefinition[] = [
   {
     name: 'search_places',
     description:
-      'Search verified Ho Chi Minh City places by optional type, district, setting ("indoor"|"outdoor"), date (YYYY-MM-DD), time (HH:MM), or priceLevel (1-4). Returns up to 8 matching places with opening hours.',
+      'Search verified Ho Chi Minh City places. With no arguments, include first-stop options for all requested dates with a menu item, its price and a window already adjusted for travel, opening hours and rain.',
     parameters: {
       type: 'object',
       properties: {
@@ -208,6 +210,86 @@ function summarizeSearchPlace(
   };
 }
 
+function formatClock(minute: number): string {
+  return `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
+}
+
+function firstStopOptions(places: readonly PlaceRecord[], context: EvalToolContext) {
+  const { request, catalog, dataset, weather } = context;
+  const members = membersOfRequest(request);
+  const perPersonBudget =
+    request.budget.kind === 'individual'
+      ? request.budget.amount
+      : Math.min(
+          Math.floor(request.budget.total / members.length),
+          ...members.map(({ cap }) => cap ?? Infinity),
+        );
+  const dailyShare = Math.floor(perPersonBudget / request.dates.length);
+  const from = clockToMinutes(request.hours.from);
+  const to = clockToMinutes(request.hours.to);
+  const candidates = places.flatMap((place) => {
+    const leg = catalog.travelTime(request.startingPoint, place.id);
+    const item = dataset.menuOf(place.id).reduce<ReturnType<Dataset['menuOf']>[number] | undefined>(
+      (cheapest, item) => cheapest === undefined || item.priceVnd < cheapest.priceVnd ? item : cheapest,
+      undefined,
+    );
+    return leg !== null && item !== undefined && item.priceVnd <= perPersonBudget
+      ? [{ place, item, earliest: from + leg.minutes }]
+      : [];
+  });
+
+  return request.dates.map((date) => {
+    const day = dayNumberOf(date);
+    const dayStart = day * MINUTES_PER_DAY;
+    const rain = inForecastWindow(request.asOf, date) ? weather.days.get(date)?.rain : undefined;
+    const options = candidates.flatMap(({ place, item, earliest }) => {
+      if (place.openingHours === null) return [];
+      let bestStart = 0;
+      let bestEnd = 0;
+      for (const openingDay of [day - 1, day]) {
+        for (const interval of place.openingHours[weekdayOfDayNumber(openingDay)]) {
+          const { open, close } = intervalSpan(openingDay, interval);
+          let start = Math.max(earliest, open - dayStart);
+          const end = Math.min(to, close - dayStart);
+          if (place.setting === 'outdoor' && rain !== undefined) {
+            for (let hour = Math.floor(start / 60); hour < Math.ceil(end / 60); hour += 1) {
+              if ((rain[hour] ?? 0) <= RAIN_LIMIT_PERCENT) continue;
+              const dryEnd = hour * 60;
+              if (dryEnd - start > bestEnd - bestStart) {
+                bestStart = start;
+                bestEnd = dryEnd;
+              }
+              start = (hour + 1) * 60;
+            }
+          }
+          if (end - start > bestEnd - bestStart) {
+            bestStart = start;
+            bestEnd = end;
+          }
+        }
+      }
+      return bestEnd > bestStart
+        ? [{
+            place: place.id,
+            name: place.name,
+            type: place.type,
+            from: formatClock(bestStart),
+            to: formatClock(bestEnd),
+            item: item.itemId,
+            priceVnd: item.priceVnd,
+          }]
+        : [];
+    });
+
+    // Prefer choices whose combined cost fits across all days. Keep alternatives for uneven costs.
+    const affordable = options.filter(({ priceVnd }) => priceVnd <= dailyShare);
+    return {
+      date,
+      options: (affordable.length > 0 ? affordable : options).slice(0, FIRST_STOP_OPTIONS_PER_DATE),
+    };
+  });
+}
+
 /**
  * Executes one eval tool call and logs the model's verbatim call to `context.toolLog`
  * before any validation or transformation occurs (matching `travel-eval/README.md`).
@@ -290,6 +372,7 @@ export function executeEvalTool(
         ok: true,
         totalMatched: sorted.length,
         places: sliced.map((p) => summarizeSearchPlace(p, context.request, context.dataset)),
+        ...(Object.keys(args).length === 0 ? { firstStopOptions: firstStopOptions(sorted, context) } : {}),
       };
     }
 
