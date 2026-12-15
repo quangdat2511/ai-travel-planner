@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { InMemoryAccountRepository } from '../../src/auth/accounts.js';
 import { loadDataset } from '../../src/data/dataset.js';
 import { InMemoryGroupRepository } from '../../src/groups/repository.js';
@@ -11,9 +11,14 @@ import {
   type PlanAgentRunLog,
 } from '../../src/plans/agent.js';
 import { catalogOf } from '../../src/plans/catalog.js';
-import { FakeModelClient, type FakeModelStep } from '../../src/plans/model-client.js';
+import {
+  FakeModelClient,
+  type FakeModelStep,
+  type ModelGenerateRequest,
+} from '../../src/plans/model-client.js';
 import type { SpendingLimits } from '../../src/plans/spending.js';
 import type { ToolDeps } from '../../src/plans/tools.js';
+import * as validator from '../../src/plans/validator.js';
 import { InMemoryUserPlaceRepository } from '../../src/users/user-places.js';
 import { DATA_DIR } from '../support/plan-fixtures.js';
 
@@ -122,6 +127,182 @@ const INVALID_SCHEDULE = {
   ],
 };
 
+const MUSEUM_STOP = { placeId: 'p001', arrive: '09:00', leave: '10:00', items: [] };
+const MUSEUM_SCHEDULE = { days: [{ date: TRIP.startDate, stops: [MUSEUM_STOP] }] };
+
+async function runGuardrailSchedule(steps: FakeModelStep[]) {
+  const { toolDeps } = await makeWorld();
+  const modelClient = new FakeModelClient(steps);
+  return new ModelPlanAgent({
+    modelClient,
+    toolDeps,
+    now: () => new Date('2026-12-10T09:00:00+07:00'),
+  }).buildSchedule({
+    trip: TRIP,
+    userId: 'u-an',
+    prompt: 'History and street food',
+    keptPlaceIds: ['p001'],
+    pinnedPlaceIds: ['p001'],
+    removedPlaceIds: [],
+    spending: TEST_SPENDING,
+    catalog: TEST_CATALOG,
+    forecast: null,
+  });
+}
+
+function toolReply(request: ModelGenerateRequest, id: string): unknown {
+  const reply = request.messages.find((m) => m.role === 'tool' && m.toolCallId === id);
+  expect(reply?.content).toBeTypeOf('string');
+  return JSON.parse(reply?.content ?? 'null') as unknown;
+}
+
+function expectNoAccountPii(transcript: string): void {
+  for (const privateValue of ['An Nguyen', 'an@example.com', 'Binh Tran', 'binh@example.com']) {
+    expect(transcript).not.toContain(privateValue);
+  }
+}
+
+describe('ModelPlanAgent guardrails (fake model, zero network)', () => {
+  const validReply = { content: JSON.stringify({ schedule: MUSEUM_SCHEDULE }) };
+
+  it.each([
+    {
+      label: 'broken JSON in tool arguments',
+      name: 'get_menu',
+      args: '{"placeId":',
+      error: { code: 'invalid_arguments', message: 'Arguments must be valid JSON.' },
+    },
+    {
+      label: 'an unknown tool',
+      name: 'made_up_tool',
+      args: '{}',
+      error: { code: 'unknown_tool' },
+    },
+    {
+      label: 'a menu call missing both placeId and placeIds',
+      name: 'get_menu',
+      args: '{}',
+      error: { code: 'invalid_arguments', issues: [{ path: 'placeId' }] },
+    },
+  ])('returns a structured tool error for $label and lets the model recover', async (testCase) => {
+    const result = await runGuardrailSchedule([
+      {
+        toolCalls: [{ id: 'bad-call', name: testCase.name, arguments: testCase.args }],
+      },
+      (request) => {
+        expect(toolReply(request, 'bad-call')).toMatchObject({ ok: false, error: testCase.error });
+        return validReply;
+      },
+    ]);
+    expect(result).toEqual({ schedule: MUSEUM_SCHEDULE, warnings: [] });
+  });
+
+  it.each([
+    {
+      label: 'malformed model JSON',
+      content: '{"schedule":',
+      error: 'Model response is not a JSON object.',
+    },
+    {
+      label: 'a model schedule rejected by Zod',
+      content: JSON.stringify({
+        schedule: {
+          days: [
+            {
+              date: TRIP.startDate,
+              stops: [{ ...MUSEUM_STOP, unsupportedField: 'extra' }],
+            },
+          ],
+        },
+      }),
+      error: 'days.0.stops.0',
+    },
+  ])('repairs $label before the backend validator sees a schedule', async ({ content, error }) => {
+    const validate = vi.spyOn(validator, 'validatePlan');
+    try {
+      const result = await runGuardrailSchedule([
+        { content },
+        (request) => {
+          expect(validate).not.toHaveBeenCalled();
+          expect(request.messages.at(-1)?.content).toContain(`Schedule schema error: ${error}`);
+          return validReply;
+        },
+      ]);
+      expect(validate).toHaveBeenCalledExactlyOnceWith(MUSEUM_SCHEDULE, {
+        catalog: TEST_CATALOG,
+        forecast: null,
+        spending: TEST_SPENDING,
+      });
+      expect(result).toEqual({ schedule: MUSEUM_SCHEDULE, warnings: [] });
+    } finally {
+      validate.mockRestore();
+    }
+  });
+
+  it('sends place and interest data without account names or emails on any model turn', async () => {
+    const transcripts: string[] = [];
+    const result = await runGuardrailSchedule([
+      (request) => {
+        transcripts.push(JSON.stringify(request.messages));
+        return {
+          toolCalls: [
+            { id: 'profile', name: 'get_profile', arguments: '{}' },
+            { id: 'menu', name: 'get_menu', arguments: '{"placeId":"p001"}' },
+          ],
+        };
+      },
+      (request) => {
+        transcripts.push(JSON.stringify(request.messages));
+        expect(toolReply(request, 'profile')).toMatchObject({
+          ok: true,
+          data: { mode: 'group', combinedInterests: ['cafe', 'history', 'street_food'] },
+        });
+        expect(toolReply(request, 'menu')).toMatchObject({ ok: true, data: { placeId: 'p001' } });
+        return validReply;
+      },
+    ]);
+    expect(result).toEqual({ schedule: MUSEUM_SCHEDULE, warnings: [] });
+    expect(transcripts).toHaveLength(2);
+    for (const transcript of transcripts) {
+      expectNoAccountPii(transcript);
+    }
+  });
+
+  it('exposes only the planning tools and cannot retrieve promotional posts', async () => {
+    const result = await runGuardrailSchedule([
+      (request) => {
+        expect(request.tools?.map((tool) => tool.name).sort()).toEqual([
+          'compute_cost',
+          'get_menu',
+          'get_profile',
+          'get_travel_time',
+          'get_weather',
+          'search_places',
+          'validate_plan',
+        ]);
+        return {
+          toolCalls: [
+            { id: 'posts', name: 'search_promotional_posts', arguments: '{}' },
+            { id: 'places', name: 'search_places', arguments: '{"q":"War Remnants Museum"}' },
+          ],
+        };
+      },
+      (request) => {
+        expect(toolReply(request, 'posts')).toMatchObject({
+          ok: false,
+          error: { code: 'unknown_tool' },
+        });
+        expect(toolReply(request, 'places')).toMatchObject({
+          ok: true,
+          data: { places: [{ id: 'p001', nameEn: 'War Remnants Museum' }] },
+        });
+        return validReply;
+      },
+    ]);
+    expect(result).toEqual({ schedule: MUSEUM_SCHEDULE, warnings: [] });
+  });
+});
+
 describe('ModelPlanAgent limits (fake model, zero network)', () => {
   it('stops after 2 repair rounds and never runs a 3rd repair round', async () => {
     const current = new Date('2026-12-10T09:00:00+07:00').getTime();
@@ -224,11 +405,8 @@ describe('ModelPlanAgent limits (fake model, zero network)', () => {
     const modelClient = new FakeModelClient([
       () => {
         current += 91_000;
-        return {
-          toolCalls: [{ id: 'tc-1', name: 'get_profile', arguments: '{}' }],
-        };
+        return { content: JSON.stringify({ schedule: MUSEUM_SCHEDULE }) };
       },
-      { content: JSON.stringify({ schedule: VALID_SCHEDULE }) },
     ]);
 
     const logs: PlanAgentRunLog[] = [];
@@ -256,6 +434,7 @@ describe('ModelPlanAgent limits (fake model, zero network)', () => {
     expect(modelClient.calls).toHaveLength(1);
     expect(logs).toHaveLength(1);
     expect(logs[0]?.limitReached).toBe('timeout');
+    expect(result.schedule).not.toEqual(MUSEUM_SCHEDULE);
     expect(result.warnings.length).toBeGreaterThan(0);
     expect(result.warnings.some((w) => /90|time/i.test(w))).toBe(true);
   });
@@ -274,25 +453,30 @@ describe('ModelPlanAgent step 1, step 2, invariants, and run log', () => {
           { id: 'tc-3', name: 'get_menu', arguments: `{"placeId":"${candidateIds[0] ?? ''}"}` },
         ],
       },
-      {
-        content: JSON.stringify({
-          places: candidateIds.map((placeId, i) => ({
-            placeId,
-            score: 9 - (i % 3),
-            reason: `Matches interest (${placeId}).`,
-          })),
-          dayFrame: 'Morning cafe, afternoon sightseeing, evening street food',
-        }),
+      (request) => {
+        expect(toolReply(request, 'tc-1')).toMatchObject({
+          ok: true,
+          data: { combinedInterests: ['cafe', 'history', 'street_food'] },
+        });
+        expectNoAccountPii(JSON.stringify(request.messages));
+        return {
+          content: JSON.stringify({
+            places: candidateIds.map((placeId, i) => ({
+              placeId,
+              score: 9 - (i % 3),
+              reason: `Matches interest (${placeId}).`,
+            })),
+            dayFrame: 'Morning cafe, afternoon sightseeing, evening street food',
+          }),
+        };
       },
     ]);
 
-    const logs: PlanAgentRunLog[] = [];
     const { toolDeps } = await makeWorld();
     const agent = new ModelPlanAgent({
       modelClient,
       toolDeps,
       now,
-      onRunLog: (log) => logs.push(log),
     });
 
     const out = await agent.proposePlaces({
@@ -310,12 +494,6 @@ describe('ModelPlanAgent step 1, step 2, invariants, and run log', () => {
 
     const toolNames = (modelClient.calls[0]?.tools ?? []).map((t) => t.name);
     expect(toolNames).toEqual(['get_profile', 'search_places', 'get_menu']);
-
-    const serializedPrompts = JSON.stringify(logs[0]?.prompts ?? []);
-    expect(serializedPrompts).not.toContain('an@example.com');
-    expect(serializedPrompts).not.toContain('An Nguyen');
-    expect(serializedPrompts).not.toContain('binh@example.com');
-    expect(serializedPrompts).not.toContain('Binh Tran');
   });
 
   it('step 2 enforces pinned and removed places in code and ignores model money fields', async () => {
