@@ -60,9 +60,7 @@ jobs:
     env:
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
       OPENROUTER_BASE_URL: https://openrouter.ai/api/v1
-      OPENROUTER_MODEL: deepseek/deepseek-v4.1-flash-1017
-      OPENROUTER_PROVIDER: relace/fp4
-      OPENROUTER_REASONING_EFFORT: low
+      OPENROUTER_MODEL: upstage/solar-mini-4-5
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
