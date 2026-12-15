@@ -10,10 +10,10 @@ the `AI-LOG.md` entry that caused it.
 - Keep TypeScript on `~6.0`. typescript-eslint 8 supports TypeScript below 6.1 only, and npm offers
   7.0 (`AI-LOG.md`, R3).
 - `apps/api`: Express 5 API. zod checks every input. Vitest and supertest for tests.
-- Data in PA#2: in-memory repositories behind interfaces. The class dataset (due 27 Nov) replaces the
-  sample data.
-- No model call exists yet. From PA#3, only the backend calls the model, through the seven tools of
-  the brief.
+- Data: Postgres through `pg`, behind repository interfaces. Unit tests use PGlite. The places come
+  from the shared dataset in `data/`, and the agent command reads `travel-eval/data/`.
+- Model: `deepseek/deepseek-v4.1-flash-1017` on OpenRouter (README, "Model and spending cap"). Only
+  the backend calls the model, through the seven tools of the brief.
 
 ## Commands
 
@@ -78,5 +78,16 @@ Run them from the repository root. CI runs exactly these commands.
   no `--if-present` on a check script.
 - Never write an assertion that cannot fail. Lint caught `expect(a < b).toBe(true)` on two
   constants in a unit test (`AI-LOG.md`, C3).
+- Never write a test that passes with its check deleted. Such a test tests the fake, not the check.
+  Delete the check once, and see the test go red. The PA#4 teachers do this.
+- Never let the eval gate read `plans.jsonl` from the repository. The CI job runs the agent and
+  makes the plans inside the job. If the agent changes, a committed plan stays the same, so the gate
+  cannot go red.
+- Never change `eval.mjs`, a data file or a dev request in a pull request that changes the agent.
+- Never relax a validator rule in the commit that turns the eval gate green. Fix the agent.
+- Never filter out every place whose description mentions a budget word to stop an injection. The
+  honest request with the same word then fails (session 6, slide 21, last row).
+- Never commit `marking.env`, and never put it in the zip. It goes to Classroom beside the zip.
+  The CI key lives in the repository secrets only.
 - Never push to main, force-push, merge a red pull request, or use `--no-verify`.
 - Never read `.env` or print a secret.
