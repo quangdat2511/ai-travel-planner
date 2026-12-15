@@ -306,13 +306,20 @@ export async function runEvalRequest(
             },
           ];
           for (let r = 0; r <= MAX_REPAIR_ROUNDS; r += 1) {
-            if (now().getTime() >= deadlineMs) break;
+            if (now().getTime() >= deadlineMs) {
+              limitReached = 'timeout';
+              break;
+            }
             if (r > 0) repairRounds = Math.max(repairRounds, r);
             const finalResp = await deps.modelClient.generate({
               messages: finalMessages,
               timeoutMs: deadlineMs - now().getTime(),
             });
             usage = addTokenUsage(usage, finalResp.usage);
+            if (now().getTime() >= deadlineMs) {
+              limitReached = 'timeout';
+              break;
+            }
             finalMessages.push({ role: 'assistant', content: finalResp.content });
             const extracted = extractStops(finalResp.content);
             if (!extracted.ok) {
@@ -338,7 +345,10 @@ export async function runEvalRequest(
               content: `Your plan failed validation:\n${violationLines}\nFix all violations using ONLY the tool results already in this conversation and return JSON ONLY: {"stops":[...]}.`,
             });
           }
-        } catch {
+        } catch (error) {
+          if (error instanceof ModelClientError && error.code === 'timeout') {
+            limitReached = 'timeout';
+          }
           // Best draft from earlier validate_plan/repair rounds is kept if finalization fails.
         }
       }

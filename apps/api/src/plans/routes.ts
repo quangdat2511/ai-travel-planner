@@ -17,7 +17,7 @@ import { type ParameterError, sendProblem } from '../http/problem.js';
 import { noStore, notAllowed, pathParam, requireCaller } from '../http/routing.js';
 import { cityInstant } from '../http/time.js';
 import { ID_PATTERN } from '../places/catalog.js';
-import type { PlanAgent } from './agent.js';
+import { MAX_DURATION_MS, newAgentUsage, type PlanAgent } from './agent.js';
 import type { PlanCatalog } from './catalog.js';
 import { computeCost } from './cost.js';
 import type { Forecast } from './forecast.js';
@@ -214,12 +214,14 @@ async function startPlan(deps: PlanRouteDeps, req: Request, res: Response): Prom
   }
 
   const memberInterests = await collectMemberInterests(deps, found.group);
+  const agentUsage = newAgentUsage();
   const proposal = await deps.agent.proposePlaces({
     trip: found.trip,
     userId: caller.session.userId,
     prompt,
     memberInterests,
     catalog: deps.catalog,
+    agentUsage,
   });
 
   const plan = await deps.plans.create({
@@ -233,6 +235,7 @@ async function startPlan(deps: PlanRouteDeps, req: Request, res: Response): Prom
     proposedPlaces: proposal.places,
     dayFrame: proposal.dayFrame,
     warnings: proposal.warnings,
+    agentUsage,
     createdAt: deps.now(),
   });
   res.status(201).json(planView(plan));
@@ -291,50 +294,81 @@ async function confirmPlaces(deps: PlanRouteDeps, req: Request, res: Response): 
     return;
   }
 
-  if (found.plan.status === 'draft') {
-    if (
-      sameIdSet(found.plan.pinnedPlaceIds, pinned) &&
-      sameIdSet(found.plan.removedPlaceIds, removed)
-    ) {
-      res.status(200).json(planView(found.plan));
+  if (respondToConfirmedPlan(res, found.plan, pinned, removed)) {
+    return;
+  }
+
+  const now = deps.now();
+  const confirmationUntil = new Date(now.getTime() + MAX_DURATION_MS);
+  const reserved = await deps.plans.reserveConfirmation(found.plan.id, now, confirmationUntil);
+  if (reserved === null) {
+    const current = await deps.plans.findById(found.plan.id);
+    if (current !== null && respondToConfirmedPlan(res, current, pinned, removed)) return;
+    sendProblem(res, 'invalid-plan-state', 'Place confirmation is already in progress.');
+    return;
+  }
+
+  // Older proposals and expired confirmations have no reliable record of remaining agent time.
+  const agentUsage = reserved.agentUsage ?? { ...newAgentUsage(), elapsedMs: MAX_DURATION_MS };
+  try {
+    const removedSet = new Set(removed);
+    const keptPlaceIds = reserved.proposedPlaces
+      .map((p) => p.placeId)
+      .filter((id) => !removedSet.has(id));
+    const spending = spendingFromGroup(found.group);
+    const built = await deps.agent.buildSchedule({
+      trip: found.trip,
+      userId: caller.session.userId,
+      prompt: reserved.prompt,
+      keptPlaceIds,
+      pinnedPlaceIds: pinned,
+      removedPlaceIds: removed,
+      spending,
+      catalog: deps.catalog,
+      forecast: deps.forecast,
+      agentUsage,
+    });
+
+    const costResult = computeCost(built.schedule, deps.catalog, spending);
+    const updated = await deps.plans.confirmPlaces(reserved.id, {
+      confirmationUntil,
+      pinnedPlaceIds: pinned,
+      removedPlaceIds: removed,
+      schedule: built.schedule,
+      cost: costResult.ok ? costResult.cost : null,
+      warnings: [...new Set([...reserved.warnings, ...built.warnings])],
+      updatedAt: deps.now(),
+    });
+    if (updated === null) {
+      sendProblem(res, 'invalid-plan-state', 'Place confirmation is no longer current.');
       return;
     }
+    res.status(200).json(planView(updated));
+  } catch (error) {
+    await deps.plans.releaseConfirmation(reserved.id, confirmationUntil, agentUsage);
+    throw error;
+  }
+}
+
+function respondToConfirmedPlan(
+  res: Response,
+  plan: PlanRecord,
+  pinned: readonly string[],
+  removed: readonly string[],
+): boolean {
+  if (plan.status === 'proposed') return false;
+  if (plan.status === 'saved') {
+    sendProblem(res, 'invalid-plan-state', 'This plan has already been saved.');
+  } else if (sameIdSet(plan.pinnedPlaceIds, pinned) && sameIdSet(plan.removedPlaceIds, removed)) {
+    res.status(200).json(planView(plan));
+  } else {
     sendProblem(
       res,
       'invalid-plan-state',
       'Places have already been confirmed with a different selection.',
     );
-    return;
   }
-
-  const removedSet = new Set(removed);
-  const keptPlaceIds = found.plan.proposedPlaces
-    .map((p) => p.placeId)
-    .filter((id) => !removedSet.has(id));
-  const spending = spendingFromGroup(found.group);
-  const built = await deps.agent.buildSchedule({
-    trip: found.trip,
-    userId: caller.session.userId,
-    prompt: found.plan.prompt,
-    keptPlaceIds,
-    pinnedPlaceIds: pinned,
-    removedPlaceIds: removed,
-    spending,
-    catalog: deps.catalog,
-    forecast: deps.forecast,
-  });
-
-  const costResult = computeCost(built.schedule, deps.catalog, spending);
-  const updated = await deps.plans.confirmPlaces(found.plan.id, {
-    pinnedPlaceIds: pinned,
-    removedPlaceIds: removed,
-    schedule: built.schedule,
-    cost: costResult.ok ? costResult.cost : null,
-    warnings: built.warnings,
-    updatedAt: deps.now(),
-  });
-  if (updated === null) throw new Error('confirmPlaces returned null');
-  res.status(200).json(planView(updated));
+  return true;
 }
 
 async function editPlan(deps: PlanRouteDeps, req: Request, res: Response): Promise<void> {

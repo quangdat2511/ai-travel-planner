@@ -60,6 +60,11 @@ the call still fails, or fails in another way, the endpoint answers `503 model-u
 provider gave an HTTP status, the `detail` names it. The `detail` never holds the text of the
 provider or a key.
 
+A plan shares 2 repair rounds, 12 tool calls, and 90 seconds of agent time across place proposal and
+schedule generation. The server carries the usage forward with the plan. Time spent waiting for the
+user to confirm places does not count. The agent discards replies received at or after its deadline
+and returns its best draft with a warning when a limit is reached.
+
 For `plan-invalid`, each entry in `errors` has `parameter` (the path in the schedule, such as
 `days[0].stops[0].placeId`) and `detail` starting with the rule name (`V1`, `V2`, `V3`, `V4`, or
 `V5`), e.g. `"V2: ..."`.
@@ -221,8 +226,10 @@ First confirmation: the caller pins and/or removes places from `proposedPlaces` 
 - No unknown fields allowed.
 - Checks: `401 unauthenticated` -> `404 plan-not-found` -> `409 invalid-plan-state` (if `saved`) ->
   `400 validation` -> `503 model-unavailable`.
-- With `503 model-unavailable`, the plan does not change. A `proposed` plan stays `proposed`, and the
-  caller can send the same confirmation again.
+- With `503 model-unavailable`, the public plan does not change. A `proposed` plan stays `proposed`,
+  and the caller can send the same confirmation again with the remaining agent budget.
+- If confirmation for the same plan is already running, returns `409 invalid-plan-state` while that
+  request is in flight.
 - If `status === "draft"` and `pinnedPlaceIds`/`removedPlaceIds` match the already-confirmed sets,
   returns `200` with the existing draft without running the agent again. If they differ on a `draft`,
   returns `409 invalid-plan-state`.

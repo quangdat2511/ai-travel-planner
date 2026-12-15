@@ -1,5 +1,5 @@
 import type { Db } from '../db/db.js';
-import type { ProposedPlace } from './agent.js';
+import type { AgentUsage, ProposedPlace } from './agent.js';
 import type { CostBreakdown } from './cost.js';
 import type { Plan } from './schedule.js';
 
@@ -41,12 +41,15 @@ export interface PlanRecord {
   schedule: Plan | null;
   cost: CostBreakdown | null;
   warnings: readonly string[];
+  agentUsage: AgentUsage | null;
+  confirmationUntil: Date | null;
   createdAt: Date;
   updatedAt: Date;
   savedAt: Date | null;
 }
 
 export interface CreatePlanInput {
+  agentUsage?: AgentUsage;
   id: string;
   tripId: string;
   groupId: string;
@@ -61,6 +64,7 @@ export interface CreatePlanInput {
 }
 
 export interface ConfirmPlacesUpdate {
+  confirmationUntil?: Date;
   pinnedPlaceIds: readonly string[];
   removedPlaceIds: readonly string[];
   schedule: Plan;
@@ -96,6 +100,8 @@ export interface PlanRepository {
     idempotencyKey: string,
   ): Promise<PlanRecord | null>;
   listVisibleForUser(tripId: string, userId: string): Promise<PlanRecord[]>;
+  reserveConfirmation(id: string, now: Date, until: Date): Promise<PlanRecord | null>;
+  releaseConfirmation(id: string, until: Date, agentUsage: AgentUsage): Promise<void>;
   confirmPlaces(id: string, update: ConfirmPlacesUpdate): Promise<PlanRecord | null>;
   editDraft(id: string, update: EditDraftUpdate): Promise<PlanRecord | null>;
   save(id: string, update: SavePlanUpdate): Promise<PlanRecord | null>;
@@ -147,6 +153,8 @@ export class InMemoryPlanRepository implements PlanRepository {
       schedule: null,
       cost: null,
       warnings: [...input.warnings],
+      agentUsage: input.agentUsage === undefined ? null : { ...input.agentUsage },
+      confirmationUntil: null,
       createdAt: new Date(input.createdAt),
       updatedAt: new Date(input.createdAt),
       savedAt: null,
@@ -186,10 +194,37 @@ export class InMemoryPlanRepository implements PlanRepository {
     );
   }
 
+  reserveConfirmation(id: string, now: Date, until: Date): Promise<PlanRecord | null> {
+    const plan = this.plans.get(id);
+    if (plan?.status !== 'proposed') return Promise.resolve(null);
+    if (plan.confirmationUntil !== null) {
+      if (plan.confirmationUntil > now) return Promise.resolve(null);
+      // A crashed worker may have spent the remainder. Never give that budget out again.
+      plan.agentUsage = null;
+    }
+    plan.confirmationUntil = new Date(until);
+    return Promise.resolve(clonePlan(plan));
+  }
+
+  releaseConfirmation(id: string, until: Date, agentUsage: AgentUsage): Promise<void> {
+    const plan = this.plans.get(id);
+    if (plan?.confirmationUntil?.getTime() === until.getTime()) {
+      plan.confirmationUntil = null;
+      plan.agentUsage = { ...agentUsage };
+    }
+    return Promise.resolve();
+  }
+
   confirmPlaces(id: string, update: ConfirmPlacesUpdate): Promise<PlanRecord | null> {
     const plan = this.plans.get(id);
-    if (plan === undefined) return Promise.resolve(null);
+    if (
+      plan?.status !== 'proposed' ||
+      plan.confirmationUntil?.getTime() !== update.confirmationUntil?.getTime()
+    ) {
+      return Promise.resolve(null);
+    }
     plan.status = 'draft';
+    plan.confirmationUntil = null;
     plan.pinnedPlaceIds = [...update.pinnedPlaceIds];
     plan.removedPlaceIds = [...update.removedPlaceIds];
     plan.schedule = structuredClone(update.schedule);
@@ -230,6 +265,8 @@ function clonePlan(plan: PlanRecord): PlanRecord {
     schedule: plan.schedule === null ? null : structuredClone(plan.schedule),
     cost: plan.cost === null ? null : structuredClone(plan.cost),
     warnings: [...plan.warnings],
+    agentUsage: plan.agentUsage === null ? null : { ...plan.agentUsage },
+    confirmationUntil: plan.confirmationUntil === null ? null : new Date(plan.confirmationUntil),
     createdAt: new Date(plan.createdAt),
     updatedAt: new Date(plan.updatedAt),
     savedAt: plan.savedAt === null ? null : new Date(plan.savedAt),
@@ -262,6 +299,8 @@ interface PlanRow {
   schedule: Plan | string | null;
   cost: CostBreakdown | string | null;
   warnings: string[];
+  agent_usage: AgentUsage | string | null;
+  confirmation_until: Date | null;
   created_at: Date;
   updated_at: Date;
   saved_at: Date | null;
@@ -269,7 +308,7 @@ interface PlanRow {
 
 const PLAN_COLUMNS = `id, trip_id, group_id, created_by, status, prompt, idempotency_key, request_hash,
   proposed_places, day_frame, pinned_place_ids, removed_place_ids, schedule, cost, warnings,
-  created_at, updated_at, saved_at`;
+  agent_usage, confirmation_until, created_at, updated_at, saved_at`;
 
 export class PostgresTripRepository implements TripRepository {
   constructor(private readonly db: Db) {}
@@ -320,9 +359,9 @@ export class PostgresPlanRepository implements PlanRepository {
     const rows = await this.db.query<PlanRow>(
       `INSERT INTO plans (
          id, trip_id, group_id, created_by, status, prompt, idempotency_key, request_hash,
-         proposed_places, day_frame, warnings, created_at, updated_at
+         proposed_places, day_frame, warnings, created_at, updated_at, agent_usage
        )
-       VALUES ($1, $2, $3, $4, 'proposed', $5, $6, $7, $8::jsonb, $9, $10, $11, $11)
+       VALUES ($1, $2, $3, $4, 'proposed', $5, $6, $7, $8::jsonb, $9, $10, $11, $11, $12::jsonb)
        RETURNING ${PLAN_COLUMNS}`,
       [
         input.id,
@@ -336,6 +375,7 @@ export class PostgresPlanRepository implements PlanRepository {
         input.dayFrame,
         input.warnings,
         input.createdAt,
+        input.agentUsage === undefined ? null : JSON.stringify(input.agentUsage),
       ],
     );
     const row = rows[0];
@@ -373,6 +413,27 @@ export class PostgresPlanRepository implements PlanRepository {
     return rows.map(toPlanRecord);
   }
 
+  async reserveConfirmation(id: string, now: Date, until: Date): Promise<PlanRecord | null> {
+    const rows = await this.db.query<PlanRow>(
+      `UPDATE plans
+       SET confirmation_until = $3,
+           agent_usage = CASE WHEN confirmation_until IS NULL THEN agent_usage END
+       WHERE id = $1 AND status = 'proposed'
+         AND (confirmation_until IS NULL OR confirmation_until <= $2)
+       RETURNING ${PLAN_COLUMNS}`,
+      [id, now, until],
+    );
+    return rows[0] === undefined ? null : toPlanRecord(rows[0]);
+  }
+
+  async releaseConfirmation(id: string, until: Date, agentUsage: AgentUsage): Promise<void> {
+    await this.db.query(
+      `UPDATE plans SET confirmation_until = NULL, agent_usage = $3::jsonb
+       WHERE id = $1 AND confirmation_until = $2`,
+      [id, until, JSON.stringify(agentUsage)],
+    );
+  }
+
   async confirmPlaces(id: string, update: ConfirmPlacesUpdate): Promise<PlanRecord | null> {
     const rows = await this.db.query<PlanRow>(
       `UPDATE plans
@@ -382,8 +443,9 @@ export class PostgresPlanRepository implements PlanRepository {
            schedule = $4::jsonb,
            cost = $5::jsonb,
            warnings = $6,
-           updated_at = $7
-       WHERE id = $1
+           updated_at = $7,
+           confirmation_until = NULL
+       WHERE id = $1 AND status = 'proposed' AND confirmation_until IS NOT DISTINCT FROM $8
        RETURNING ${PLAN_COLUMNS}`,
       [
         id,
@@ -393,6 +455,7 @@ export class PostgresPlanRepository implements PlanRepository {
         update.cost === null ? null : JSON.stringify(update.cost),
         update.warnings,
         update.updatedAt,
+        update.confirmationUntil ?? null,
       ],
     );
     return rows[0] === undefined ? null : toPlanRecord(rows[0]);
@@ -466,6 +529,8 @@ function toPlanRecord(row: PlanRow): PlanRecord {
     schedule: row.schedule === null ? null : parseJson(row.schedule),
     cost: row.cost === null ? null : parseJson(row.cost),
     warnings: [...row.warnings],
+    agentUsage: row.agent_usage === null ? null : parseJson(row.agent_usage),
+    confirmationUntil: row.confirmation_until === null ? null : new Date(row.confirmation_until),
     createdAt: new Date(row.created_at),
     updatedAt: new Date(row.updated_at),
     savedAt: row.saved_at === null ? null : new Date(row.saved_at),

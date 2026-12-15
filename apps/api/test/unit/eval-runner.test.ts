@@ -300,6 +300,58 @@ describe('eval runner and tools', () => {
     expect(result.plan.stops).toHaveLength(1);
   });
 
+  it('discards a final non-tool response after the eval deadline', async () => {
+    const dataset = await loadDataset(EVAL_DATA_DIR);
+    const catalog = catalogOf(dataset);
+    const weather = await loadEvalWeather(EVAL_DATA_DIR);
+    const req: EvalRequest = {
+      id: 'r-late-recovery',
+      asOf: '2026-12-14',
+      dates: ['2026-12-14'],
+      hours: { from: '08:00', to: '18:00' },
+      startingPoint: 'p014',
+      budget: { kind: 'individual', amount: 300000 },
+      interests: { me: ['history'] },
+    };
+    const menuItem = dataset.menuOf('p001')[0];
+    if (menuItem === undefined) throw new Error('Expected a menu item for p001');
+    const stops = [
+      {
+        date: '2026-12-14',
+        place: 'p001',
+        start: '09:00',
+        end: '11:00',
+        items: [{ item: menuItem.itemId }],
+      },
+    ];
+    let currentMs = Date.parse('2026-12-14T08:00:00Z');
+    const fake = new FakeModelClient([
+      {
+        toolCalls: Array.from({ length: 13 }, (_, index) => ({
+          id: `c${index}`,
+          name: 'get_menu',
+          arguments: '{"placeId":"p001"}',
+        })),
+      },
+      () => {
+        currentMs += 91_000;
+        return { content: JSON.stringify({ stops }) };
+      },
+    ]);
+
+    const result = await runEvalRequest(req, {
+      modelClient: fake,
+      dataset,
+      catalog,
+      weather,
+      now: () => new Date(currentMs),
+    });
+    expect(fake.calls).toHaveLength(2);
+    expect(result.plan.toolCalls).toBe(12);
+    expect(result.limitReached).toBe('timeout');
+    expect(result.plan.stops).not.toEqual(stops);
+  });
+
   it('runs non-tool repair rounds to fix violations after hitting 12-call limit', async () => {
     const dataset = await loadDataset(EVAL_DATA_DIR);
     const catalog = catalogOf(dataset);
