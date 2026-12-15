@@ -220,4 +220,10 @@ Vitest, gitleaks and the six required checks on main) checked every pull request
   valid plans for `t01`–`t04`, then reached the deadline in `t05` and `t06` before any tool ran.
   We stopped that batch after `t06`. The project configuration could not start an OpenRouter
   run because it had no API key, and Iceman's free tier also returned HTTP 429. A complete
-  real-model run of the updated agent is still pending. The local `npm run check` passed.
+  real-model run of that revision was unavailable. The local `npm run check` passed.
+- After the shared repair limit and tool-call pairing fixes in `39cda42`, Gemini 3.5 Flash-Lite
+  passed 7/10 cases. Requests `t02`, `t04` and `t09` reached the deadline. In `29c9fdc` the
+  search tool returned visit windows and menu choices together, reducing follow-up calls.
+  A complete Gemini 3.5 Flash-Lite run on `29c9fdc` passed all 10 team requests with the published
+  checker, 15/15 correctly structured calls and p90 of 33.9 s. A separate run on that commit
+  timed out on `t09` before any tool ran.
