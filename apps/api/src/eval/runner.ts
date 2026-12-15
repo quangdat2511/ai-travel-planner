@@ -10,6 +10,7 @@ import {
   ModelClientError,
   type ModelClient,
   type ModelMessage,
+  type ModelToolCall,
   type TokenUsage,
 } from '../plans/model-client.js';
 import { dayNumberOf, weekdayOfDayNumber } from '../plans/time.js';
@@ -249,12 +250,8 @@ export async function runEvalRequest(
         break;
       }
 
-      messages.push({
-        role: 'assistant',
-        content: response.content,
-        toolCalls: response.toolCalls,
-      });
-
+      const executedCalls: ModelToolCall[] = [];
+      const toolResults: ModelMessage[] = [];
       let hitLimitInTools = false;
       for (const call of response.toolCalls) {
         if (now().getTime() >= deadlineMs) {
@@ -280,12 +277,21 @@ export async function runEvalRequest(
             }
           }
         }
-        messages.push({
+        executedCalls.push(call);
+        toolResults.push({
           role: 'tool',
           toolCallId: call.id,
           name: call.name,
           content: JSON.stringify(result),
         });
+      }
+      if (executedCalls.length > 0) {
+        messages.push({
+          role: 'assistant',
+          content: response.content,
+          toolCalls: executedCalls,
+        });
+        messages.push(...toolResults);
       }
       if (hitLimitInTools) break;
     }
