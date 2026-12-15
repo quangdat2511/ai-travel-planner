@@ -103,7 +103,7 @@ describe('Postgres password management', () => {
 it('preserves existing credentials and sessions on upgrade and keeps revoked sessions dead on rollback', async () => {
   const db = await pgliteDb();
   try {
-    const migrations = await readMigrations();
+    const migrations = (await readMigrations()).filter(({ version }) => version <= '0004');
     await migrateUp(
       db,
       migrations.filter(({ version }) => version < '0004'),
