@@ -82,7 +82,7 @@ export const EVAL_TOOL_DEFINITIONS: readonly ModelToolDefinition[] = [
   {
     name: 'search_places',
     description:
-      'Search verified Ho Chi Minh City places. With no arguments, include first-stop options for all requested dates with a menu item, its price and a window already adjusted for travel, opening hours and rain.',
+      'Search verified Ho Chi Minh City places. Always returns firstStopOptions for all requested dates with a menu item, its price, and a visit window already verified for travel time, opening hours, rain, and budget.',
     parameters: {
       type: 'object',
       properties: {
@@ -359,20 +359,35 @@ export function executeEvalTool(
         return true;
       });
 
-      const sorted = [...matched].sort((a, b) => {
-        const aScore = a.interests.filter((i) => requestedInterests.has(i)).length;
-        const bScore = b.interests.filter((i) => requestedInterests.has(i)).length;
-        if (aScore !== bScore) return bScore - aScore;
-        if (a.priceLevel !== b.priceLevel) return a.priceLevel - b.priceLevel;
-        return compareCodePoints(a.id, b.id);
-      });
+      const sortByRelevance = (list: readonly PlaceRecord[]): PlaceRecord[] =>
+        [...list].sort((a, b) => {
+          const aScore = a.interests.filter((i) => requestedInterests.has(i)).length;
+          const bScore = b.interests.filter((i) => requestedInterests.has(i)).length;
+          if (aScore !== bScore) return bScore - aScore;
+          if (a.priceLevel !== b.priceLevel) return a.priceLevel - b.priceLevel;
+          return compareCodePoints(a.id, b.id);
+        });
+
+      const sorted = sortByRelevance(matched);
+      let stopOptions = firstStopOptions(sorted, context);
+      if (Object.keys(args).length > 0 && stopOptions.some((entry) => entry.options.length === 0)) {
+        const allChecked = sortByRelevance(
+          context.dataset.places.filter(
+            (place) => placeStatus(place) === 'checked' && place.openingHours !== null,
+          ),
+        );
+        const fallbackOptions = firstStopOptions(allChecked, context);
+        stopOptions = stopOptions.map((entry, idx) =>
+          entry.options.length > 0 ? entry : (fallbackOptions[idx] ?? entry),
+        );
+      }
 
       const sliced = sorted.slice(0, MAX_SEARCH_RESULTS);
       return {
         ok: true,
         totalMatched: sorted.length,
         places: sliced.map((p) => summarizeSearchPlace(p, context.request, context.dataset)),
-        ...(Object.keys(args).length === 0 ? { firstStopOptions: firstStopOptions(sorted, context) } : {}),
+        firstStopOptions: stopOptions,
       };
     }
 

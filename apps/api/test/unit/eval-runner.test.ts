@@ -62,6 +62,64 @@ describe('eval runner and tools', () => {
     expect(fake.calls).toHaveLength(2);
   });
 
+  it('includes validated first-stop options even when search_places is called with filters', async () => {
+    const dataset = await loadDataset(EVAL_DATA_DIR);
+    const catalog = catalogOf(dataset);
+    const weather = await loadEvalWeather(EVAL_DATA_DIR);
+    const request: EvalRequest = {
+      id: 'r-filtered-search-options',
+      asOf: '2026-12-14',
+      dates: ['2026-12-15', '2026-12-16'],
+      hours: { from: '09:00', to: '15:30' },
+      startingPoint: 'p014',
+      budget: {
+        kind: 'group',
+        total: 540_000,
+        members: [{ id: 'm1' }, { id: 'm2', cap: null }, { id: 'm3' }],
+      },
+      interests: { m1: ['history'], m2: ['culture'], m3: ['art'] },
+    };
+    const fake = new FakeModelClient([
+      {
+        toolCalls: [
+          {
+            id: 'search-filtered',
+            name: 'search_places',
+            arguments: JSON.stringify({ type: 'museum' }),
+          },
+        ],
+      },
+      ({ messages }) => {
+        const result = JSON.parse(messages.at(-1)?.content ?? '{}') as {
+          firstStopOptions?: {
+            date: string;
+            options: { place: string; from: string; to: string; item: string; priceVnd: number }[];
+          }[];
+        };
+        expect(result.firstStopOptions).toBeDefined();
+        expect(result.firstStopOptions?.map(({ date }) => date)).toEqual(request.dates);
+        const stops = (result.firstStopOptions ?? []).map(({ date, options }) => {
+          expect(options.length).toBeGreaterThan(0);
+          const first = options[0];
+          if (first === undefined) throw new Error(`Missing option for ${date}`);
+          return {
+            date,
+            place: first.place,
+            start: first.from,
+            end: first.to,
+            items: [{ item: first.item }],
+          };
+        });
+        return { content: JSON.stringify({ stops }) };
+      },
+    ]);
+
+    const result = await runEvalRequest(request, { dataset, catalog, weather, modelClient: fake });
+    expect(result.valid).toBe(true);
+    expect(result.plan.toolCalls).toBe(1);
+    expect(fake.calls).toHaveLength(2);
+  });
+
   it('runs a batch with FakeModelClient, logs verbatim tool calls, and passes eval.mjs', async () => {
     const dataset = await loadDataset(EVAL_DATA_DIR);
     const p001Item = dataset.menuOf('p001')[0];
