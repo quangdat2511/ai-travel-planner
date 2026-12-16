@@ -279,8 +279,19 @@ node travel-eval/eval.mjs --data travel-eval/data \
   --tools runs/dev/tool-log.jsonl
 ```
 
+- **Model host for held-out runs**: `openrouter.ai` (`https://openrouter.ai/api/v1`). The CLI
+  makes no other outbound network requests — places, menus, travel times, and weather are all read
+  from `<dataDir>` (never Open-Meteo or any third-party host).
+- **Environment (`marking.env`)**: `npm run eval:agent` needs only the OpenRouter model variables
+  (`OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL=https://openrouter.ai/api/v1`, and
+  `OPENROUTER_MODEL=upstage/solar-mini-4-5`) — no `CURSOR_SECRET`, `DATABASE_URL`, or `.env` file.
+  Keep `marking.env` outside git (it is in `.gitignore`) and outside the submission zip; attach it
+  beside the zip on Classroom and revoke the key after grading.
 - **Frozen weather**: `get_weather` reads `<dataDir>/weather.json` directly and respects the 7-day
   forecast window (`asOf` to `asOf + 6`). It never calls a live forecast API.
+- **Fault tolerance & budget invariant**: every request produces one JSONL line in `plans.jsonl`
+  (even if the model fails or hits a limit, the runner returns the best non-over-budget draft and
+  continues the batch), and `plans.jsonl` / `tool-log.jsonl` are appended after each request.
 - **Verbatim tool logging**: every model tool call is logged to `tool-log.jsonl` before validation
   (invalid JSON arguments are logged as raw strings), and `toolCalls` and `seconds` in `plans.jsonl`
   match the actual run. `perPersonCost` is always computed in code from the dataset menu.

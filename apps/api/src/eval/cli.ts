@@ -111,7 +111,11 @@ async function main(): Promise<void> {
     modelClient,
     ...(args.delayMs !== undefined ? { delayBetweenRequestsMs: args.delayMs } : {}),
     onProgress: (index, total, req, result) => {
-      const status = result.valid ? 'VALID' : `INVALID(${result.violations.length})`;
+      const status = result.valid
+        ? 'VALID'
+        : result.modelError !== undefined
+          ? `MODEL_ERROR(${result.violations.length})`
+          : `INVALID(${result.violations.length})`;
       console.error(
         `  [${index}/${total}] ${req.id}: ${status} · ${result.plan.stops.length} stop(s) · ${result.plan.toolCalls} tool call(s) · ${result.plan.seconds}s`,
       );
