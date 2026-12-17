@@ -212,7 +212,7 @@ Vitest, gitleaks and the six required checks on main) checked every pull request
   member added the repository secret and the `eval` required check in GitHub by hand.
 - Nguyen Gia Huy: OpenAI Codex. Parts: the guardrail tests (PR #66), the human gate and "Where we
   stop it" (PR #68), and the team requests with the injection cases (PR #70).
-- Ho Van Khai: TODO, Khai names the tool. Parts: the `eval` job in CI (PR #64, PR #69), the
+- Ho Van Khai: Antigravity. Parts: the `eval` job in CI (PR #64, PR #69), the
   blocked pull request and its fix (PR #67), the three dev runs and the cost (PR #71), and the
   held-out readiness and `marking.env` (PR #72).
 
