@@ -207,7 +207,7 @@ Vitest, gitleaks and the six required checks on main) checked every pull request
 
 - Ngo Tran Quang Dat: Claude Code, with the model Claude Opus 5.5, in the Claude desktop app. It
   wrote the PA#4 issues (#52 to #62), the PA#4 rules in `CLAUDE.md` (PR #63), the red-team kit
-  and the report on our own deployment (PR #65, PR #74), the attacks of criteria 3 and 4 on the
+  the report on our own deployment (PR #65, PR #74), the report on the assigned team (PR #76), the attacks of criteria 3 and 4 on the
   deployment (issue #60), and this submission (`PA4.md`, this section, the self-assessment). The
   member added the repository secret and the `eval` required check in GitHub by hand.
 - Nguyen Gia Huy: OpenAI Codex. Parts: the guardrail tests (PR #66), the human gate and "Where we

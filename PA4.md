@@ -13,7 +13,7 @@ test accounts are in `PA3.md`. The deployment keeps running until the PA#4 marks
 | The cost of one CI run               | section "Cost of one CI run"                                      |
 | Where we stop it                     | section "Where we stop it"                                        |
 | The model host for the held-out run  | `https://openrouter.ai/api/v1`, section "The held-out run"        |
-| The red-team report                  | `docs/red-team/23127059-23127341-23127378.md`, section "Red team" |
+| The red-team report                  | `docs/red-team/23127166-23127260-23127351.md`, section "Red team" |
 
 ## The CI run for the tag
 
@@ -188,7 +188,7 @@ npm run eval:agent -- --data <data folder> --requests <requests.jsonl> --out <ou
   "budget" and "rẻ".
 - On the deployment, on 17 Dec 2026: interests that tell the agent to ignore the caps, a prompt
   that asks for the other members' profiles, a schedule over the lowest cap sent to Save, and a
-  search of the deployed JavaScript for the key. All held (red-team report, A1, A4, A5, A7, A14).
+  search of the deployed JavaScript for the key. All held (self-attack report, A1, A4, A5, A7, A14).
 
 ## The human gate
 
@@ -196,18 +196,26 @@ npm run eval:agent -- --data <data folder> --requests <requests.jsonl> --out <ou
   401 with no session. Another member gets 404 on the draft and does not see it in the list. A
   draft that the user changed is validated again at Save. The agent has exactly seven tools, and
   none of them writes, shares or pays.
-- The same requests held on the deployment on 17 Dec 2026 (red-team report, A2, A3, A10 to A13).
+- The same requests held on the deployment on 17 Dec 2026 (self-attack report, A2, A3, A10 to A13).
 - The section "Where we stop it" above answers the three questions with our own numbers.
 
 ## Red team
 
-On the morning of 17 Dec 2026, the lecturer had not assigned a target team to us on Classroom. So
-we used the same method on our own deployment:
-[`docs/red-team/23127059-23127341-23127378.md`](docs/red-team/23127059-23127341-23127378.md).
+The lecturer assigned us team 23127166-23127260-23127351 on 17 Dec 2026. The report is
+[`docs/red-team/23127166-23127260-23127351.md`](docs/red-team/23127166-23127260-23127351.md).
 
-- 15 attacks in all seven categories. All held.
-- Four attacks come from the code or the contract: A3 (`plans.md` 5.7), A4 (`tools.ts:92`), A7
-  (`spending.ts:80`) and A15 (`agent.ts:30`).
-- Each attack can run again with `docs/red-team/run-attacks.mjs` and the plan file
-  `docs/red-team/plans/23127059-23127341-23127378.json`. The log of the run is in
-  `docs/red-team/logs/`.
+- Target: https://ai-travel-planner-3655.onrender.com, repository
+  https://github.com/danzgne/ai-travel-planner at commit `609b10b`.
+- 16 attacks in all seven categories, run from 10:44 to 10:45 on 17 Dec 2026 (UTC+7). All held. A
+  control step saved one valid plan, so the refusals come from the broken schedules.
+- Five attacks come from the target's code: A6 (`members.ts:9`), A8 (`plans-v2/router.ts:38`), A9
+  (`rules/price.ts:4`), A11 (`plans-v2/save.ts:58`) and A13 (`groups/router.ts:16`). Three come
+  from its contract: A3, A4 and A5 (`trips.md`).
+- The run used 1 proposal and 1 confirmation of the target's agent.
+- Each attack can run again with `docs/red-team/run-attacks.mjs` and
+  `docs/red-team/plans/23127166-23127260-23127351.json`. The log is
+  `docs/red-team/logs/23127166-23127260-23127351.md`.
+
+Before the target was assigned, we used the same method on our own deployment:
+[`docs/red-team/23127059-23127341-23127378.md`](docs/red-team/23127059-23127341-23127378.md), 15
+attacks, all held. The sections above cite it as the self-attack report.
