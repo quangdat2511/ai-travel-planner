@@ -1,4 +1,4 @@
-# AI-LOG: PA#2 and PA#3
+# AI-LOG: PA#2, PA#3 and PA#4
 
 The PA#2 part comes first. The PA#3 part starts at the heading "AI-LOG: PA#3".
 
@@ -203,15 +203,28 @@ Vitest, gitleaks and the six required checks on main) checked every pull request
 
 # AI-LOG: PA#4
 
+## Tools
+
+- Ngo Tran Quang Dat: Claude Code, with the model Claude Opus 5.5, in the Claude desktop app. It
+  wrote the PA#4 issues (#52 to #62), the PA#4 rules in `CLAUDE.md` (PR #63), the red-team kit
+  and the report on our own deployment (PR #65, PR #74), the attacks of criteria 3 and 4 on the
+  deployment (issue #60), and this submission (`PA4.md`, this section, the self-assessment). The
+  member added the repository secret and the `eval` required check in GitHub by hand.
+- Nguyen Gia Huy: OpenAI Codex. Parts: the guardrail tests (PR #66), the human gate and "Where we
+  stop it" (PR #68), and the team requests with the injection cases (PR #70).
+- Ho Van Khai: TODO, Khai names the tool. Parts: the `eval` job in CI (PR #64, PR #69), the
+  blocked pull request and its fix (PR #67), the three dev runs and the cost (PR #71), and the
+  held-out readiness and `marking.env` (PR #72).
+
 ## Changed
 
-- Issue #53 (15 Dec 2026). Codex added seven team requests in `bd4936b` before changing the
+- Issue #53 (15 Dec 2026). Codex added seven team requests in `bd4936b` (`db04ac9` on main) before changing the
   eval agent. The baseline real-model run used `opencode/deepseek-v4.1-flash-free` with the
   published data and checker. All 10 requests passed, including `t04`–`t07` and the honest
   budget request `t08`. There were no profile lookups in that run. The tool structure rate
   was 65/65 (100%) and p90 was 22.8 s.
 - The offline regression test did ask for a profile and failed against the old runner because it
-  returned the other member's interests. The fix in `5e6665f` separates preference strings from
+  returned the other member's interests. The fix in `5e6665f` (`f7b77bc` on main) separates preference strings from
   the planning constraints, sends the effective group cap without the private individual caps,
   and denies profile calls in code. The regression test passed after the fix. It also checks
   that ordinary budget-friendly preferences are kept in the model input.
@@ -227,3 +240,27 @@ Vitest, gitleaks and the six required checks on main) checked every pull request
   A complete Gemini 3.5 Flash-Lite run on `29c9fdc` passed all 10 team requests with the published
   checker, 15/15 correctly structured calls and p90 of 33.9 s. A separate run on that commit
   timed out on `t09` before any tool ran.
+- PR #67 (15 Dec 2026). The `eval` gate went red on `d4f7f94` (`EMPTY_DAY` on `d04`) and the
+  ruleset blocked the merge. The cause was in the eval runner, not in the data. A parallel batch of
+  tool calls crossed the 12-call limit, and the runner kept the calls that it did not run, so
+  OpenRouter refused the next request. The fix `3e058cb` keeps only the calls that ran, with a
+  regression test. `eval.mjs`, the data and the validator did not change.
+- Issue #60 (15 Dec 2026). The attack script that the assistant wrote skipped two attacks, because
+  it looked for a draft after an earlier step had saved it. We saw "== C3-4 ==" with no lines
+  under it in the output. We confirmed another plan to make a draft, and ran the two attacks on
+  it.
+- Issue #54 (15 Dec 2026). The member saw `OPENROUTER_API_KEY` in the Render environment and
+  thought that CI had the key. The assistant read the repository secrets through the GitHub API
+  and got 0. Render variables do not reach GitHub Actions, so the member added the key as a
+  repository secret.
+
+## Rejected
+
+- A new account on the deployment for the "user outside the group" attack. The assistant does not
+  create accounts on a public deployment. Bình made a second group that An is not in, and the
+  attacks ran on that group.
+- Passwords in the red-team plan file. The plan file holds ids only. The passwords stay in
+  `docs/red-team/*.accounts.json`, which git ignores, and the runner hides passwords and tokens in
+  its log.
+- The sentence "we told the lecturer" in the first draft of the red-team report. It was not true
+  when the assistant wrote it. The report now says that `PA4.md` tells the lecturer.

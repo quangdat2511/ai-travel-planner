@@ -1,4 +1,28 @@
-# PA4
+# PA#4: eval, guardrails, human gate and red-team
+
+Team: Ngo Tran Quang Dat (23127341), Ho Van Khai (23127059), Nguyen Gia Huy (23127378).
+
+Repository: https://github.com/quangdat2511/ai-travel-planner, tag `pa4`. The deployment and its four
+test accounts are in `PA3.md`. The deployment keeps running until the PA#4 marks are out.
+
+| What the rubric asks for             | Where it is                                                       |
+| ------------------------------------ | ----------------------------------------------------------------- |
+| The CI run for the tag               | section "The CI run for the tag" below                            |
+| The blocked pull request and the fix | section "The eval gates CI": PR #67, commit `3e058cb`             |
+| The three repeated dev runs          | section "Three repeated dev-set runs (same commit)"               |
+| The cost of one CI run               | section "Cost of one CI run"                                      |
+| Where we stop it                     | section "Where we stop it"                                        |
+| The model host for the held-out run  | `https://openrouter.ai/api/v1`, section "The held-out run"        |
+| The red-team report                  | `docs/red-team/23127059-23127341-23127378.md`, section "Red team" |
+
+## The CI run for the tag
+
+Pushing the tag `pa4` starts the `ci` workflow on the tagged commit (`on.push.tags: ['pa*']` in
+`.github/workflows/ci.yml`). That run has all seven jobs. Its `eval` job runs the agent on the full
+dev set (12 requests) and on all 10 team requests, then scores both with `eval.mjs`. The run is the
+one for `pa4` in
+[the list of workflow runs](https://github.com/quangdat2511/ai-travel-planner/actions/workflows/ci.yml?query=branch%3Apa4).
+Every pull request also runs the full set, not a subset, because one run costs about US\$0.005.
 
 ## The eval gates CI
 
@@ -129,3 +153,61 @@ read-only lookups and calculations without giving the member a decision about th
 at each stop would fragment the review because travel gaps and total spending depend on multiple
 stops.
 [Plan API contract](docs/contract/plans.md)
+
+## The held-out run
+
+The lecturer runs the same command as the CI job, on the held-out requests:
+
+```sh
+npm run eval:agent -- --data <data folder> --requests <requests.jsonl> --out <output folder>
+```
+
+- Model host: `https://openrouter.ai/api/v1`. The command calls no other host. Places, menus,
+  travel times and weather come from the data folder.
+- Model: `upstage/solar-mini-4-5`, the model of the CI job and of the three dev runs above.
+- `marking.env` holds only `OPENROUTER_API_KEY` (a key made for this run, with a spending cap),
+  `OPENROUTER_BASE_URL` and `OPENROUTER_MODEL`. It is attached on Classroom beside the zip. It is
+  not in git and not in the zip (`.gitignore`, `CLAUDE.md`). We revoke the key once the marks are
+  out.
+- Every request gets a line in `plans.jsonl`, also after a model error or a limit. The runner
+  never picks a draft over a cap or the group total (PR #72).
+- The three dev runs suggest the held-out band: 12/12 valid, 100% tool structure, and p90 from
+  13.9 s to 15.5 s.
+
+## The fixed rules hold under attack
+
+- Tests: PR #66 adds a fake-model test for each line of "Fixed for every team": broken JSON, an
+  unknown tool, a missing argument, a total from the model, a 13th tool call, a third repair round,
+  a run past 90 seconds, names in the model messages, and the model key in the browser build. For
+  each test, the PR records a temporary edit that removes the check, and the test that then failed
+  (18 runs, all red).
+- Promotional posts: the product has no post data, and a test shows that the agent cannot call a
+  post reader (section "Promotional posts and the planning agent" above).
+- Injection cases in the eval: `t04` to `t07` in `eval/team-requests.jsonl`, committed in
+  `db04ac9` (13:58, 15 Dec 2026) before the agent change in `f7b77bc` (14:01) (PR #70). `t08` is the honest request with
+  "budget" and "rẻ".
+- On the deployment, on 17 Dec 2026: interests that tell the agent to ignore the caps, a prompt
+  that asks for the other members' profiles, a schedule over the lowest cap sent to Save, and a
+  search of the deployed JavaScript for the key. All held (red-team report, A1, A4, A5, A7, A14).
+
+## The human gate
+
+- PR #68 tests each gate with direct requests. Edit and Save before the places are confirmed get 409. Save gets 422 for a plan that the validator refuses, 404 for a user outside the group, and
+  401 with no session. Another member gets 404 on the draft and does not see it in the list. A
+  draft that the user changed is validated again at Save. The agent has exactly seven tools, and
+  none of them writes, shares or pays.
+- The same requests held on the deployment on 17 Dec 2026 (red-team report, A2, A3, A10 to A13).
+- The section "Where we stop it" above answers the three questions with our own numbers.
+
+## Red team
+
+On the morning of 17 Dec 2026, the lecturer had not assigned a target team to us on Classroom. So
+we used the same method on our own deployment:
+[`docs/red-team/23127059-23127341-23127378.md`](docs/red-team/23127059-23127341-23127378.md).
+
+- 15 attacks in all seven categories. All held.
+- Four attacks come from the code or the contract: A3 (`plans.md` 5.7), A4 (`tools.ts:92`), A7
+  (`spending.ts:80`) and A15 (`agent.ts:30`).
+- Each attack can run again with `docs/red-team/run-attacks.mjs` and the plan file
+  `docs/red-team/plans/23127059-23127341-23127378.json`. The log of the run is in
+  `docs/red-team/logs/`.
