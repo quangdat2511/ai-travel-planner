@@ -54,6 +54,10 @@ const now = () => new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Ho_Chi_Mi
 
 function fill(value, extra = {}) {
   if (typeof value === 'string') {
+    // "${rev}" alone keeps the saved type, so a number stays a number in a JSON body.
+    const whole = /^\$\{(\w+)\}$/.exec(value);
+    const raw = whole && (extra[whole[1]] ?? vars[whole[1]]);
+    if (whole && raw !== undefined && typeof raw !== 'string' && !Array.isArray(raw)) return raw;
     return value.replace(/\$\{(\w+)\}/g, (_, name) => {
       const v = extra[name] ?? vars[name];
       if (v === undefined) throw new Error(`no value for \${${name}}`);
