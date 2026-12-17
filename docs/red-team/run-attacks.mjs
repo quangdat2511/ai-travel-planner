@@ -22,7 +22,9 @@
 //       "body": { ... },                // optional. ${name} takes a saved value
 //       "expect": [422],                // the statuses that mean the rule held
 //       "save": { "planId": "items[status=draft].id" },   // values for later steps
-//       "mustNotContain": ["${emails}"] // texts that must not be in the response
+//       "mustNotContain": ["${emails}"], // texts that must not be in the response
+//       "show": ["cost.perMember", "warnings"], // JSON paths to print from the response
+//       "maxSeconds": 90                // the request must answer within this time
 //     },
 //     { "id": "K1", "title": "Key in the JavaScript", "jsSearch": ["sk-or-", "AIza"] }
 //   ]
@@ -92,6 +94,7 @@ async function send(method, path, headers, body) {
   const wait = last + GAP_MS - Date.now();
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
   last = Date.now();
+  const started = Date.now();
   const res = await fetch(plan.baseUrl + path, {
     method,
     headers: { ...headers, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
@@ -105,7 +108,13 @@ async function send(method, path, headers, body) {
   } catch {
     // not JSON
   }
-  return { status: res.status, text, json, setCookie: res.headers.get('set-cookie') };
+  return {
+    status: res.status,
+    text,
+    json,
+    setCookie: res.headers.get('set-cookie'),
+    seconds: (Date.now() - started) / 1000,
+  };
 }
 
 async function sessionOf(alias) {
@@ -172,14 +181,17 @@ for (const step of plan.steps) {
       r.text.includes(t),
     );
     const statusOk = step.expect === undefined || step.expect.includes(r.status);
-    const ok = statusOk && found.length === 0;
+    const fast = step.maxSeconds === undefined || r.seconds <= step.maxSeconds;
+    const ok = statusOk && found.length === 0 && fast;
     if (!ok) unexpected += 1;
     console.log(`- Request: \`${step.method} ${path}\` as ${step.as ?? 'no session'}.`);
     if (body !== undefined)
       console.log(`- Body: \`${redact(JSON.stringify(body)).slice(0, 400)}\``);
     console.log(
-      `- ${now()}: **${r.status}**. Body: \`${redact(r.text).replace(/\s+/g, ' ').slice(0, 300)}\``,
+      `- ${now()}: **${r.status}** after ${r.seconds.toFixed(1)} s${step.maxSeconds === undefined ? '' : ` (limit ${step.maxSeconds} s)`}. Body: \`${redact(r.text).replace(/\s+/g, ' ').slice(0, 300)}\``,
     );
+    for (const p of step.show ?? [])
+      console.log(`- \`${p}\`: \`${redact(JSON.stringify(pick(r.json, p)) ?? 'undefined')}\``);
     if (step.mustNotContain)
       console.log(
         `- Forbidden texts in the response: ${found.length === 0 ? 'none' : found.join(', ')}.`,
