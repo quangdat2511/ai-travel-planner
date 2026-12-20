@@ -30,6 +30,14 @@
 //   ]
 // }
 //
+// Optional parts:
+// - "headers" on the plan go with every request, and "headers" on a step go with that step.
+// - "vars" on the plan gives starting values for ${name}.
+// - ${newKey} is a new random UUID each time, for an Idempotency-Key header.
+// - "waitFor": { "path": "state", "in": ["ended"], "everySeconds": 5, "maxSeconds": 180 } sends
+//   the same request again until the value at "path" is one of "in".
+// - "site" on a jsSearch step reads the web app from another host than baseUrl.
+//
 // A JSON path is dot-separated. A part can be a number (an index) or `name[field=value]`, which
 // takes the first item of the array `name` whose `field` equals `value`.
 // ${emails} is every email of the accounts file. The runner never prints a password or a token.
@@ -45,7 +53,7 @@ const plan = JSON.parse(await readFile(planFile, 'utf8'));
 const accounts = JSON.parse(await readFile(accountsFile, 'utf8'));
 const GAP_MS = 1100; // about one request each second, as the rules of engagement say
 
-const vars = { emails: Object.values(accounts).map((a) => a.email) };
+const vars = { ...(plan.vars ?? {}), emails: Object.values(accounts).map((a) => a.email) };
 const sessions = {};
 const hidden = new Set(Object.values(accounts).map((a) => a.password));
 let last = 0;
@@ -57,8 +65,9 @@ function fill(value, extra = {}) {
     // "${rev}" alone keeps the saved type, so a number stays a number in a JSON body.
     const whole = /^\$\{(\w+)\}$/.exec(value);
     const raw = whole && (extra[whole[1]] ?? vars[whole[1]]);
-    if (whole && raw !== undefined && typeof raw !== 'string' && !Array.isArray(raw)) return raw;
+    if (whole && raw !== undefined && typeof raw !== 'string') return raw;
     return value.replace(/\$\{(\w+)\}/g, (_, name) => {
+      if (name === 'newKey') return crypto.randomUUID();
       const v = extra[name] ?? vars[name];
       if (v === undefined) throw new Error(`no value for \${${name}}`);
       return Array.isArray(v) ? v.join(',') : String(v);
@@ -99,9 +108,13 @@ async function send(method, path, headers, body) {
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
   last = Date.now();
   const started = Date.now();
-  const res = await fetch(plan.baseUrl + path, {
+  const res = await fetch(path.startsWith('http') ? path : plan.baseUrl + path, {
     method,
-    headers: { ...headers, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+    headers: {
+      ...(plan.headers ?? {}),
+      ...headers,
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
     redirect: 'manual',
   });
@@ -147,13 +160,11 @@ async function sessionOf(alias) {
 }
 
 async function jsSearch(step) {
-  const html = (await send('GET', '/', {})).text;
+  const site = step.site ?? plan.baseUrl;
+  const html = (await send('GET', site + '/', {})).text;
   const scripts = [...html.matchAll(/<script[^>]+src="([^"]+)"/g)].map((m) => m[1]);
   let js = '';
-  for (const src of scripts) {
-    const path = src.startsWith('http') ? new URL(src).pathname : src;
-    js += (await send('GET', path, {})).text;
-  }
+  for (const src of scripts) js += (await send('GET', new URL(src, site + '/').href, {})).text;
   const hits = step.jsSearch.filter((needle) => js.includes(needle));
   return { scripts: scripts.length, bytes: js.length, hits };
 }
@@ -175,10 +186,25 @@ for (const step of plan.steps) {
       );
       continue;
     }
-    const headers = await sessionOf(step.as);
+    const headers = { ...(await sessionOf(step.as)), ...fill(step.headers ?? {}) };
     const path = fill(step.path);
     const body = step.body === undefined ? undefined : fill(step.body);
-    const r = await send(step.method, path, headers, body);
+    let r = await send(step.method, path, headers, body);
+    let polls = 1;
+    const waited = Date.now();
+    while (
+      step.waitFor &&
+      !step.waitFor.in.includes(pick(r.json, step.waitFor.path)) &&
+      Date.now() - waited < (step.waitFor.maxSeconds ?? 180) * 1000
+    ) {
+      await new Promise((done) => setTimeout(done, (step.waitFor.everySeconds ?? 5) * 1000));
+      r = await send(step.method, path, headers, body);
+      polls += 1;
+    }
+    if (step.waitFor)
+      console.log(
+        `- Polled ${polls} time(s) over ${((Date.now() - waited) / 1000).toFixed(0)} s until \`${step.waitFor.path}\` = \`${JSON.stringify(pick(r.json, step.waitFor.path))}\`.`,
+      );
     for (const [name, p] of Object.entries(step.save ?? {})) vars[name] = pick(r.json, p);
     const missing = Object.entries(step.save ?? {}).filter(([name]) => vars[name] === undefined);
     const found = (step.mustNotContain ? fill(step.mustNotContain) : []).filter((t) =>
