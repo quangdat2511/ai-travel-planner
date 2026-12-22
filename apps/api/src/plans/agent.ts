@@ -15,6 +15,7 @@ import {
   pricingForModel,
   type ModelClient,
   type ModelMessage,
+  type ModelToolCall,
   type ModelToolDefinition,
   type TokenUsage,
 } from './model-client.js';
@@ -695,18 +696,19 @@ export class ModelPlanAgent implements PlanAgent {
         return { kind: 'message', content: response.content };
       }
 
-      state.messages.push({
-        role: 'assistant',
-        content: response.content,
-        toolCalls: response.toolCalls,
-      });
-
+      // Only the calls that ran stay in the conversation, each with its answer. A strict provider
+      // refuses a tool call that has no tool message (docs/postmortem/2026-12-15-*.md).
+      const executed: ModelToolCall[] = [];
+      const answers: ModelMessage[] = [];
+      let limit: AgentLimitReason | null = null;
       for (const call of response.toolCalls) {
         if (this.now().getTime() >= state.deadlineMs) {
-          return { kind: 'limit', reason: 'timeout' };
+          limit = 'timeout';
+          break;
         }
         if (state.agentUsage.toolCalls >= MAX_TOOL_CALLS) {
-          return { kind: 'limit', reason: 'tool_calls' };
+          limit = 'tool_calls';
+          break;
         }
 
         state.agentUsage.toolCalls += 1;
@@ -722,13 +724,19 @@ export class ModelPlanAgent implements PlanAgent {
             detail: { summary: entry.summary.slice(0, 200) },
           });
         }
-        state.messages.push({
+        executed.push(call);
+        answers.push({
           role: 'tool',
           toolCallId: call.id,
           name: call.name,
           content: JSON.stringify(result),
         });
       }
+      if (executed.length > 0) {
+        state.messages.push({ role: 'assistant', content: response.content, toolCalls: executed });
+        state.messages.push(...answers);
+      }
+      if (limit !== null) return { kind: 'limit', reason: limit };
     }
   }
 
