@@ -11,9 +11,10 @@ import {
   type OpsTracedRun,
   searchLogs,
 } from '../api/ops.js';
+import { listAllReports, REPORT_REASON_LABELS, type StopReport } from '../api/reports.js';
 import { useAuth } from '../auth/useAuth.js';
 
-type Tab = 'dashboard' | 'runs' | 'trace' | 'logs' | 'alerts';
+type Tab = 'dashboard' | 'runs' | 'trace' | 'logs' | 'alerts' | 'reports';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'dashboard', label: 'Bảng số liệu' },
@@ -21,6 +22,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'trace', label: 'Trace của một plan' },
   { id: 'logs', label: 'Log theo id' },
   { id: 'alerts', label: 'SLO và cảnh báo' },
+  { id: 'reports', label: 'Báo lỗi điểm dừng' },
 ];
 
 const HOUR_CHOICES = [6, 24, 168, 720];
@@ -63,6 +65,7 @@ function initialQuery(): { tab: Tab; planId: string; logId: string } {
   const logId = params.get('id') ?? '';
   if (planId !== '') return { tab: 'trace', planId, logId: planId };
   if (logId !== '') return { tab: 'logs', planId: '', logId };
+  if (params.get('tab') === 'reports') return { tab: 'reports', planId: '', logId: '' };
   return { tab: 'dashboard', planId: '', logId: '' };
 }
 
@@ -118,6 +121,7 @@ export function OpsPage() {
       {tab === 'trace' && <TraceTab planId={planId} onPlanId={setPlanId} onOpenLogs={openLogs} />}
       {tab === 'logs' && <LogsTab logId={logId} onLogId={setLogId} onOpenTrace={openTrace} />}
       {tab === 'alerts' && <AlertsTab />}
+      {tab === 'reports' && <ReportsTab onOpenTrace={openTrace} onOpenLogs={openLogs} />}
     </section>
   );
 }
@@ -591,6 +595,78 @@ function LogLines({ id, onOpenTrace }: { id: string; onOpenTrace: (planId: strin
         </table>
       </div>
     </>
+  );
+}
+
+/** docs/contract/reports.md, section 5: each report links to the trace and the log of its run. */
+function ReportsTab({
+  onOpenTrace,
+  onOpenLogs,
+}: {
+  onOpenTrace: (planId: string) => void;
+  onOpenLogs: (id: string) => void;
+}) {
+  const { data, error, loading } = useLoad<StopReport[]>(
+    (signal) => listAllReports(200, signal),
+    'reports',
+  );
+  if (loading) return <p>Đang tải báo lỗi...</p>;
+  if (error !== null) return <p role="alert">{error}</p>;
+  if (data === null) return null;
+  if (data.length === 0) return <p>Chưa có báo lỗi nào.</p>;
+  return (
+    <div className="ops-tab">
+      <div className="ops-table-wrap">
+        <table className="ops-table">
+          <thead>
+            <tr>
+              <th>Lúc báo</th>
+              <th>Điểm dừng</th>
+              <th>Lý do</th>
+              <th>Ghi chú</th>
+              <th>Lượt chạy</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.map((report) => (
+              <tr key={report.id}>
+                <td>{cityTime(report.createdAt)}</td>
+                <td>
+                  {report.placeId} · {report.date} {report.arrive}–{report.leave} (ngày{' '}
+                  {report.dayIndex + 1}, điểm {report.stopIndex + 1}, bản #{report.planRevision})
+                </td>
+                <td>{REPORT_REASON_LABELS[report.reason]}</td>
+                <td>{report.note ?? ''}</td>
+                <td>
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm"
+                    onClick={() => {
+                      onOpenTrace(report.planId);
+                    }}
+                  >
+                    Trace của plan
+                  </button>{' '}
+                  {report.runId === null ? (
+                    <span className="muted-note">không có lượt chạy</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn-secondary btn-sm"
+                      onClick={() => {
+                        if (report.runId !== null) onOpenLogs(report.runId);
+                      }}
+                    >
+                      Log của lượt chạy
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
   );
 }
 

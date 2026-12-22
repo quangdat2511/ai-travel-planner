@@ -464,6 +464,80 @@ describe('Issue #16 PlansPage', () => {
     expect(screen.queryByText(/#2 · /)).not.toBeInTheDocument();
   });
 
+  it('reports a problem on a stop of a saved plan and lists it under the schedule', async () => {
+    const saved: Plan = { ...PLAN_DRAFT, status: 'saved', revision: 4, warnings: [] };
+    const reports: unknown[] = [];
+    const posts: unknown[] = [];
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      const method = init?.method ?? 'GET';
+      if (url === '/v1/groups')
+        return Promise.resolve(jsonResponse({ items: [GROUP_SAIGON] }, 200));
+      if (url === '/v1/groups/g-1/trips') {
+        return Promise.resolve(jsonResponse({ items: [TRIP_1] }, 200));
+      }
+      if (url === '/v1/trips/t-1/plans')
+        return Promise.resolve(jsonResponse({ items: [saved] }, 200));
+      if (url === '/v1/plans/p-1/reports' && method === 'GET') {
+        return Promise.resolve(jsonResponse({ items: reports }, 200));
+      }
+      if (url === '/v1/plans/p-1/reports' && method === 'POST') {
+        const body = JSON.parse(typeof init?.body === 'string' ? init.body : 'null') as {
+          dayIndex: number;
+          stopIndex: number;
+          reason: string;
+          note?: string;
+        };
+        posts.push(body);
+        const made = {
+          id: 'r-1',
+          planId: 'p-1',
+          tripId: 't-1',
+          groupId: 'g-1',
+          reporterId: 'u-an',
+          date: '2026-12-12',
+          placeId: 'pl-3',
+          arrive: '11:00',
+          leave: '12:30',
+          note: body.note ?? null,
+          runId: 'p-1.build.abcd1234',
+          planRevision: 4,
+          createdAt: '2026-12-08T10:30:00+07:00',
+          ...body,
+        };
+        reports.push(made);
+        return Promise.resolve(jsonResponse(made, 201));
+      }
+      if (url.startsWith('/v1/places/')) {
+        const placeId = decodeURIComponent(url.slice('/v1/places/'.length));
+        return Promise.resolve(jsonResponse(makePlaceDetail(placeId, `Địa điểm ${placeId}`), 200));
+      }
+      return Promise.resolve(jsonResponse({ detail: `Unexpected ${method} ${url}` }, 500));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderPlansPage();
+    const buttons = await screen.findAllByRole('button', { name: 'Báo lỗi điểm dừng' });
+    expect(buttons).toHaveLength(2);
+    const second = buttons[1];
+    if (second === undefined) throw new Error('The second stop has no report button.');
+    fireEvent.click(second);
+    fireEvent.change(screen.getByLabelText('Lý do'), { target: { value: 'wrong_price' } });
+    fireEvent.change(screen.getByLabelText(/Ghi chú/), { target: { value: ' Giá đã tăng ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi báo lỗi' }));
+
+    expect(await screen.findByText(/Đã gửi báo lỗi/)).toBeInTheDocument();
+    expect(posts).toEqual([
+      { dayIndex: 0, stopIndex: 1, reason: 'wrong_price', note: 'Giá đã tăng' },
+    ]);
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Báo lỗi của lịch trình (1)' })).toBeVisible();
+    });
+    expect(
+      screen.getByText(/Địa điểm pl-3 \(2026-12-12 11:00–12:30\) · An: Giá đã tăng/),
+    ).toBeVisible();
+  });
+
   it('runs the full two-step confirmation flow from request form to Save', async () => {
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = requestUrl(input);

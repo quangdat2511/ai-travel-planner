@@ -10,6 +10,7 @@ import {
 import type { Plan, PlanSchedule, PlanStop } from '../api/plans.js';
 import { ApiProblemError } from '../api/problem.js';
 import { ProblemBanner } from './ProblemBanner.js';
+import { PlanReportList, StopReportButton } from './StopReports.js';
 
 export interface PlanScheduleViewProps {
   plan: Plan;
@@ -83,6 +84,7 @@ export function PlanScheduleView({
 
   const isSaved = plan.status === 'saved';
   const [groupEditing, setGroupEditing] = useState(false);
+  const [reportsVersion, setReportsVersion] = useState(0);
   /** True while the user can change stops: a private draft, or a saved plan in group edit. */
   const editing = !isSaved || groupEditing;
   const totalStops = draftSchedule.days.reduce((sum, day) => sum + day.stops.length, 0);
@@ -549,6 +551,18 @@ export function PlanScheduleView({
                             </button>
                           </div>
                         )}
+                        {/* The indexes name a stop of the stored schedule, so only without changes. */}
+                        {!isDirty && plan.schedule !== null && (
+                          <StopReportButton
+                            planId={plan.id}
+                            dayIndex={dayIndex}
+                            stopIndex={stopIndex}
+                            placeName={place?.name ?? stop.placeId}
+                            onReported={() => {
+                              setReportsVersion((version) => version + 1);
+                            }}
+                          />
+                        )}
                       </div>
                     </article>
                   );
@@ -558,6 +572,13 @@ export function PlanScheduleView({
           </div>
         ))}
       </fieldset>
+
+      <PlanReportList
+        planId={plan.id}
+        version={reportsVersion}
+        memberNameById={memberNameById}
+        placeMap={placeMap}
+      />
 
       {editing && draftSchedule.days.length > 0 && (
         <AddStopForm

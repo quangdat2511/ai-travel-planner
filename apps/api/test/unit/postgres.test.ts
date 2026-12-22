@@ -76,7 +76,7 @@ beforeEach(async () => {
 });
 
 describe('migration 0001_initial', () => {
-  it('creates, with 0002, 0003 and 0006, the tables of accounts, sessions, groups, invites, places, trips, plans and ops', async () => {
+  it('creates, with 0002, 0003, 0006 and 0009, the tables of accounts, sessions, groups, invites, places, trips, plans, ops and reports', async () => {
     expect(await tableNames(db)).toEqual([
       'group_invites',
       'group_members',
@@ -84,6 +84,7 @@ describe('migration 0001_initial', () => {
       'ops_alerts',
       'ops_logs',
       'ops_runs',
+      'plan_reports',
       'plans',
       'schema_migrations',
       'sessions',
