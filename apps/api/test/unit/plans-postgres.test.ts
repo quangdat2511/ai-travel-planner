@@ -9,6 +9,12 @@ import {
   type PlanRepository,
   type TripRepository,
 } from '../../src/plans/repository.js';
+import {
+  InMemoryReportRepository,
+  PostgresReportRepository,
+  type ReportRecord,
+  type ReportRepository,
+} from '../../src/reports/repository.js';
 import { migratedDb, pgliteDb, tableNames } from '../support/pglite.js';
 
 async function addUser(db: SqlClient, id: string): Promise<void> {
@@ -287,6 +293,27 @@ describe('migration 0003_trips_and_plans and Postgres repositories', () => {
     }
   });
 
+  it('stores reports of a plan and lists them (Postgres)', async () => {
+    await reportCases(trips, plans, new PostgresReportRepository(db));
+  });
+
+  it('reverts 0009_plan_reports with migrateDown', async () => {
+    const tempDb = await pgliteDb();
+    try {
+      const migrations = await readMigrations();
+      await migrateUp(
+        tempDb,
+        migrations.filter(({ version }) => version <= '0009'),
+      );
+      expect(await tableNames(tempDb)).toContain('plan_reports');
+      expect(await migrateDown(tempDb, migrations)).toBe('0009');
+      expect(await tableNames(tempDb)).not.toContain('plan_reports');
+      expect(await tableNames(tempDb)).toContain('plans');
+    } finally {
+      await tempDb.close();
+    }
+  });
+
   it('reverts 0003_trips_and_plans cleanly with migrateDown', async () => {
     const tempDb = await pgliteDb();
     try {
@@ -319,6 +346,14 @@ async function columnNames(db: Db, table: string): Promise<string[]> {
 export { pgliteDb };
 
 describe('in-memory plan repository', () => {
+  it('stores reports of a plan and lists them (in memory)', async () => {
+    await reportCases(
+      new InMemoryTripRepository(),
+      new InMemoryPlanRepository(),
+      new InMemoryReportRepository(),
+    );
+  });
+
   it('writes a plan only from its current revision (in memory)', async () => {
     await revisionCases(new InMemoryTripRepository(), new InMemoryPlanRepository());
   });
@@ -390,4 +425,74 @@ async function revisionCases(trips: TripRepository, plans: PlanRepository): Prom
   });
   expect(await plans.editSaved('p-rev', { ...groupEdit, expectedRevision: 4 })).toBeNull();
   expect(await plans.findById('p-rev')).toEqual(byAn);
+}
+
+/** docs/contract/reports.md: a plan's reports oldest first, all reports newest first. */
+async function reportCases(
+  trips: TripRepository,
+  plans: PlanRepository,
+  reports: ReportRepository,
+): Promise<void> {
+  const t0 = new Date('2026-12-08T07:00:00Z');
+  await trips.create({
+    id: 't-rep',
+    groupId: 'g-weekend',
+    title: 'Saigon Weekend',
+    startDate: '2026-12-12',
+    endDate: '2026-12-13',
+    createdBy: 'u-linh',
+    createdAt: t0,
+  });
+  for (const id of ['p-rep-1', 'p-rep-2']) {
+    await plans.create({
+      id,
+      tripId: 't-rep',
+      groupId: 'g-weekend',
+      createdBy: 'u-linh',
+      mode: 'manual',
+      prompt: null,
+      idempotencyKey: null,
+      requestHash: null,
+      proposedPlaces: [],
+      dayFrame: null,
+      warnings: [],
+      createdAt: t0,
+    });
+  }
+  const base: Omit<ReportRecord, 'id' | 'planId' | 'createdAt'> = {
+    tripId: 't-rep',
+    groupId: 'g-weekend',
+    reporterId: 'u-an',
+    dayIndex: 0,
+    stopIndex: 1,
+    date: '2026-12-12',
+    placeId: 'banh-mi-anh',
+    arrive: '08:00',
+    leave: '09:00',
+    reason: 'wrong_price',
+    note: null,
+    runId: 'p-rep-1.build.0a1b2c3d',
+    planRevision: 3,
+  };
+  const at = (minute: number) => new Date(t0.getTime() + minute * 60_000);
+  const second = await reports.create({ ...base, id: 'r-2', planId: 'p-rep-1', createdAt: at(2) });
+  const first = await reports.create({
+    ...base,
+    id: 'r-1',
+    planId: 'p-rep-1',
+    note: 'Bánh mì giá 30.000 ₫',
+    createdAt: at(1),
+  });
+  const other = await reports.create({
+    ...base,
+    id: 'r-3',
+    planId: 'p-rep-2',
+    runId: null,
+    createdAt: at(3),
+  });
+  expect(first).toMatchObject({ id: 'r-1', note: 'Bánh mì giá 30.000 ₫', createdAt: at(1) });
+  expect(await reports.listForPlan('p-rep-1')).toEqual([first, second]);
+  expect(await reports.listForPlan('p-none')).toEqual([]);
+  expect(await reports.listRecent(10)).toEqual([other, second, first]);
+  expect(await reports.listRecent(2)).toEqual([other, second]);
 }
