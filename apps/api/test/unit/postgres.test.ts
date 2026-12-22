@@ -77,8 +77,11 @@ beforeEach(async () => {
 });
 
 describe('migration 0001_initial', () => {
-  it('creates, with 0002, 0003, 0006, 0009 and 0010, the tables of accounts, sessions, groups, invites, places, reviews, trips, plans, ops and reports', async () => {
+  it('creates, with 0002, 0003, 0006, 0009, 0010 and 0011, the tables of accounts, sessions, groups, invites, places, reviews, trips, plans, ops, reports and companions', async () => {
     expect(await tableNames(db)).toEqual([
+      'companion_blocks',
+      'companion_profiles',
+      'companion_reports',
       'group_invites',
       'group_members',
       'groups',
@@ -350,7 +353,7 @@ describe('PostgresPlaceReviewRepository', () => {
     // Verify 0010 down migration works cleanly on a scratch DB.
     const scratch = await pgliteDb();
     try {
-      const migrations = await readMigrations();
+      const migrations = (await readMigrations()).filter(({ version }) => version <= '0010');
       await migrateUp(scratch, migrations);
       await migrateDown(scratch, migrations);
       expect(await tableNames(scratch)).not.toContain('place_reviews');

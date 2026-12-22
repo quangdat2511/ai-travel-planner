@@ -3,6 +3,8 @@ import type { SessionStore } from '../auth/sessions.js';
 import { sendProblem } from '../http/problem.js';
 import { noStore, notAllowed, pathParam, requireCaller } from '../http/routing.js';
 import { computeDashboard } from './metrics.js';
+import type { CompanionRepository } from '../companions/repository.js';
+import { companionReportView } from '../companions/routes.js';
 import type { ReportRepository } from '../reports/repository.js';
 import { reportView } from '../reports/routes.js';
 import type { OpsStore } from './store.js';
@@ -11,6 +13,7 @@ import { PLAN_LATENCY_SLO } from './telemetry.js';
 export interface OpsRouteDeps {
   store: OpsStore;
   reports: ReportRepository;
+  companions?: CompanionRepository;
   sessions: SessionStore;
   capUsd: number | null;
   now: () => Date;
@@ -54,6 +57,10 @@ export function opsRouter(deps: OpsRouteDeps): Router {
     .get((req, res) => reports(deps, req, res))
     .all(notAllowed('GET'));
   router
+    .route('/companion-reports')
+    .get((req, res) => companionReports(deps, req, res))
+    .all(notAllowed('GET'));
+  router
     .route('/alerts')
     .get((req, res) => alerts(deps, res))
     .all(notAllowed('GET'));
@@ -90,6 +97,20 @@ async function reports(deps: OpsRouteDeps, req: Request, res: Response): Promise
   }
   const items = await deps.reports.listRecent(limit);
   res.json({ items: items.map(reportView) });
+}
+
+/** docs/contract/companions.md, section 6. */
+async function companionReports(deps: OpsRouteDeps, req: Request, res: Response): Promise<void> {
+  const raw = query(req).get('limit');
+  const limit = raw === null ? 50 : /^\d{1,3}$/.test(raw) ? Number(raw) : Number.NaN;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+    sendProblem(res, 'validation', 'One query parameter is invalid.', [
+      { parameter: 'limit', detail: 'Use a whole number from 1 to 200.' },
+    ]);
+    return;
+  }
+  const items = (await deps.companions?.listRecentReports(limit)) ?? [];
+  res.json({ items: items.map(companionReportView) });
 }
 
 async function dashboard(deps: OpsRouteDeps, req: Request, res: Response): Promise<void> {

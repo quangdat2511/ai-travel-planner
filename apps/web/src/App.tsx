@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { AuthProvider } from './auth/AuthProvider.js';
 import { Layout } from './components/Layout.js';
 import { AuthAndProfilePage } from './pages/AuthAndProfilePage.js';
+import { CompanionsPage } from './pages/CompanionsPage.js';
 import { GroupsPage } from './pages/GroupsPage.js';
 import { HomePage } from './pages/HomePage.js';
 import { JoinInvitePage } from './pages/JoinInvitePage.js';
@@ -145,6 +146,16 @@ export function App() {
     }
 
     if (pathname === '/ops') return <OpsPage />;
+
+    if (pathname === '/companions') {
+      return (
+        <CompanionsPage
+          onGoToAuth={() => {
+            navigate('/account');
+          }}
+        />
+      );
+    }
 
     if (pathname === '/account') {
       return (
