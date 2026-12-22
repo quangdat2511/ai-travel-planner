@@ -27,6 +27,10 @@ export const envSchema = z.object({
     .string()
     .regex(/^[0-9a-f]{40}$/, 'must be a 40-character lowercase commit hash')
     .optional(),
+  // Where the SLO alert sends its email. The alert uses GMAIL_USER and GMAIL_APP_PASSWORD.
+  ALERT_EMAIL_TO: z.email().optional(),
+  // The spending cap of the model key in US dollars, as set on OpenRouter. The dashboard shows it.
+  MODEL_SPEND_CAP_USD: z.coerce.number().positive().optional(),
   // Daily per-account quota for starting new plans to protect the model key.
   PLAN_DAILY_LIMIT: z.coerce.number().int().min(1).default(20),
   // Password recovery is enabled when all three settings are present.

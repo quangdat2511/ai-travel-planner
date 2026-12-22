@@ -23,6 +23,7 @@ import type { PlanCatalog } from './catalog.js';
 import { computeCost } from './cost.js';
 import { forecastWindow, type Forecast } from './forecast.js';
 import type { DailyPlanLimiter } from './rate-limit.js';
+import type { Telemetry } from '../ops/telemetry.js';
 import type { PlanRecord, PlanRepository, Trip, TripRepository } from './repository.js';
 import { MAX_DAYS, parsePlan, type Plan } from './schedule.js';
 import { memberIdsOf, type SpendingLimits } from './spending.js';
@@ -39,6 +40,7 @@ export interface PlanRouteDeps {
   agent: PlanAgent;
   loadForecast: (now: Date) => Promise<Forecast | null>;
   planLimiter?: DailyPlanLimiter;
+  telemetry?: Telemetry;
   now: () => Date;
   newId?: () => string;
 }
@@ -214,9 +216,15 @@ async function startPlan(deps: PlanRouteDeps, req: Request, res: Response): Prom
     }
   }
 
+  const planId = (deps.newId ?? randomUUID)();
+  deps.telemetry?.log('info', 'plan.requested', 'A plan request was opened.', {
+    planId,
+    attrs: { mode: 'agent', tripId: found.trip.id, groupId: found.group.id },
+  });
   const memberInterests = await collectMemberInterests(deps, found.group);
   const agentUsage = newAgentUsage();
   const proposal = await deps.agent.proposePlaces({
+    planId,
     trip: found.trip,
     userId: caller.session.userId,
     prompt,
@@ -226,7 +234,7 @@ async function startPlan(deps: PlanRouteDeps, req: Request, res: Response): Prom
   });
 
   const plan = await deps.plans.create({
-    id: (deps.newId ?? randomUUID)(),
+    id: planId,
     tripId: found.trip.id,
     groupId: found.group.id,
     createdBy: caller.session.userId,
@@ -238,6 +246,10 @@ async function startPlan(deps: PlanRouteDeps, req: Request, res: Response): Prom
     warnings: proposal.warnings,
     agentUsage,
     createdAt: deps.now(),
+  });
+  deps.telemetry?.log('info', 'plan.proposed', 'The agent proposed places.', {
+    planId,
+    attrs: { places: proposal.places.length, warnings: proposal.warnings.length },
   });
   res.status(201).json(planView(plan));
 }
@@ -318,7 +330,12 @@ async function confirmPlaces(deps: PlanRouteDeps, req: Request, res: Response): 
       .filter((id) => !removedSet.has(id));
     const spending = spendingFromGroup(found.group);
     const forecast = await deps.loadForecast(now).catch(() => null);
+    deps.telemetry?.log('info', 'plan.places_confirmed', 'The creator confirmed the places.', {
+      planId: reserved.id,
+      attrs: { pinned: pinned.length, removed: removed.length },
+    });
     const built = await deps.agent.buildSchedule({
+      planId: reserved.id,
       trip: found.trip,
       userId: caller.session.userId,
       prompt: reserved.prompt,
@@ -345,6 +362,13 @@ async function confirmPlaces(deps: PlanRouteDeps, req: Request, res: Response): 
       sendProblem(res, 'invalid-plan-state', 'Place confirmation is no longer current.');
       return;
     }
+    deps.telemetry?.log('info', 'plan.draft_ready', 'The agent returned a draft schedule.', {
+      planId: updated.id,
+      attrs: {
+        stops: built.schedule.days.reduce((n, day) => n + day.stops.length, 0),
+        warnings: built.warnings.length,
+      },
+    });
     res.status(200).json(planView(updated));
   } catch (error) {
     await deps.plans.releaseConfirmation(reserved.id, confirmationUntil, agentUsage);
@@ -410,6 +434,10 @@ async function editPlan(deps: PlanRouteDeps, req: Request, res: Response): Promi
     sendProblem(res, 'invalid-plan-state', 'Saved plans cannot be edited.');
     return;
   }
+  deps.telemetry?.log('info', 'plan.edited', 'The creator edited the draft.', {
+    planId: updated.id,
+    attrs: { stops: schedule.days.reduce((n, day) => n + day.stops.length, 0) },
+  });
   res.status(200).json(planView(updated));
 }
 
@@ -457,11 +485,13 @@ async function savePlan(deps: PlanRouteDeps, req: Request, res: Response): Promi
     return;
   }
   const spending = spendingFromGroup(group);
+  const validationStartedAt = deps.now();
   const validation = validatePlan(parsedSchedule, {
     catalog: deps.catalog,
     spending,
     forecast,
   });
+  recordSave(deps, found.plan, now, validationStartedAt, validation.violations);
   if (!validation.ok) {
     sendProblem(
       res,
@@ -492,7 +522,58 @@ async function savePlan(deps: PlanRouteDeps, req: Request, res: Response): Promi
     sendProblem(res, 'invalid-plan-state', 'The draft changed. Review it before saving.');
     return;
   }
+  deps.telemetry?.log('info', 'plan.saved', 'The creator saved the plan for the group.', {
+    planId: saved.id,
+    attrs: {
+      mode: 'agent',
+      openedAt: saved.createdAt.toISOString(),
+      savedAt: saved.savedAt?.toISOString() ?? null,
+      openToSaveMs: deps.now().getTime() - saved.createdAt.getTime(),
+    },
+  });
   res.status(200).json(planView(saved));
+}
+
+/** The Save as a run of the trace: the final validator run in the backend. */
+function recordSave(
+  deps: PlanRouteDeps,
+  plan: PlanRecord,
+  startedAt: Date,
+  validationStartedAt: Date,
+  violations: readonly { rule: string }[],
+): void {
+  if (deps.telemetry === undefined) return;
+  const end = deps.now();
+  const rules = [...new Set(violations.map((v) => v.rule))];
+  deps.telemetry.recordRun({
+    runId: `${plan.id}.save.${(deps.newId ?? randomUUID)().slice(0, 8)}`,
+    planId: plan.id,
+    phase: 'save',
+    mode: 'agent',
+    startedAt: startedAt.toISOString(),
+    durationMs: Math.max(0, end.getTime() - startedAt.getTime()),
+    model: null,
+    outcome: violations.length === 0 ? 'ok' : 'error',
+    errorCode: violations.length === 0 ? null : 'plan-invalid',
+    limitReached: null,
+    toolCalls: 0,
+    toolCallsOk: 0,
+    repairRounds: 0,
+    blockedViolations: violations.length,
+    inputTokens: 0,
+    outputTokens: 0,
+    costUsd: 0,
+    steps: [
+      {
+        kind: 'validator',
+        name: 'validate_plan',
+        startedAt: validationStartedAt.toISOString(),
+        durationMs: Math.max(0, end.getTime() - validationStartedAt.getTime()),
+        ok: violations.length === 0,
+        detail: { violations: violations.length, rules },
+      },
+    ],
+  });
 }
 
 function respondToSavedPlan(

@@ -14,6 +14,9 @@ import type { MenuItem } from './data/dataset.js';
 import type { GroupRepository } from './groups/repository.js';
 import { groupsRouter, invitesRouter } from './groups/routes.js';
 import { INTERNAL_DETAIL, sendProblem } from './http/problem.js';
+import { opsRouter } from './ops/routes.js';
+import { InMemoryOpsStore } from './ops/store.js';
+import { Telemetry } from './ops/telemetry.js';
 import type { PlaceRepository } from './places/repository.js';
 import { placesRouter } from './places/routes.js';
 import {
@@ -64,19 +67,24 @@ export interface AppDeps {
   webDistDir?: string;
   /** The commit hash of the deploy, from the host (docs/contract/version.md). */
   commit?: string;
+  /** The structured log, the trace store and the SLO alert (docs/contract/ops.md). */
+  telemetry?: Telemetry;
+  /** The spending cap of the model key in US dollars, for the dashboard. */
+  modelSpendCapUsd?: number;
   now?: () => Date;
   logger?: Logger;
 }
 
 export function createApp(deps: AppDeps): Express {
-  const logger = deps.logger ?? console;
+  const now = deps.now ?? (() => new Date());
+  const telemetry = deps.telemetry ?? new Telemetry({ store: new InMemoryOpsStore(), now });
+  const logger = deps.logger ?? telemetry;
   const app = express();
   app.disable('x-powered-by');
   // Each route reads its own query string with URLSearchParams, so that
   // `type[]=x` or `a[b]=c` never turns into an array or an object.
   app.set('query parser', false);
 
-  const now = deps.now ?? (() => new Date());
   const auth = {
     accounts: deps.accounts,
     sessions: deps.sessions,
@@ -136,16 +144,32 @@ export function createApp(deps: AppDeps): Express {
               menuOf: deps.menuOf ?? (() => []),
             },
             now,
-            ...(deps.onPlanRunLog === undefined ? {} : { onRunLog: deps.onPlanRunLog }),
+            onRunLog: (log) => {
+              telemetry.recordAgentLog(log);
+              deps.onPlanRunLog?.(log);
+            },
+            onRunFailed: (log) => {
+              telemetry.recordAgentLog(log);
+            },
           })
         : new FakePlanAgent(deps.places)),
     loadForecast: deps.loadPlanForecast ?? (() => Promise.resolve(deps.forecast ?? null)),
     planLimiter: deps.planLimiter ?? new InMemoryDailyPlanLimiter(deps.dailyPlanLimit ?? 20),
+    telemetry,
     now,
   };
   v1.use('/groups/:groupId/trips', groupTripsRouter(planDeps));
   v1.use('/trips', tripsRouter(planDeps));
   v1.use('/plans', plansRouter(planDeps));
+  v1.use(
+    '/ops',
+    opsRouter({
+      store: telemetry.store,
+      sessions: deps.sessions,
+      capUsd: deps.modelSpendCapUsd ?? null,
+      now,
+    }),
+  );
   v1.use(
     placesRouter({
       places: deps.places,
