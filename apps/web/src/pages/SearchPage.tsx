@@ -277,6 +277,8 @@ export function SearchPage({ onSelectPlace }: SearchPageProps) {
                 <div className="place-card-header">
                   <span className="badge">{place.typeName}</span>
                   <span className="badge badge-muted">{place.districtName}</span>
+                  {place.me?.wantToGo && <span className="badge badge-want">Muốn đi</span>}
+                  {place.me?.visited && <span className="badge badge-visited">Đã đến</span>}
                 </div>
                 <h2>{place.name}</h2>
                 {place.nameEn !== null && <p className="place-en">{place.nameEn}</p>}
