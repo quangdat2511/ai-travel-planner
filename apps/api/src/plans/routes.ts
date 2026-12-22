@@ -29,6 +29,8 @@ import { MAX_DAYS, parsePlan, type Plan } from './schedule.js';
 import { memberIdsOf, type SpendingLimits } from './spending.js';
 import { dateOfDayNumber, dayNumberOf } from './time.js';
 import { validatePlan, type Violation } from './validator.js';
+import type { ReportRepository } from '../reports/repository.js';
+import { createReport, listReports } from '../reports/routes.js';
 
 export interface PlanRouteDeps {
   trips: TripRepository;
@@ -41,6 +43,8 @@ export interface PlanRouteDeps {
   loadForecast: (now: Date) => Promise<Forecast | null>;
   planLimiter?: DailyPlanLimiter;
   telemetry?: Telemetry;
+  /** Reports of a problem on a stop (docs/contract/reports.md). */
+  reports: ReportRepository;
   now: () => Date;
   newId?: () => string;
 }
@@ -95,6 +99,16 @@ export function plansRouter(deps: PlanRouteDeps): Router {
     .route('/:planId/save')
     .post(jsonBodyLater, (req, res) => savePlan(deps, req, res))
     .all(notAllowed('POST'));
+  const reportDeps = {
+    ...deps,
+    findVisiblePlan: (userId: string, planId: string, res: Response) =>
+      visiblePlan(deps, userId, planId, res),
+  };
+  router
+    .route('/:planId/reports')
+    .get((req, res) => listReports(reportDeps, req, res))
+    .post(jsonBodyLater, (req, res) => createReport(reportDeps, req, res))
+    .all(notAllowed('GET, HEAD, POST'));
   return router;
 }
 

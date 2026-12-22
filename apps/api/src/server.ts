@@ -17,6 +17,7 @@ import { InMemoryGroupRepository, PostgresGroupRepository } from './groups/repos
 import { createGmailAlertNotifier } from './ops/notifier.js';
 import { InMemoryOpsStore, PostgresOpsStore } from './ops/store.js';
 import { Telemetry } from './ops/telemetry.js';
+import { PostgresReportRepository } from './reports/repository.js';
 import { InMemoryPlaceRepository } from './places/repository.js';
 import { catalogOf } from './plans/catalog.js';
 import { createForecastLoader } from './plans/forecast.js';
@@ -113,6 +114,7 @@ const app = createApp({
         groups: new PostgresGroupRepository(db),
         trips: new PostgresTripRepository(db),
         plans: new PostgresPlanRepository(db),
+        reports: new PostgresReportRepository(db),
         userPlaces: new PostgresUserPlaceRepository(db),
         sessions: new PostgresSessionStore(db),
         accounts: new PostgresAccountRepository(db),

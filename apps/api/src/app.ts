@@ -17,6 +17,7 @@ import { INTERNAL_DETAIL, sendProblem } from './http/problem.js';
 import { opsRouter } from './ops/routes.js';
 import { InMemoryOpsStore } from './ops/store.js';
 import { Telemetry } from './ops/telemetry.js';
+import { InMemoryReportRepository, type ReportRepository } from './reports/repository.js';
 import type { PlaceRepository } from './places/repository.js';
 import { placesRouter } from './places/routes.js';
 import {
@@ -71,6 +72,8 @@ export interface AppDeps {
   telemetry?: Telemetry;
   /** The spending cap of the model key in US dollars, for the dashboard. */
   modelSpendCapUsd?: number;
+  /** Reports of a problem on a stop (docs/contract/reports.md). */
+  reports?: ReportRepository;
   now?: () => Date;
   logger?: Logger;
 }
@@ -78,6 +81,7 @@ export interface AppDeps {
 export function createApp(deps: AppDeps): Express {
   const now = deps.now ?? (() => new Date());
   const telemetry = deps.telemetry ?? new Telemetry({ store: new InMemoryOpsStore(), now });
+  const reports = deps.reports ?? new InMemoryReportRepository();
   const logger = deps.logger ?? telemetry;
   const app = express();
   app.disable('x-powered-by');
@@ -156,6 +160,7 @@ export function createApp(deps: AppDeps): Express {
     loadForecast: deps.loadPlanForecast ?? (() => Promise.resolve(deps.forecast ?? null)),
     planLimiter: deps.planLimiter ?? new InMemoryDailyPlanLimiter(deps.dailyPlanLimit ?? 20),
     telemetry,
+    reports,
     now,
   };
   v1.use('/groups/:groupId/trips', groupTripsRouter(planDeps));
@@ -165,6 +170,7 @@ export function createApp(deps: AppDeps): Express {
     '/ops',
     opsRouter({
       store: telemetry.store,
+      reports,
       sessions: deps.sessions,
       capUsd: deps.modelSpendCapUsd ?? null,
       now,
