@@ -24,7 +24,7 @@ endpoint of this file needs a session. Without a valid session token, the answer
 | `GET /v1/trips/{tripId}/plans`           | lists saved plans of the trip and the caller's own drafts         |
 | `GET /v1/plans/{planId}`                 | returns one plan (drafts are visible only to their creator)       |
 | `POST /v1/plans/{planId}/confirm-places` | confirmation 1: pins and removes places, builds a draft schedule  |
-| `PUT /v1/plans/{planId}`                 | edits the draft schedule before Save                              |
+| `PUT /v1/plans/{planId}`                 | edits the draft, or the saved schedule together with the group    |
 | `POST /v1/plans/{planId}/save`           | confirmation 2: validates V1–V5, computes cost, shares with group |
 
 ## 2. Privacy of drafts before Save
@@ -48,6 +48,7 @@ These endpoints use the slugs of `get-places.md`, `auth.md`, and `groups.md`, pl
 | `trip-not-found`     | 404    | Trip not found     | no trip has the id, or the caller is not a member of its group         |
 | `plan-not-found`     | 404    | Plan not found     | no plan has the id, caller is outside group, or private to creator     |
 | `invalid-plan-state` | 409    | Invalid plan state | action is invalid for the plan's status, or `Idempotency-Key` conflict |
+| `edit-conflict`      | 409    | Edit conflict      | the edit started from an old `revision`. The body has `currentPlan`    |
 | `plan-invalid`       | 422    | Plan breaks a rule | the schedule breaks one or more of validator rules `V1`–`V5`           |
 | `rate-limited`       | 429    | Too many requests  | caller has reached the daily limit of new plans                        |
 | `model-unavailable`  | 503    | Model unavailable  | the model provider refused or failed a call, after the retries below   |
@@ -105,6 +106,8 @@ For `plan-invalid`, each entry in `errors` has `parameter` (the path in the sche
   "createdBy": "u-1a2b3c4d",
   "status": "draft",
   "mode": "agent",
+  "revision": 2,
+  "updatedBy": "u-1a2b3c4d",
   "prompt": "Street food and museums",
   "proposedPlaces": [{ "placeId": "bao-tang-mau", "reason": "Matches history interest" }],
   "dayFrame": "Morning culture, afternoon cafe, evening food",
@@ -150,6 +153,10 @@ For `plan-invalid`, each entry in `errors` has `parameter` (the path in the sche
 - `mode` is `"agent"` or `"manual"` (section 5.4). Both modes use the same data, the same
   `compute_cost` and the same validator (V1–V5) at Save.
 - In agent mode, `proposedPlaces` has 8 to 12 entries. In manual mode, it is empty.
+- `revision` is an integer. It is 1 when the plan is created. Each write of the plan adds 1:
+  confirm-places, each edit, and Save. A replayed Save writes nothing and adds nothing.
+- `updatedBy` is the id of the member whose write made the current revision. It is `createdBy`
+  until another member edits the saved schedule (section 5.8).
 - `schedule` and `cost` are `null` while `status` is `"proposed"`. They are also `null` in a manual
   draft before its first edit.
 - `cost` is always computed by `compute_cost` from the shared dataset menu; never from model output.
@@ -251,20 +258,46 @@ First confirmation: the caller pins and/or removes places from `proposedPlaces` 
 
 ### 5.8 `PUT /v1/plans/{planId}`
 
-Edits the draft schedule before Save.
+Edits the schedule. Before Save, only the creator edits the private draft. After Save, every member
+of the group can edit the shared schedule. This is editing together: two members can edit the same
+schedule at once, and the server never drops one edit without a warning.
 
 ```json
 {
-  "schedule": { "days": [...] }
+  "schedule": { "days": [...] },
+  "revision": 2
 }
 ```
 
 - `schedule`: required, must pass `parsePlan` schema validation. No unknown fields.
-- Checks: `401 unauthenticated` -> `404 plan-not-found` -> `409 invalid-plan-state` (if `status !== "draft"`) -> `400 validation`.
-- Recomputes `cost` via `compute_cost` if V1 references pass (otherwise `cost` is `null`), updates
-  `schedule` and `updatedAt`, and returns `200` with the Plan. The plan remains private (`draft`).
-- If Save completes before an in-flight edit is written, the edit returns `409 invalid-plan-state`
-  and the shared schedule stays as saved.
+- `revision`: the `revision` of the plan that the caller started to edit from. An integer, 1 or
+  more. It is optional for a draft and required for a saved plan.
+- Checks: `401 unauthenticated` -> `404 plan-not-found` -> `409 invalid-plan-state` (if
+  `status === "proposed"`) -> `400 validation` -> the checks of the status, below.
+- A draft:
+  - If `revision` is given and is not the current `revision`, returns `409 edit-conflict`.
+  - Recomputes `cost` via `compute_cost` if V1 references pass (otherwise `cost` is `null`), updates
+    `schedule` and `updatedAt`, adds 1 to `revision`, and returns `200` with the Plan. The plan
+    remains private (`draft`).
+  - If Save completes before an in-flight edit is written, the edit returns
+    `409 invalid-plan-state` and the shared schedule stays as saved.
+- A saved plan:
+  - Without `revision`, returns `409 invalid-plan-state`. The caller must say which revision the
+    edit started from.
+  - If `revision` is not the current `revision`, returns `409 edit-conflict`. Another member wrote
+    the schedule first.
+  - Runs validator V1–V5 the same way as Save (section 5.9), with the group's current budget and
+    member spending caps. Any violation returns `422 plan-invalid`, and nothing changes. A shared
+    schedule always passes the validator.
+  - Computes `cost` via `compute_cost`, stores `schedule` and `cost`, sets `updatedBy` to the
+    caller and `updatedAt` to now, adds 1 to `revision`, and returns `200` with the Plan. `status`
+    stays `saved`, and `savedAt` does not change.
+- If two edits of the same revision arrive at once, the first write wins. The other one returns
+  `409 edit-conflict`.
+- The body of `409 edit-conflict` is a problem details object with one more field, `currentPlan`:
+  the Plan as it is now. The server never merges two edits. The client shows the other member's
+  change, and the caller decides: keep the new schedule, or send the own change again with the new
+  `revision`.
 
 ### 5.9 `POST /v1/plans/{planId}/save`
 

@@ -55,6 +55,8 @@ The events of a plan, in order:
 | `plan.draft_ready`      | the agent returned the draft schedule                                        |
 | `plan.edited`           | the creator changed the draft by hand                                        |
 | `plan.saved`            | the Save passed. `attrs.openToSaveMs` is the time from `plan.requested`      |
+| `plan.group_edited`     | a member changed the saved schedule. `attrs.revision` is the new revision    |
+| `plan.edit_conflict`    | an edit from an old revision was refused with `409 edit-conflict`            |
 | `alert.fired`           | the SLO alert fired (section 7)                                              |
 
 `GET /v1/ops/logs?id=<id>` answers `{ "id": "<id>", "lines": [...] }`: every line whose `planId` or
