@@ -1,6 +1,7 @@
-# AI-LOG: PA#2, PA#3 and PA#4
+# AI-LOG: PA#2, PA#3, PA#4 and PA#5
 
-The PA#2 part comes first. The PA#3 part starts at the heading "AI-LOG: PA#3".
+The PA#2 part comes first. The PA#3, PA#4 and PA#5 parts start at the headings "AI-LOG: PA#3",
+"AI-LOG: PA#4" and "AI-LOG: PA#5".
 
 Team: Ngo Tran Quang Dat (23127341), Ho Van Khai (23127059), Nguyen Gia Huy (23127378).
 
@@ -264,3 +265,59 @@ Vitest, gitleaks and the six required checks on main) checked every pull request
   its log.
 - The sentence "we told the lecturer" in the first draft of the red-team report. It was not true
   when the assistant wrote it. The report now says that `PA4.md` tells the lecturer.
+
+# AI-LOG: PA#5
+
+## Tools
+
+- Ngo Tran Quang Dat: Claude Code, with the model Claude Opus 5.5, in the Claude desktop app. It
+  wrote the PA#5 issues (#79 to #90), the version endpoint (PR #91), the logs, traces, dashboard
+  and SLO alert (PR #92), the agent fix (PR #93), manual mode (PR #94), the post-mortem (PR #95),
+  editing together (PR #96), report a problem (PR #97), this section and `PA5.md`. For each part
+  it wrote the contract change first, then the tests and the code, and ran the app in its browser
+  pane. The member does three steps by hand: the Render variables, the alert that fires on the
+  deploy, and the video.
+- Ho Van Khai and Nguyen Gia Huy add their tool and their parts with their pull requests for
+  issues #84 to #87.
+
+## Changed
+
+- PR #92 (22 Dec 2026). The first version of the SLO alert fired several alerts for one fall. Two
+  agent runs that finished together each saw no open alert, and each opened one. The unit test of
+  the alert caught it. The fix records runs one at a time (`6fd4cf6`).
+- PR #92. The assistant ran Prettier inside `apps/api`. `.prettierignore` is at the repository
+  root, so Prettier did not read it, and it reformatted five files under `apps/api/src/eval/`. An
+  agent pull request must not change `eval/`. The assistant restored the five files before the
+  push, and it runs Prettier from the root only since then.
+- PR #93 (22 Dec 2026). The post-mortem work found that the web agent had the fault that turned
+  the eval gate red on 15 Dec. It kept every tool call of a model reply, but it stopped at the
+  12-call limit with some calls unanswered. The new test fails on the old loop: 13 tool calls,
+  12 answers (`fae6ac0`).
+- PR #94. Migration 0007 broke two old tests. `migrateDown` reverts the newest migration, and the
+  tests expected it to revert 0006 and 0003. The tests now apply the migrations up to their own
+  version only. PR #96 did the same for the 0007 test.
+- PR #96. The route and the repository both check the revision of an edit. In the contract
+  tests, each check hid the other, so a test stayed green with one check deleted. The assistant
+  added repository tests for the in-memory and Postgres versions. Each check deleted alone now
+  turns a test red.
+- PR #96. In the first local run with two accounts, the edit conflict banner was out of view. The
+  assistant saw no change on the screen after the click. The banner now takes the focus and lists
+  the stops of the other member.
+- The CI eval model gave a red first attempt on three pull requests that do not change the eval.
+  PR #92 failed `t05` (`CLOSED`, run `50978004909`). PR #93 failed `d08` (`ITEM_NOT_FOUND`, run
+  `50979542272`). PR #96 failed `d11` (`CLOSED`, run `50989453450`). Each rerun with no change
+  passed. A comment on each pull request records the red attempt, and nothing hides it.
+
+## Rejected
+
+- A rerun with no comment. A red `eval` attempt followed by a silent rerun hides a result. Each
+  rerun has a comment with the run id, the failing request and the reason.
+- A merge of two edits on the server. A merge of the stops of two members can make a schedule
+  that breaks V1 to V5, although each edit passed alone. The server refuses the old revision with
+  `409 edit-conflict`, and the member chooses.
+- The report note in the log. The note is the member's own text and can hold personal details.
+  The `report.created` line keeps the reason, the place and the indexes only, and a test checks
+  that the note is not in it.
+- A sign-in on the deploy for the test of report a problem. The assistant does not type a
+  password on the deploy. It checked report a problem on a local server with test accounts, and
+  the deploy only through `GET /v1/version`.
