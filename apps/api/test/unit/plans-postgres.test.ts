@@ -192,6 +192,65 @@ describe('migration 0003_trips_and_plans and Postgres repositories', () => {
     });
   });
 
+  it('stores the mode: an agent plan starts proposed, a manual plan starts as an empty draft', async () => {
+    const t0 = new Date('2026-12-08T07:00:00Z');
+    await trips.create({
+      id: 't-mode',
+      groupId: 'g-weekend',
+      title: 'Saigon Weekend',
+      startDate: '2026-12-12',
+      endDate: '2026-12-13',
+      createdBy: 'u-linh',
+      createdAt: t0,
+    });
+    const base = {
+      tripId: 't-mode',
+      groupId: 'g-weekend',
+      createdBy: 'u-linh',
+      prompt: null,
+      idempotencyKey: null,
+      requestHash: null,
+      dayFrame: null,
+      warnings: [],
+      createdAt: t0,
+    };
+    const agentPlan = await plans.create({
+      ...base,
+      id: 'p-agent',
+      proposedPlaces: [{ placeId: 'banh-mi-anh', reason: 'Popular' }],
+    });
+    const manualPlan = await plans.create({
+      ...base,
+      id: 'p-manual',
+      mode: 'manual',
+      proposedPlaces: [],
+    });
+
+    expect(agentPlan).toMatchObject({ status: 'proposed', mode: 'agent' });
+    expect(manualPlan).toMatchObject({ status: 'draft', mode: 'manual', schedule: null });
+    expect(await plans.findById('p-manual')).toEqual(manualPlan);
+    const edited = await plans.editDraft('p-manual', {
+      schedule: { days: [{ date: '2026-12-12', stops: [] }] },
+      cost: null,
+      updatedAt: new Date('2026-12-08T07:05:00Z'),
+    });
+    expect(edited?.mode).toBe('manual');
+  });
+
+  it('reverts 0007_plan_mode with migrateDown, and the plans of agent mode stay', async () => {
+    const tempDb = await pgliteDb();
+    try {
+      const migrations = await readMigrations();
+      await migrateUp(tempDb, migrations);
+      expect(await columnNames(tempDb, 'plans')).toContain('mode');
+      expect(await migrateDown(tempDb, migrations)).toBe('0007');
+      expect(await columnNames(tempDb, 'plans')).not.toContain('mode');
+      expect(await tableNames(tempDb)).toContain('plans');
+    } finally {
+      await tempDb.close();
+    }
+  });
+
   it('reverts 0003_trips_and_plans cleanly with migrateDown', async () => {
     const tempDb = await pgliteDb();
     try {
@@ -211,6 +270,14 @@ describe('migration 0003_trips_and_plans and Postgres repositories', () => {
     }
   });
 });
+
+async function columnNames(db: Db, table: string): Promise<string[]> {
+  const rows = await db.query<{ column_name: string }>(
+    `SELECT column_name FROM information_schema.columns WHERE table_name = $1`,
+    [table],
+  );
+  return rows.map((row) => row.column_name);
+}
 
 // Ensure pgliteDb import is not unused if needed.
 export { pgliteDb };

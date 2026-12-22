@@ -57,8 +57,9 @@ export const planShape = z
     groupId: z.string().regex(/^[a-z0-9-]{1,64}$/),
     createdBy: z.string().regex(/^[a-z0-9-]{1,64}$/),
     status: z.enum(['proposed', 'draft', 'saved']),
+    mode: z.enum(['agent', 'manual']),
     prompt: z.string().nullable(),
-    proposedPlaces: z.array(proposedPlaceShape).min(8).max(12),
+    proposedPlaces: z.array(proposedPlaceShape).max(12),
     dayFrame: z.string().nullable(),
     pinnedPlaceIds: z.array(z.string()),
     removedPlaceIds: z.array(z.string()),
@@ -90,7 +91,13 @@ export const planShape = z
     updatedAt: INSTANT,
     savedAt: INSTANT.nullable(),
   })
-  .strict();
+  .strict()
+  // docs/contract/plans.md, Plan: 8 to 12 proposed places in agent mode, none in manual mode.
+  .refine(
+    (plan) =>
+      plan.mode === 'manual' ? plan.proposedPlaces.length === 0 : plan.proposedPlaces.length >= 8,
+    { path: ['proposedPlaces'], message: 'agent mode has 8 to 12 places, manual mode has none' },
+  );
 
 export type PlanView = z.infer<typeof planShape>;
 

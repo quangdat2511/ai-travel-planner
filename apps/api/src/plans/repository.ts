@@ -26,12 +26,15 @@ export interface CreateTripInput {
   createdAt: Date;
 }
 
+export type PlanMode = 'agent' | 'manual';
+
 export interface PlanRecord {
   id: string;
   tripId: string;
   groupId: string;
   createdBy: string;
   status: PlanStatus;
+  mode: PlanMode;
   prompt: string | null;
   idempotencyKey: string | null;
   requestHash: string | null;
@@ -51,6 +54,8 @@ export interface PlanRecord {
 
 export interface CreatePlanInput {
   agentUsage?: AgentUsage;
+  /** Default `agent`. A manual plan starts as a `draft` with no schedule. */
+  mode?: PlanMode;
   id: string;
   tripId: string;
   groupId: string;
@@ -144,7 +149,8 @@ export class InMemoryPlanRepository implements PlanRepository {
       tripId: input.tripId,
       groupId: input.groupId,
       createdBy: input.createdBy,
-      status: 'proposed',
+      status: input.mode === 'manual' ? 'draft' : 'proposed',
+      mode: input.mode ?? 'agent',
       prompt: input.prompt,
       idempotencyKey: input.idempotencyKey,
       requestHash: input.requestHash,
@@ -296,6 +302,7 @@ interface PlanRow {
   group_id: string;
   created_by: string;
   status: PlanStatus;
+  mode: PlanMode;
   prompt: string | null;
   idempotency_key: string | null;
   request_hash: string | null;
@@ -313,7 +320,7 @@ interface PlanRow {
   saved_at: Date | null;
 }
 
-const PLAN_COLUMNS = `id, trip_id, group_id, created_by, status, prompt, idempotency_key, request_hash,
+const PLAN_COLUMNS = `id, trip_id, group_id, created_by, status, mode, prompt, idempotency_key, request_hash,
   proposed_places, day_frame, pinned_place_ids, removed_place_ids, schedule, cost, warnings,
   agent_usage, confirmation_until, created_at, updated_at, saved_at`;
 
@@ -366,9 +373,9 @@ export class PostgresPlanRepository implements PlanRepository {
     const rows = await this.db.query<PlanRow>(
       `INSERT INTO plans (
          id, trip_id, group_id, created_by, status, prompt, idempotency_key, request_hash,
-         proposed_places, day_frame, warnings, created_at, updated_at, agent_usage
+         proposed_places, day_frame, warnings, created_at, updated_at, agent_usage, mode
        )
-       VALUES ($1, $2, $3, $4, 'proposed', $5, $6, $7, $8::jsonb, $9, $10, $11, $11, $12::jsonb)
+       VALUES ($1, $2, $3, $4, $13, $5, $6, $7, $8::jsonb, $9, $10, $11, $11, $12::jsonb, $14)
        RETURNING ${PLAN_COLUMNS}`,
       [
         input.id,
@@ -383,6 +390,8 @@ export class PostgresPlanRepository implements PlanRepository {
         input.warnings,
         input.createdAt,
         input.agentUsage === undefined ? null : JSON.stringify(input.agentUsage),
+        input.mode === 'manual' ? 'draft' : 'proposed',
+        input.mode ?? 'agent',
       ],
     );
     const row = rows[0];
@@ -532,6 +541,7 @@ function toPlanRecord(row: PlanRow): PlanRecord {
     groupId: row.group_id,
     createdBy: row.created_by,
     status: row.status,
+    mode: row.mode,
     prompt: row.prompt,
     idempotencyKey: row.idempotency_key,
     requestHash: row.request_hash,

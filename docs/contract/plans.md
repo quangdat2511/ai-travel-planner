@@ -20,7 +20,7 @@ endpoint of this file needs a session. Without a valid session token, the answer
 | `POST /v1/groups/{groupId}/trips`        | creates a trip for a group                                        |
 | `GET /v1/groups/{groupId}/trips`         | lists the trips of a group                                        |
 | `GET /v1/trips/{tripId}`                 | returns one trip                                                  |
-| `POST /v1/trips/{tripId}/plans`          | starts planning; returns 8–12 proposed places (`proposed` status) |
+| `POST /v1/trips/{tripId}/plans`          | starts planning: the agent proposes places, or a manual draft     |
 | `GET /v1/trips/{tripId}/plans`           | lists saved plans of the trip and the caller's own drafts         |
 | `GET /v1/plans/{planId}`                 | returns one plan (drafts are visible only to their creator)       |
 | `POST /v1/plans/{planId}/confirm-places` | confirmation 1: pins and removes places, builds a draft schedule  |
@@ -104,6 +104,7 @@ For `plan-invalid`, each entry in `errors` has `parameter` (the path in the sche
   "groupId": "g-5b0f6f7e",
   "createdBy": "u-1a2b3c4d",
   "status": "draft",
+  "mode": "agent",
   "prompt": "Street food and museums",
   "proposedPlaces": [{ "placeId": "bao-tang-mau", "reason": "Matches history interest" }],
   "dayFrame": "Morning culture, afternoon cafe, evening food",
@@ -146,8 +147,11 @@ For `plan-invalid`, each entry in `errors` has `parameter` (the path in the sche
 ```
 
 - `status` is `"proposed"`, `"draft"`, or `"saved"`.
-- `proposedPlaces` has 8 to 12 entries.
-- `schedule` and `cost` are `null` while `status` is `"proposed"`.
+- `mode` is `"agent"` or `"manual"` (section 5.4). Both modes use the same data, the same
+  `compute_cost` and the same validator (V1–V5) at Save.
+- In agent mode, `proposedPlaces` has 8 to 12 entries. In manual mode, it is empty.
+- `schedule` and `cost` are `null` while `status` is `"proposed"`. They are also `null` in a manual
+  draft before its first edit.
 - `cost` is always computed by `compute_cost` from the shared dataset menu; never from model output.
 - `savedAt` is `null` until `POST /v1/plans/{planId}/save` succeeds, then an instant (`+07:00`).
 
@@ -181,10 +185,18 @@ Starts planning for `tripId`. Accepts an optional `Idempotency-Key` header (1 to
 characters).
 
 ```json
-{ "prompt": "Street food and museums" }
+{ "prompt": "Street food and museums", "mode": "agent" }
 ```
 
 - `prompt`: optional string, trimmed, 1 to 1000 characters if provided. No unknown fields.
+- `mode`: optional, `"agent"` (the default) or `"manual"`. Another value gives `400 validation` on
+  `mode`.
+- In manual mode, a person builds the schedule. The server calls no model and does not count the
+  plan against the daily limit, so the checks end at `400 validation`. It stores a Plan in `draft`
+  status with no proposed places and no schedule, and returns `201`. The creator builds the schedule
+  with `PUT /v1/plans/{planId}` and saves it with `POST /v1/plans/{planId}/save`. The rules below
+  about the agent apply to agent mode only. Idempotency applies to both modes, and the normalized
+  body includes `mode`.
 - Checks: `401 unauthenticated` -> `404 trip-not-found` -> `400 validation` -> `429 rate-limited` (only when creating a new plan, not on `Idempotency-Key` replay) -> `503 model-unavailable`.
 - With `503 model-unavailable`, no plan is stored. The attempt still counts toward the daily limit,
   because the server called the model.
@@ -279,7 +291,9 @@ plan with the group.
      - if `schedule` is omitted or equals the saved `schedule`, returns `200` with the saved Plan
        (idempotent replay; only one plan is shared);
      - if `schedule` differs from the saved `schedule`, returns `409 invalid-plan-state`.
-  5. `400 validation` if the body or `schedule` fails schema validation.
+  5. `400 validation` if the body or `schedule` fails schema validation. If the body has no
+     `schedule` and the draft has none yet (a manual draft before its first edit), the error is on
+     `schedule`.
   6. `422 plan-invalid` if `validatePlan` (V1–V5) returns any violation, using the group's current
      budget and member spending caps from the database. `errors` lists each violation with its rule
      (`V1`–`V5`) in `detail`.

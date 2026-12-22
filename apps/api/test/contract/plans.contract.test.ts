@@ -588,6 +588,129 @@ describe('5.8-5.9 Manual edit, idempotent Save, and validator V1-V5 at Save', ()
   });
 });
 
+describe('5.4 Manual mode', () => {
+  const MANUAL_SCHEDULE = (memberId: string) => ({
+    days: [
+      {
+        date: TRIP_BODY.startDate,
+        stops: [
+          {
+            placeId: 'nha-hang-sang',
+            arrive: '11:00',
+            leave: '12:30',
+            items: [{ memberId, itemId: 'nha-hang-sang-luxury' }],
+          },
+        ],
+      },
+    ],
+  });
+
+  it('starts an empty private draft without the agent, then edits and saves it through the validator', async () => {
+    const agentCalls: string[] = [];
+    const { app } = makeTestApp({
+      planAgentFactory: (agent) => ({
+        proposePlaces: (input) => {
+          agentCalls.push('proposePlaces');
+          return agent.proposePlaces(input);
+        },
+        buildSchedule: (input) => {
+          agentCalls.push('buildSchedule');
+          return agent.buildSchedule(input);
+        },
+      }),
+    });
+    const { an, binh, group } = await world(app);
+    const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
+
+    const draft = expectPlan(
+      await startPlan(app, an.token, trip.id, { mode: 'manual', prompt: 'My own day' }),
+      201,
+    );
+    expect(draft).toMatchObject({
+      status: 'draft',
+      mode: 'manual',
+      prompt: 'My own day',
+      proposedPlaces: [],
+      dayFrame: null,
+      schedule: null,
+      cost: null,
+      savedAt: null,
+    });
+    expectProblem(await getPlan(app, binh.token, draft.id), 'plan-not-found');
+    expectProblem(
+      await confirmPlaces(app, an.token, draft.id, { pinnedPlaceIds: [], removedPlaceIds: [] }),
+      'invalid-plan-state',
+    );
+    const empty = await savePlan(app, an.token, draft.id);
+    expectProblem(empty, 'validation');
+    expect(errorFields(empty)).toEqual(['schedule']);
+
+    const edited = expectPlan(
+      await editPlan(app, an.token, draft.id, { schedule: MANUAL_SCHEDULE(an.account.id) }),
+    );
+    expect(edited.cost?.totalVnd).toBe(80_000);
+    expect(edited.status).toBe('draft');
+
+    const saved = expectPlan(await savePlan(app, an.token, draft.id));
+    expect(saved).toMatchObject({ status: 'saved', mode: 'manual', warnings: [] });
+    expect(saved.cost?.totalVnd).toBe(80_000);
+    expect(expectPlan(await getPlan(app, binh.token, draft.id))).toEqual(saved);
+    expect(agentCalls).toEqual([]);
+  });
+
+  it('runs the same validator rules at Save as agent mode', async () => {
+    const { app } = makeTestApp();
+    const { an, group } = await world(app);
+    expectMember(await putCap(app, an.token, group.id, an.account.id, { spendingCapVnd: 50_000 }));
+    const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
+    const draft = expectPlan(await startPlan(app, an.token, trip.id, { mode: 'manual' }), 201);
+
+    const refused = expectProblem(
+      await savePlan(app, an.token, draft.id, { schedule: MANUAL_SCHEDULE(an.account.id) }),
+      'plan-invalid',
+    );
+    expect(refused.errors?.map(({ detail }) => detail.split(':')[0])).toEqual(['V4']);
+    expect(expectPlan(await getPlan(app, an.token, draft.id)).status).toBe('draft');
+  });
+
+  it('does not count a manual plan against the daily limit', async () => {
+    const { app } = makeTestApp({ dailyPlanLimit: 1 });
+    const { an, group } = await world(app);
+    const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
+
+    expect((await startPlan(app, an.token, trip.id, { mode: 'manual' })).status).toBe(201);
+    expect((await startPlan(app, an.token, trip.id, { mode: 'manual' })).status).toBe(201);
+    expect((await startPlan(app, an.token, trip.id, {})).status).toBe(201);
+    expectProblem(await startPlan(app, an.token, trip.id, {}), 'rate-limited');
+  });
+
+  it('defaults to agent mode, refuses an unknown mode, and keys idempotency on the mode', async () => {
+    const { app } = makeTestApp();
+    const { an, group } = await world(app);
+    const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
+
+    const agentPlan = expectPlan(await startPlan(app, an.token, trip.id, {}), 201);
+    expect(agentPlan).toMatchObject({ status: 'proposed', mode: 'agent' });
+    expect(expectPlan(await startPlan(app, an.token, trip.id, { mode: 'agent' }), 201).mode).toBe(
+      'agent',
+    );
+
+    const wrong = await startPlan(app, an.token, trip.id, { mode: 'auto' });
+    expectProblem(wrong, 'validation');
+    expect(errorFields(wrong)).toEqual(['mode']);
+
+    const first = expectPlan(
+      await startPlan(app, an.token, trip.id, { mode: 'manual' }, 'manual-k1'),
+      201,
+    );
+    const replay = expectPlan(
+      await startPlan(app, an.token, trip.id, { mode: 'manual' }, 'manual-k1'),
+    );
+    expect(replay).toEqual(first);
+    expectProblem(await startPlan(app, an.token, trip.id, {}, 'manual-k1'), 'invalid-plan-state');
+  });
+});
+
 describe('Planning agent tools', () => {
   it('registers exactly the seven tools for reading data, calculating cost, and validating', () => {
     expect(PLAN_TOOL_DEFINITIONS.map(({ name }) => name).sort()).toEqual([
