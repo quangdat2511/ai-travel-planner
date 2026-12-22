@@ -59,12 +59,16 @@ export interface CostBreakdown {
 
 export type PlanStatus = 'proposed' | 'draft' | 'saved';
 
+/** `agent`: the agent proposes places and builds the schedule. `manual`: the user builds it. */
+export type PlanMode = 'agent' | 'manual';
+
 export interface Plan {
   id: string;
   tripId: string;
   groupId: string;
   createdBy: string;
   status: PlanStatus;
+  mode: PlanMode;
   prompt: string | null;
   proposedPlaces: ProposedPlace[];
   dayFrame: string | null;
@@ -158,13 +162,14 @@ export async function listPlans(tripId: string, signal?: AbortSignal): Promise<P
 
 export async function startPlan(
   tripId: string,
-  input: { prompt?: string },
+  input: { prompt?: string; mode?: PlanMode },
   idempotencyKey?: string,
 ): Promise<Plan> {
   const body: Record<string, unknown> = {};
   if (input.prompt !== undefined && input.prompt.trim() !== '') {
     body.prompt = input.prompt.trim();
   }
+  if (input.mode === 'manual') body.mode = 'manual';
   const headers: Record<string, string> = {};
   if (idempotencyKey !== undefined && idempotencyKey !== '') {
     headers['Idempotency-Key'] = idempotencyKey;

@@ -10,6 +10,7 @@ import {
   listPlans,
   listTrips,
   type Plan,
+  type PlanMode,
   type PlanSchedule,
   savePlan,
   startPlan,
@@ -38,6 +39,19 @@ const steps = [
   { label: 'Chọn địa điểm', detail: 'Xác nhận lần 1' },
   { label: 'Kiểm tra và lưu', detail: 'Xác nhận lần 2' },
 ];
+
+/** Every date from `start` to `end`, both included, as YYYY-MM-DD. */
+function tripDatesOf(trip: Trip | undefined): string[] {
+  if (trip === undefined) return [];
+  const dates: string[] = [];
+  const day = new Date(`${trip.startDate}T00:00:00Z`);
+  const last = new Date(`${trip.endDate}T00:00:00Z`);
+  while (day.getTime() <= last.getTime() && dates.length < 31) {
+    dates.push(day.toISOString().slice(0, 10));
+    day.setUTCDate(day.getUTCDate() + 1);
+  }
+  return dates;
+}
 
 function collectPlanPlaceIds(plan: Plan): string[] {
   const ids = new Set<string>();
@@ -101,6 +115,7 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
   const [budgetMode, setBudgetMode] = useState<BudgetMode>('group');
   const [budgetAmountInput, setBudgetAmountInput] = useState('');
   const [notes, setNotes] = useState('');
+  const [planMode, setPlanMode] = useState<PlanMode>('agent');
 
   const loadTripsForGroup = useCallback(async (groupId: string, signal?: AbortSignal) => {
     const items = await listTrips(groupId, signal);
@@ -274,11 +289,12 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
 
       const createdPlan = await startPlan(
         targetTripId,
-        prompt === undefined ? {} : { prompt },
+        { ...(prompt === undefined ? {} : { prompt }), mode: planMode },
         idempotencyKey,
       );
       setPlans((prev) => [...prev.filter((plan) => plan.id !== createdPlan.id), createdPlan]);
-      pendingFocus.current = 'proposed-heading';
+      pendingFocus.current =
+        createdPlan.mode === 'manual' ? 'schedule-heading' : 'proposed-heading';
       setConfirmationError(null);
       setActivePlan(createdPlan);
     } catch (err) {
@@ -384,6 +400,37 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
             <form onSubmit={(e) => void handleStartPlanning(e)}>
               <fieldset className="planner-form plain-fieldset" disabled={busy || switchingGroup}>
                 <legend className="sr-only">Thông tin chuyến đi</legend>
+                <fieldset className="plan-mode-choice">
+                  <legend>Cách lập lịch trình</legend>
+                  <label>
+                    <input
+                      type="radio"
+                      name="plan-mode"
+                      value="agent"
+                      checked={planMode === 'agent'}
+                      onChange={() => {
+                        setPlanMode('agent');
+                      }}
+                    />{' '}
+                    Agent gợi ý địa điểm và lập lịch
+                  </label>
+                  <label>
+                    <input
+                      type="radio"
+                      name="plan-mode"
+                      value="manual"
+                      checked={planMode === 'manual'}
+                      onChange={() => {
+                        setPlanMode('manual');
+                      }}
+                    />{' '}
+                    Tự lập lịch trình (thủ công)
+                  </label>
+                  <p className="muted-note">
+                    Cả hai cách dùng cùng dữ liệu địa điểm, cùng cách tính chi phí và cùng bộ kiểm
+                    tra V1–V5 khi Save.
+                  </p>
+                </fieldset>
                 <div className="form-grid-2">
                   <div className="field">
                     <label htmlFor="plan-group-select">Nhóm</label>
@@ -570,9 +617,15 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
 
                 <div className="form-actions">
                   <button type="submit" className="btn-primary" disabled={loadingPlans}>
-                    {submittingRequest ? 'Đang tìm đề xuất...' : 'Gợi ý 8–12 địa điểm'}
+                    {planMode === 'manual'
+                      ? submittingRequest
+                        ? 'Đang tạo bản nháp...'
+                        : 'Tạo bản nháp tự lập'
+                      : submittingRequest
+                        ? 'Đang tìm đề xuất...'
+                        : 'Gợi ý 8–12 địa điểm'}
                   </button>
-                  {submittingRequest && (
+                  {submittingRequest && planMode === 'agent' && (
                     <span className="muted-note" role="status">
                       Đang tìm địa điểm phù hợp. Vui lòng đợi.
                     </span>
@@ -619,6 +672,7 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
                     }}
                   >
                     Kế hoạch #{index + 1} · {statusLabel(p.status)}
+                    {p.mode === 'manual' ? ' · Thủ công' : ''}
                   </button>
                 ))}
               </div>
@@ -646,6 +700,10 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
                 plan={activePlan}
                 group={selectedGroup}
                 placeMap={placeMap}
+                tripDates={tripDatesOf(trips.find((t) => t.id === activePlan.tripId))}
+                onPlaceLoaded={(place) => {
+                  setPlaceMap((prev) => new Map(prev).set(place.id, place));
+                }}
                 savingDraft={savingDraft}
                 savingFinal={savingFinal}
                 validationError={validationError}

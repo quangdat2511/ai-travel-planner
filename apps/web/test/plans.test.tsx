@@ -89,6 +89,7 @@ const PLAN_PROPOSED: Plan = {
   groupId: 'g-1',
   createdBy: 'u-an',
   status: 'proposed',
+  mode: 'agent',
   prompt: 'Khung giờ: 08:30–21:00',
   proposedPlaces: PROPOSED_PLACES,
   dayFrame: 'Sáng bảo tàng, chiều cà phê',
@@ -198,6 +199,114 @@ describe('Issue #16 PlansPage', () => {
       expect(screen.getByText(/Bạn cần đăng nhập để tạo chuyến đi/)).toBeInTheDocument();
     });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('builds a manual plan: no agent, an empty draft, add a stop, then Save', async () => {
+    const manualDraft: Plan = {
+      ...PLAN_PROPOSED,
+      id: 'p-m',
+      status: 'draft',
+      mode: 'manual',
+      prompt: null,
+      proposedPlaces: [],
+      dayFrame: null,
+      warnings: [],
+    };
+    const stop = { placeId: 'pl-1', arrive: '09:00', leave: '10:30', items: [] };
+    const editedSchedule = {
+      days: [
+        { date: '2026-12-12', stops: [stop] },
+        { date: '2026-12-13', stops: [] },
+      ],
+    };
+    const bodies: { method: string; url: string; body: unknown }[] = [];
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      const method = init?.method ?? 'GET';
+      if (method !== 'GET') {
+        bodies.push({
+          method,
+          url,
+          body: JSON.parse(typeof init?.body === 'string' ? init.body : 'null') as unknown,
+        });
+      }
+      if (url === '/v1/groups' && method === 'GET') {
+        return Promise.resolve(jsonResponse({ items: [GROUP_SAIGON] }, 200));
+      }
+      if (url === '/v1/groups/g-1/trips' && method === 'GET') {
+        return Promise.resolve(jsonResponse({ items: [TRIP_1] }, 200));
+      }
+      if (url === '/v1/trips/t-1/plans' && method === 'GET') {
+        return Promise.resolve(jsonResponse({ items: [] }, 200));
+      }
+      if (url === '/v1/trips/t-1/plans' && method === 'POST') {
+        return Promise.resolve(jsonResponse(manualDraft, 201));
+      }
+      if (url.startsWith('/v1/places?')) {
+        return Promise.resolve(
+          jsonResponse({ items: [makePlaceDetail('pl-1', 'Bảo tàng Mẫu')], nextCursor: null }, 200),
+        );
+      }
+      if (url.startsWith('/v1/places/')) {
+        const placeId = decodeURIComponent(url.slice('/v1/places/'.length));
+        return Promise.resolve(jsonResponse(makePlaceDetail(placeId, 'Bảo tàng Mẫu'), 200));
+      }
+      if (url === '/v1/plans/p-m/save' && method === 'POST') {
+        return Promise.resolve(
+          jsonResponse(
+            {
+              ...manualDraft,
+              status: 'saved',
+              schedule: editedSchedule,
+              cost: { perMember: [], totalVnd: 0, stops: [] },
+              savedAt: '2026-12-08T10:08:00+07:00',
+            },
+            200,
+          ),
+        );
+      }
+      return Promise.resolve(jsonResponse({ detail: `Unexpected ${method} ${url}` }, 500));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderPlansPage();
+    await waitFor(() => {
+      expect(screen.getByLabelText('Tự lập lịch trình (thủ công)')).toBeEnabled();
+    });
+    fireEvent.click(screen.getByLabelText('Tự lập lịch trình (thủ công)'));
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo bản nháp tự lập' }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Lịch trình tự lập/)).toBeInTheDocument();
+    });
+    expect(bodies[0]).toMatchObject({ method: 'POST', url: '/v1/trips/t-1/plans' });
+    expect(bodies[0]?.body).toMatchObject({ mode: 'manual' });
+    expect(screen.queryByRole('heading', { name: /Bước 2/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Ngày 2 · 2026-12-13/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText('Tìm địa điểm theo tên'), {
+      target: { value: 'bảo tàng' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm' }));
+    await waitFor(() => {
+      expect(screen.getByLabelText('Địa điểm')).toHaveValue('pl-1');
+    });
+    fireEvent.change(screen.getByLabelText('Giờ đi của điểm dừng mới'), {
+      target: { value: '10:30' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm vào lịch trình' }));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /#1 · Bảo tàng Mẫu/ })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      expect(screen.getByText('Đã Save · Công khai nhóm')).toBeInTheDocument();
+    });
+    const save = bodies.find((entry) => entry.url === '/v1/plans/p-m/save');
+    expect(save?.body).toEqual({ schedule: editedSchedule });
+    expect(bodies.some((entry) => entry.url.endsWith('/confirm-places'))).toBe(false);
   });
 
   it('runs the full two-step confirmation flow from request form to Save', async () => {
