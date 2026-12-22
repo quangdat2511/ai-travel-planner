@@ -1500,3 +1500,8 @@ textarea::placeholder {
   flex: 1;
   min-width: 0;
 }
+
+/* Editing together (#82): the warning when another member saved first. */
+.edit-conflict-banner .form-actions {
+  margin-top: 0.75rem;
+}

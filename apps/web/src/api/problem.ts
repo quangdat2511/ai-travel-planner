@@ -19,6 +19,7 @@ export const PROBLEM_TYPES = {
   planNotFound: `${PROBLEM_TYPE_BASE}plan-not-found`,
   invalidPlanState: `${PROBLEM_TYPE_BASE}invalid-plan-state`,
   planInvalid: `${PROBLEM_TYPE_BASE}plan-invalid`,
+  editConflict: `${PROBLEM_TYPE_BASE}edit-conflict`,
 } as const;
 
 export type KnownProblemKind = keyof typeof PROBLEM_TYPES;
@@ -35,6 +36,8 @@ export interface ProblemDetails {
   status: number;
   detail: string;
   errors?: ParameterError[];
+  /** `edit-conflict` only: the plan as it is now on the server. */
+  currentPlan?: unknown;
 }
 
 const KIND_BY_TYPE = new Map<string, KnownProblemKind>(
@@ -189,6 +192,10 @@ const PROBLEM_MESSAGES: Readonly<Record<KnownProblemKind, { title: string; detai
   planInvalid: {
     title: 'Lịch trình vi phạm quy tắc',
     detail: 'Lịch trình không đáp ứng các ràng buộc về giờ mở cửa, di chuyển hoặc ngân sách.',
+  },
+  editConflict: {
+    title: 'Lịch trình vừa được người khác sửa',
+    detail: 'Một thành viên khác đã lưu thay đổi trước bạn. Thay đổi của bạn chưa được lưu.',
   },
 };
 

@@ -28,7 +28,7 @@ import type { PlanMode, PlanRecord, PlanRepository, Trip, TripRepository } from 
 import { MAX_DAYS, parsePlan, type Plan } from './schedule.js';
 import { memberIdsOf, type SpendingLimits } from './spending.js';
 import { dateOfDayNumber, dayNumberOf } from './time.js';
-import { validatePlan } from './validator.js';
+import { validatePlan, type Violation } from './validator.js';
 
 export interface PlanRouteDeps {
   trips: TripRepository;
@@ -451,12 +451,8 @@ async function editPlan(deps: PlanRouteDeps, req: Request, res: Response): Promi
   const found = await visiblePlan(deps, caller.session.userId, pathParam(req, 'planId'), res);
   if (found === null) return;
 
-  if (found.plan.status !== 'draft') {
-    const msg =
-      found.plan.status === 'proposed'
-        ? 'Confirm proposed places before editing the schedule.'
-        : 'Saved plans cannot be edited.';
-    sendProblem(res, 'invalid-plan-state', msg);
+  if (found.plan.status === 'proposed') {
+    sendProblem(res, 'invalid-plan-state', 'Confirm proposed places before editing the schedule.');
     return;
   }
 
@@ -464,29 +460,166 @@ async function editPlan(deps: PlanRouteDeps, req: Request, res: Response): Promi
   if (body === null) return;
 
   const errors: ParameterError[] = [];
-  unknownFields(body, ['schedule'], errors);
+  unknownFields(body, ['schedule', 'revision'], errors);
   const schedule = readScheduleField(body, true, errors);
-  if (errors.length > 0 || schedule === null) {
+  const revision = readRevision(body, errors);
+  if (errors.length > 0 || schedule === null || revision === null) {
     sendInvalidBody(res, errors);
     return;
   }
 
+  if (found.plan.status === 'saved') {
+    await editSavedPlan(deps, res, found, schedule, revision, caller.session.userId);
+    return;
+  }
+
+  if (revision !== undefined && revision !== found.plan.revision) {
+    sendEditConflict(deps, res, found.plan, revision);
+    return;
+  }
   const spending = spendingFromGroup(found.group);
   const costResult = computeCost(schedule, deps.catalog, spending);
   const updated = await deps.plans.editDraft(found.plan.id, {
     schedule,
     cost: costResult.ok ? costResult.cost : null,
     updatedAt: deps.now(),
+    ...(revision === undefined ? {} : { expectedRevision: revision }),
   });
   if (updated === null) {
-    sendProblem(res, 'invalid-plan-state', 'Saved plans cannot be edited.');
+    const current = await deps.plans.findById(found.plan.id);
+    if (revision !== undefined && current?.status === 'draft') {
+      sendEditConflict(deps, res, current, revision);
+      return;
+    }
+    sendProblem(res, 'invalid-plan-state', 'Saved plans need the revision that you edited.');
     return;
   }
   deps.telemetry?.log('info', 'plan.edited', 'The creator edited the draft.', {
     planId: updated.id,
-    attrs: { mode: updated.mode, stops: schedule.days.reduce((n, day) => n + day.stops.length, 0) },
+    attrs: {
+      mode: updated.mode,
+      revision: updated.revision,
+      stops: schedule.days.reduce((n, day) => n + day.stops.length, 0),
+    },
   });
   res.status(200).json(planView(updated));
+}
+
+/** Editing together (docs/contract/plans.md, section 5.8): any member edits the saved schedule. */
+async function editSavedPlan(
+  deps: PlanRouteDeps,
+  res: Response,
+  found: { plan: PlanRecord; group: Group },
+  schedule: Plan,
+  revision: number | undefined,
+  callerId: string,
+): Promise<void> {
+  if (revision === undefined) {
+    sendProblem(res, 'invalid-plan-state', 'Saved plans need the revision that you edited.');
+    return;
+  }
+  if (revision !== found.plan.revision) {
+    sendEditConflict(deps, res, found.plan, revision);
+    return;
+  }
+  const spending = await validateForGroup(deps, res, found, schedule, callerId);
+  if (spending === null) return;
+  const costResult = computeCost(schedule, deps.catalog, spending);
+  if (!costResult.ok) {
+    throw new Error('computeCost failed after validatePlan passed');
+  }
+  const updated = await deps.plans.editSaved(found.plan.id, {
+    schedule,
+    cost: costResult.cost,
+    updatedAt: deps.now(),
+    updatedBy: callerId,
+    expectedRevision: revision,
+  });
+  if (updated === null) {
+    const current = await deps.plans.findById(found.plan.id);
+    if (current === null) {
+      sendProblem(res, 'plan-not-found', NO_PLAN);
+      return;
+    }
+    sendEditConflict(deps, res, current, revision);
+    return;
+  }
+  deps.telemetry?.log('info', 'plan.group_edited', 'A member edited the saved schedule.', {
+    planId: updated.id,
+    attrs: {
+      mode: updated.mode,
+      revision: updated.revision,
+      stops: schedule.days.reduce((n, day) => n + day.stops.length, 0),
+    },
+  });
+  res.status(200).json(planView(updated));
+}
+
+function sendEditConflict(
+  deps: PlanRouteDeps,
+  res: Response,
+  current: PlanRecord,
+  sentRevision: number,
+): void {
+  deps.telemetry?.log('info', 'plan.edit_conflict', 'An edit from an old revision was refused.', {
+    planId: current.id,
+    attrs: { sentRevision, currentRevision: current.revision },
+  });
+  sendProblem(
+    res,
+    'edit-conflict',
+    `The schedule changed after revision ${String(sentRevision)}. Revision ${String(current.revision)} is the current one.`,
+    undefined,
+    { currentPlan: planView(current) },
+  );
+}
+
+/**
+ * Runs V1-V5 with the group's current caps, as Save does. Sends 404 or 422 and returns null when
+ * the schedule cannot be shared. `onValidated` sees the result before any answer is sent.
+ */
+async function validateForGroup(
+  deps: PlanRouteDeps,
+  res: Response,
+  found: { group: Group },
+  schedule: Plan,
+  callerId: string,
+  onValidated?: (now: Date, startedAt: Date, violations: readonly Violation[]) => void,
+): Promise<SpendingLimits | null> {
+  const now = deps.now();
+  const { firstDay, lastDay } = forecastWindow(now);
+  const dayBefore = dateOfDayNumber(dayNumberOf(firstDay) - 1);
+  const needsForecast = schedule.days.some(({ date, stops }) =>
+    stops.some(
+      ({ placeId, arrive, leave }) =>
+        date <= lastDay &&
+        (date >= firstDay || (date === dayBefore && leave <= arrive && leave !== '00:00')) &&
+        deps.catalog.place(placeId)?.setting === 'outdoor',
+    ),
+  );
+  const forecast = needsForecast ? await deps.loadForecast(now) : null;
+  const group = needsForecast ? await deps.groups.find(found.group.id) : found.group;
+  if (group?.members.some((member) => member.userId === callerId) !== true) {
+    sendProblem(res, 'plan-not-found', NO_PLAN);
+    return null;
+  }
+  const spending = spendingFromGroup(group);
+  const validationStartedAt = deps.now();
+  const validation = validatePlan(schedule, { catalog: deps.catalog, spending, forecast });
+  onValidated?.(now, validationStartedAt, validation.violations);
+  if (!validation.ok) {
+    sendProblem(
+      res,
+      'plan-invalid',
+      `The schedule breaks ${validation.violations.length} rule(s).`,
+      validation.violations.map((v) => ({
+        parameter: v.path,
+        detail: `${v.rule}: ${v.message}`,
+      })),
+    );
+    return null;
+  }
+  return spending;
 }
 
 async function savePlan(deps: PlanRouteDeps, req: Request, res: Response): Promise<void> {
@@ -518,43 +651,17 @@ async function savePlan(deps: PlanRouteDeps, req: Request, res: Response): Promi
   const replacement = hasSchedule ? parsedSchedule : undefined;
   if (respondToSavedPlan(res, found.plan, replacement)) return;
 
-  const now = deps.now();
-  const { firstDay, lastDay } = forecastWindow(now);
-  const dayBefore = dateOfDayNumber(dayNumberOf(firstDay) - 1);
-  const needsForecast = parsedSchedule.days.some(({ date, stops }) =>
-    stops.some(
-      ({ placeId, arrive, leave }) =>
-        date <= lastDay &&
-        (date >= firstDay || (date === dayBefore && leave <= arrive && leave !== '00:00')) &&
-        deps.catalog.place(placeId)?.setting === 'outdoor',
-    ),
+  const spending = await validateForGroup(
+    deps,
+    res,
+    found,
+    parsedSchedule,
+    caller.session.userId,
+    (now, startedAt, violations) => {
+      recordSave(deps, found.plan, now, startedAt, violations);
+    },
   );
-  const forecast = needsForecast ? await deps.loadForecast(now) : null;
-  const group = needsForecast ? await deps.groups.find(found.group.id) : found.group;
-  if (group?.members.some((member) => member.userId === caller.session.userId) !== true) {
-    sendProblem(res, 'plan-not-found', NO_PLAN);
-    return;
-  }
-  const spending = spendingFromGroup(group);
-  const validationStartedAt = deps.now();
-  const validation = validatePlan(parsedSchedule, {
-    catalog: deps.catalog,
-    spending,
-    forecast,
-  });
-  recordSave(deps, found.plan, now, validationStartedAt, validation.violations);
-  if (!validation.ok) {
-    sendProblem(
-      res,
-      'plan-invalid',
-      `The schedule breaks ${validation.violations.length} rule(s).`,
-      validation.violations.map((v) => ({
-        parameter: v.path,
-        detail: `${v.rule}: ${v.message}`,
-      })),
-    );
-    return;
-  }
+  if (spending === null) return;
 
   const costResult = computeCost(parsedSchedule, deps.catalog, spending);
   if (!costResult.ok) {
@@ -736,6 +843,18 @@ function readDateField(
   return raw;
 }
 
+/** `undefined` when absent, `null` when wrong (an error is pushed), else the revision. */
+function readRevision(
+  body: Record<string, unknown>,
+  errors: ParameterError[],
+): number | undefined | null {
+  const value = body.revision;
+  if (value === undefined) return undefined;
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 1) return value;
+  errors.push({ parameter: 'revision', detail: 'Use an integer, 1 or more.' });
+  return null;
+}
+
 function readMode(body: Record<string, unknown>, errors: ParameterError[]): PlanMode | null {
   const value = body.mode;
   if (value === undefined || value === 'agent') return 'agent';
@@ -888,6 +1007,8 @@ function planView(plan: PlanRecord) {
     createdBy: plan.createdBy,
     status: plan.status,
     mode: plan.mode,
+    revision: plan.revision,
+    updatedBy: plan.updatedBy,
     prompt: plan.prompt,
     proposedPlaces: plan.proposedPlaces,
     dayFrame: plan.dayFrame,

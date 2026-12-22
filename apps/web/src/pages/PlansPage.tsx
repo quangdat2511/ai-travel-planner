@@ -4,6 +4,7 @@ import { formatVnd, getPlaceDetail, type PlaceDetail } from '../api/places.js';
 import {
   type BudgetMode,
   buildPlanPrompt,
+  conflictPlanOf,
   confirmPlaces,
   createTrip,
   editPlan,
@@ -101,6 +102,8 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
   const [confirmingPlaces, setConfirmingPlaces] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
   const [savingFinal, setSavingFinal] = useState(false);
+  /** Editing together: the user's change and the newer plan that another member saved first. */
+  const [conflict, setConflict] = useState<{ mine: PlanSchedule; current: Plan } | null>(null);
   const pendingFocus = useRef<string | null>(null);
   const loadingPlans = selectedTripId !== '__new__' && selectedTripId !== loadedTripId;
   const busy = submittingRequest || confirmingPlaces || savingDraft || savingFinal;
@@ -331,11 +334,36 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
     setValidationError(null);
     setSavingDraft(true);
     try {
-      const updated = await editPlan(activePlan.id, schedule);
+      const updated = await editPlan(activePlan.id, schedule, activePlan.revision);
       setActivePlan(updated);
       setPlans((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
     } catch (err) {
       setValidationError(err);
+    } finally {
+      setSavingDraft(false);
+    }
+  }
+
+  /** Editing together: sends the change from `base`, and keeps it when another member was first. */
+  async function handleGroupEdit(schedule: PlanSchedule, base: Plan) {
+    if (busy) return;
+    setError(null);
+    setValidationError(null);
+    setSavingDraft(true);
+    try {
+      const updated = await editPlan(base.id, schedule, base.revision);
+      setConflict(null);
+      pendingFocus.current = 'schedule-heading';
+      setActivePlan(updated);
+      setPlans((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    } catch (err) {
+      const current = conflictPlanOf(err);
+      if (current === null) {
+        setValidationError(err);
+      } else {
+        setConflict({ mine: schedule, current });
+        setPlans((prev) => prev.map((p) => (p.id === current.id ? current : p)));
+      }
     } finally {
       setSavingDraft(false);
     }
@@ -667,6 +695,7 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
                     className={`tab-btn ${activePlan?.id === p.id ? 'active' : ''}`}
                     onClick={() => {
                       setActivePlan(p);
+                      setConflict(null);
                       setConfirmationError(null);
                       setValidationError(null);
                     }}
@@ -712,6 +741,19 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
                 }}
                 onSave={(schedule) => {
                   void handleSave(schedule);
+                }}
+                conflict={conflict?.current.id === activePlan.id ? conflict : null}
+                onGroupEdit={(schedule) => {
+                  void handleGroupEdit(schedule, activePlan);
+                }}
+                onKeepTheirs={() => {
+                  if (conflict === null) return;
+                  setActivePlan(conflict.current);
+                  setConflict(null);
+                }}
+                onRetryMine={() => {
+                  if (conflict === null) return;
+                  void handleGroupEdit(conflict.mine, conflict.current);
                 }}
               />
             )}

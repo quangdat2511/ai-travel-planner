@@ -711,6 +711,159 @@ describe('5.4 Manual mode', () => {
   });
 });
 
+describe('5.8 Editing a saved schedule together', () => {
+  const scheduleWith = (memberId: string, placeId: string, itemId: string) => ({
+    days: [
+      {
+        date: TRIP_BODY.startDate,
+        stops: [{ placeId, arrive: '08:00', leave: '09:00', items: [{ memberId, itemId }] }],
+      },
+    ],
+  });
+
+  async function savedPlan() {
+    const made = makeTestApp();
+    const { an, binh, chi, group } = await world(made.app);
+    const trip = expectTrip(await createTrip(made.app, an.token, group.id, TRIP_BODY), 201);
+    const draft = expectPlan(await startPlan(made.app, an.token, trip.id, { mode: 'manual' }), 201);
+    const saved = expectPlan(
+      await savePlan(made.app, an.token, draft.id, {
+        schedule: scheduleWith(an.account.id, 'banh-mi-anh', 'banh-mi-anh-item'),
+      }),
+    );
+    return { ...made, an, binh, chi, saved };
+  }
+
+  it('counts each write in revision, and a replayed Save adds nothing', async () => {
+    const { app } = makeTestApp();
+    const { an, group } = await world(app);
+    const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
+    const proposed = expectPlan(await startPlan(app, an.token, trip.id, {}), 201);
+    expect(proposed).toMatchObject({ revision: 1, updatedBy: an.account.id });
+    const draft = expectPlan(
+      await confirmPlaces(app, an.token, proposed.id, { pinnedPlaceIds: [], removedPlaceIds: [] }),
+    );
+    expect(draft.revision).toBe(2);
+    const schedule = scheduleWith(an.account.id, 'banh-mi-anh', 'banh-mi-anh-item');
+    const edited = expectPlan(await editPlan(app, an.token, draft.id, { schedule, revision: 2 }));
+    expect(edited.revision).toBe(3);
+    const stale = await editPlan(app, an.token, draft.id, { schedule, revision: 2 });
+    expectProblem(stale, 'edit-conflict');
+    expect((stale.body as { currentPlan: unknown }).currentPlan).toEqual(edited);
+    const saved = expectPlan(await savePlan(app, an.token, draft.id));
+    expect(saved).toMatchObject({ status: 'saved', revision: 4 });
+    expect(expectPlan(await savePlan(app, an.token, draft.id))).toEqual(saved);
+  });
+
+  it('lets two members edit the same saved schedule, and warns the second one instead of overwriting', async () => {
+    const { app, an, binh, saved, stdout } = await savedPlan();
+    const anChange = scheduleWith(an.account.id, 'banh-mi-anh', 'banh-mi-anh-item');
+    anChange.days[0]?.stops[0]?.items.push({
+      memberId: binh.account.id,
+      itemId: 'banh-mi-anh-item',
+    });
+    const binhChange = scheduleWith(binh.account.id, 'banh-mi-anh', 'banh-mi-anh-item');
+
+    const first = expectPlan(
+      await editPlan(app, an.token, saved.id, { schedule: anChange, revision: saved.revision }),
+    );
+    expect(first).toMatchObject({
+      status: 'saved',
+      schedule: anChange,
+      revision: saved.revision + 1,
+      updatedBy: an.account.id,
+      savedAt: saved.savedAt,
+    });
+    expect(first.cost?.totalVnd).toBe(80_000);
+
+    const conflict = await editPlan(app, binh.token, saved.id, {
+      schedule: binhChange,
+      revision: saved.revision,
+    });
+    expectProblem(conflict, 'edit-conflict');
+    expect((conflict.body as { currentPlan: unknown }).currentPlan).toEqual(first);
+    expect(expectPlan(await getPlan(app, binh.token, saved.id))).toEqual(first);
+
+    const second = expectPlan(
+      await editPlan(app, binh.token, saved.id, { schedule: binhChange, revision: first.revision }),
+    );
+    expect(second).toMatchObject({
+      schedule: binhChange,
+      revision: first.revision + 1,
+      updatedBy: binh.account.id,
+    });
+    expect(expectPlan(await getPlan(app, an.token, saved.id))).toEqual(second);
+
+    const events = stdout.map((line) => JSON.parse(line) as { event: string; planId: string });
+    const ofPlan = events.filter((line) => line.planId === saved.id).map((line) => line.event);
+    expect(ofPlan.filter((event) => event.startsWith('plan.group_edited'))).toHaveLength(2);
+    expect(ofPlan).toContain('plan.edit_conflict');
+  });
+
+  it('keeps one of two edits of the same revision that arrive at once, and refuses the other', async () => {
+    const { app, an, binh, saved } = await savedPlan();
+    const [a, b] = await Promise.all([
+      editPlan(app, an.token, saved.id, {
+        schedule: scheduleWith(an.account.id, 'ca-phe-den', 'ca-phe-den-item'),
+        revision: saved.revision,
+      }),
+      editPlan(app, binh.token, saved.id, {
+        schedule: scheduleWith(binh.account.id, 'banh-mi-anh', 'banh-mi-anh-item'),
+        revision: saved.revision,
+      }),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    const winner = a.status === 200 ? a : b;
+    const loser = a.status === 200 ? b : a;
+    expectProblem(loser, 'edit-conflict');
+    expect(expectPlan(await getPlan(app, an.token, saved.id))).toEqual(winner.body);
+  });
+
+  it('runs V1-V5 on a group edit and refuses a stale, missing or wrong revision', async () => {
+    const { app, an, binh, chi, saved } = await savedPlan();
+    const overCap = {
+      days: [
+        {
+          date: TRIP_BODY.startDate,
+          stops: [
+            {
+              placeId: 'nha-hang-sang',
+              arrive: '11:00',
+              leave: '12:30',
+              items: [{ memberId: an.account.id, itemId: 'nha-hang-sang-luxury' }],
+            },
+          ],
+        },
+      ],
+    };
+    expectMember(
+      await putCap(app, an.token, saved.groupId, an.account.id, { spendingCapVnd: 50_000 }),
+    );
+    const refused = expectProblem(
+      await editPlan(app, binh.token, saved.id, { schedule: overCap, revision: saved.revision }),
+      'plan-invalid',
+    );
+    expect(refused.errors?.map(({ detail }) => detail.split(':')[0])).toEqual(['V4']);
+    expect(expectPlan(await getPlan(app, an.token, saved.id))).toEqual(saved);
+
+    const schedule = saved.schedule;
+    expectProblem(await editPlan(app, binh.token, saved.id, { schedule }), 'invalid-plan-state');
+    for (const revision of [0, 1.5, '2']) {
+      const wrong = await editPlan(app, binh.token, saved.id, { schedule, revision });
+      expectProblem(wrong, 'validation');
+      expect(errorFields(wrong)).toEqual(['revision']);
+    }
+    expectProblem(
+      await editPlan(app, chi.token, saved.id, { schedule, revision: saved.revision }),
+      'plan-not-found',
+    );
+    expectProblem(
+      await editPlan(app, undefined, saved.id, { schedule, revision: saved.revision }),
+      'unauthenticated',
+    );
+  });
+});
+
 describe('Planning agent tools', () => {
   it('registers exactly the seven tools for reading data, calculating cost, and validating', () => {
     expect(PLAN_TOOL_DEFINITIONS.map(({ name }) => name).sort()).toEqual([

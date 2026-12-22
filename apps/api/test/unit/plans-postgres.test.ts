@@ -1,7 +1,14 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Db, SqlClient } from '../../src/db/db.js';
 import { migrateDown, migrateUp, readMigrations } from '../../src/db/migrate.js';
-import { PostgresPlanRepository, PostgresTripRepository } from '../../src/plans/repository.js';
+import {
+  InMemoryPlanRepository,
+  InMemoryTripRepository,
+  PostgresPlanRepository,
+  PostgresTripRepository,
+  type PlanRepository,
+  type TripRepository,
+} from '../../src/plans/repository.js';
 import { migratedDb, pgliteDb, tableNames } from '../support/pglite.js';
 
 async function addUser(db: SqlClient, id: string): Promise<void> {
@@ -241,11 +248,40 @@ describe('migration 0003_trips_and_plans and Postgres repositories', () => {
     const tempDb = await pgliteDb();
     try {
       const migrations = await readMigrations();
-      await migrateUp(tempDb, migrations);
+      // Up to 0007 only, so that migrateDown below reverts 0007 and not a later migration.
+      await migrateUp(
+        tempDb,
+        migrations.filter(({ version }) => version <= '0007'),
+      );
       expect(await columnNames(tempDb, 'plans')).toContain('mode');
       expect(await migrateDown(tempDb, migrations)).toBe('0007');
       expect(await columnNames(tempDb, 'plans')).not.toContain('mode');
       expect(await tableNames(tempDb)).toContain('plans');
+    } finally {
+      await tempDb.close();
+    }
+  });
+
+  it('writes a plan only from its current revision (Postgres)', async () => {
+    await revisionCases(trips, plans);
+  });
+
+  it('reverts 0008_plan_revision with migrateDown', async () => {
+    const tempDb = await pgliteDb();
+    try {
+      const migrations = await readMigrations();
+      await migrateUp(
+        tempDb,
+        migrations.filter(({ version }) => version <= '0008'),
+      );
+      expect(await columnNames(tempDb, 'plans')).toEqual(
+        expect.arrayContaining(['revision', 'updated_by']),
+      );
+      expect(await migrateDown(tempDb, migrations)).toBe('0008');
+      const columns = await columnNames(tempDb, 'plans');
+      expect(columns).not.toContain('revision');
+      expect(columns).not.toContain('updated_by');
+      expect(columns).toContain('mode');
     } finally {
       await tempDb.close();
     }
@@ -281,3 +317,77 @@ async function columnNames(db: Db, table: string): Promise<string[]> {
 
 // Ensure pgliteDb import is not unused if needed.
 export { pgliteDb };
+
+describe('in-memory plan repository', () => {
+  it('writes a plan only from its current revision (in memory)', async () => {
+    await revisionCases(new InMemoryTripRepository(), new InMemoryPlanRepository());
+  });
+});
+
+/** docs/contract/plans.md, Plan and section 5.8: each write adds 1, a stale write changes nothing. */
+async function revisionCases(trips: TripRepository, plans: PlanRepository): Promise<void> {
+  const t0 = new Date('2026-12-08T07:00:00Z');
+  await trips.create({
+    id: 't-rev',
+    groupId: 'g-weekend',
+    title: 'Saigon Weekend',
+    startDate: '2026-12-12',
+    endDate: '2026-12-13',
+    createdBy: 'u-linh',
+    createdAt: t0,
+  });
+  const created = await plans.create({
+    id: 'p-rev',
+    tripId: 't-rev',
+    groupId: 'g-weekend',
+    createdBy: 'u-linh',
+    mode: 'manual',
+    prompt: null,
+    idempotencyKey: null,
+    requestHash: null,
+    proposedPlaces: [],
+    dayFrame: null,
+    warnings: [],
+    createdAt: t0,
+  });
+  expect(created).toMatchObject({ revision: 1, updatedBy: 'u-linh' });
+
+  const schedule = { days: [{ date: '2026-12-12', stops: [] }] };
+  const at = (minute: number) => new Date(t0.getTime() + minute * 60_000);
+  expect(
+    await plans.editDraft('p-rev', { schedule, cost: null, updatedAt: at(1), expectedRevision: 2 }),
+  ).toBeNull();
+  const edited = await plans.editDraft('p-rev', {
+    schedule,
+    cost: null,
+    updatedAt: at(1),
+    expectedRevision: 1,
+  });
+  expect(edited?.revision).toBe(2);
+  const unchecked = await plans.editDraft('p-rev', { schedule, cost: null, updatedAt: at(2) });
+  expect(unchecked?.revision).toBe(3);
+
+  const cost = { perMember: [], totalVnd: 0, stops: [] };
+  const saved = await plans.save('p-rev', { schedule, cost, savedAt: at(3) });
+  expect(saved).toMatchObject({ status: 'saved', revision: 4 });
+  expect(await plans.editDraft('p-rev', { schedule, cost: null, updatedAt: at(4) })).toBeNull();
+
+  const groupEdit = {
+    schedule: { days: [{ date: '2026-12-13', stops: [] }] },
+    cost,
+    updatedAt: at(5),
+    updatedBy: 'u-an',
+  };
+  expect(await plans.editSaved('p-rev', { ...groupEdit, expectedRevision: 3 })).toBeNull();
+  expect(await plans.findById('p-rev')).toEqual(saved);
+  const byAn = await plans.editSaved('p-rev', { ...groupEdit, expectedRevision: 4 });
+  expect(byAn).toMatchObject({
+    status: 'saved',
+    revision: 5,
+    updatedBy: 'u-an',
+    schedule: groupEdit.schedule,
+    savedAt: saved?.savedAt,
+  });
+  expect(await plans.editSaved('p-rev', { ...groupEdit, expectedRevision: 4 })).toBeNull();
+  expect(await plans.findById('p-rev')).toEqual(byAn);
+}

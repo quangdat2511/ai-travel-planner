@@ -1,4 +1,5 @@
 import { apiRequest } from './client.js';
+import { ApiProblemError } from './problem.js';
 
 export interface Trip {
   id: string;
@@ -69,6 +70,10 @@ export interface Plan {
   createdBy: string;
   status: PlanStatus;
   mode: PlanMode;
+  /** 1 at creation. Each write adds 1. An edit sends the revision that it started from. */
+  revision: number;
+  /** The member whose write made the current revision. */
+  updatedBy: string;
   prompt: string | null;
   proposedPlaces: ProposedPlace[];
   dayFrame: string | null;
@@ -201,11 +206,22 @@ export async function confirmPlaces(
   });
 }
 
-export async function editPlan(planId: string, schedule: PlanSchedule): Promise<Plan> {
+export async function editPlan(
+  planId: string,
+  schedule: PlanSchedule,
+  revision?: number,
+): Promise<Plan> {
   return apiRequest<Plan>(`/v1/plans/${encodeURIComponent(planId)}`, {
     method: 'PUT',
-    body: { schedule },
+    body: revision === undefined ? { schedule } : { schedule, revision },
   });
+}
+
+/** The newest plan in a `409 edit-conflict`, or null for any other error. */
+export function conflictPlanOf(error: unknown): Plan | null {
+  if (!(error instanceof ApiProblemError) || error.kind !== 'editConflict') return null;
+  const current = error.problem.currentPlan;
+  return typeof current === 'object' && current !== null ? (current as Plan) : null;
 }
 
 export async function savePlan(planId: string, schedule?: PlanSchedule): Promise<Plan> {

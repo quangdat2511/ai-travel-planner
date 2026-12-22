@@ -90,6 +90,8 @@ const PLAN_PROPOSED: Plan = {
   createdBy: 'u-an',
   status: 'proposed',
   mode: 'agent',
+  revision: 1,
+  updatedBy: 'u-an',
   prompt: 'Khung giờ: 08:30–21:00',
   proposedPlaces: PROPOSED_PLACES,
   dayFrame: 'Sáng bảo tàng, chiều cà phê',
@@ -307,6 +309,159 @@ describe('Issue #16 PlansPage', () => {
     const save = bodies.find((entry) => entry.url === '/v1/plans/p-m/save');
     expect(save?.body).toEqual({ schedule: editedSchedule });
     expect(bodies.some((entry) => entry.url.endsWith('/confirm-places'))).toBe(false);
+  });
+
+  it('edits a saved schedule together and warns when another member saved first', async () => {
+    const saved: Plan = {
+      ...PLAN_DRAFT,
+      status: 'saved',
+      revision: 5,
+      warnings: [],
+      savedAt: '2026-12-08T10:08:00+07:00',
+    };
+    const binhStop = { placeId: 'pl-3', arrive: '14:00', leave: '15:00', items: [] };
+    const byBinh: Plan = {
+      ...saved,
+      revision: 6,
+      updatedBy: 'u-binh',
+      schedule: { days: [{ date: '2026-12-12', stops: [binhStop] }] },
+      updatedAt: '2026-12-08T10:20:00+07:00',
+    };
+    const puts: unknown[] = [];
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      const method = init?.method ?? 'GET';
+      if (url === '/v1/groups' && method === 'GET') {
+        return Promise.resolve(jsonResponse({ items: [GROUP_SAIGON] }, 200));
+      }
+      if (url === '/v1/groups/g-1/trips' && method === 'GET') {
+        return Promise.resolve(jsonResponse({ items: [TRIP_1] }, 200));
+      }
+      if (url === '/v1/trips/t-1/plans' && method === 'GET') {
+        return Promise.resolve(jsonResponse({ items: [saved] }, 200));
+      }
+      if (url.startsWith('/v1/places/')) {
+        const placeId = decodeURIComponent(url.slice('/v1/places/'.length));
+        return Promise.resolve(jsonResponse(makePlaceDetail(placeId, `Địa điểm ${placeId}`), 200));
+      }
+      if (url === '/v1/plans/p-1' && method === 'PUT') {
+        const body = JSON.parse(typeof init?.body === 'string' ? init.body : 'null') as {
+          schedule: Plan['schedule'];
+          revision: number;
+        };
+        puts.push(body);
+        if (body.revision === 5) {
+          const conflict: ProblemDetails & { currentPlan: Plan } = {
+            type: PROBLEM_TYPES.editConflict,
+            title: 'Edit conflict',
+            status: 409,
+            detail: 'The schedule changed after revision 5.',
+            currentPlan: byBinh,
+          };
+          return Promise.resolve(jsonResponse(conflict, 409));
+        }
+        return Promise.resolve(
+          jsonResponse({ ...byBinh, revision: 7, updatedBy: 'u-an', schedule: body.schedule }, 200),
+        );
+      }
+      return Promise.resolve(jsonResponse({ detail: `Unexpected ${method} ${url}` }, 500));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderPlansPage();
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Sửa lịch trình cùng nhóm' })).toBeInTheDocument();
+    });
+    expect(screen.getByText(/Bản #5, sửa lần cuối bởi An/)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Giờ đến/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sửa lịch trình cùng nhóm' }));
+    fireEvent.change(screen.getByLabelText('Giờ đi Địa điểm pl-3 #2'), {
+      target: { value: '13:00' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi cho nhóm' }));
+
+    const banner = await screen.findByText(/Bình đã sửa lịch trình này trước bạn \(bản #6\)/);
+    expect(banner).toBeInTheDocument();
+    expect(screen.getByText(/Thay đổi của bạn chưa được lưu/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Ngày 1 \(2026-12-12\): Địa điểm pl-3 14:00–15:00/),
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(banner.closest('[role="alert"]')).toHaveFocus();
+    });
+    expect(puts[0]).toMatchObject({ revision: 5 });
+    const mine = (puts[0] as { schedule: Plan['schedule'] }).schedule;
+    expect(mine?.days[0]?.stops[1]?.leave).toBe('13:00');
+    expect(screen.getByRole('button', { name: 'Lưu thay đổi cho nhóm' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu lại thay đổi của tôi lên bản mới' }));
+    await waitFor(() => {
+      expect(screen.queryByText(/đã sửa lịch trình này trước bạn/)).not.toBeInTheDocument();
+    });
+    expect(puts[1]).toEqual({ schedule: mine, revision: 6 });
+    expect(screen.getByText(/Bản #7, sửa lần cuối bởi An/)).toBeInTheDocument();
+  });
+
+  it('shows the other member’s schedule when the user keeps their version after a conflict', async () => {
+    const saved: Plan = { ...PLAN_DRAFT, status: 'saved', revision: 5, warnings: [] };
+    const byBinh: Plan = {
+      ...saved,
+      revision: 6,
+      updatedBy: 'u-binh',
+      schedule: {
+        days: [
+          {
+            date: '2026-12-12',
+            stops: [{ placeId: 'pl-3', arrive: '14:00', leave: '15:00', items: [] }],
+          },
+        ],
+      },
+      updatedAt: '2026-12-08T10:20:00+07:00',
+    };
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      const method = init?.method ?? 'GET';
+      if (url === '/v1/groups')
+        return Promise.resolve(jsonResponse({ items: [GROUP_SAIGON] }, 200));
+      if (url === '/v1/groups/g-1/trips') {
+        return Promise.resolve(jsonResponse({ items: [TRIP_1] }, 200));
+      }
+      if (url === '/v1/trips/t-1/plans')
+        return Promise.resolve(jsonResponse({ items: [saved] }, 200));
+      if (url.startsWith('/v1/places/')) {
+        const placeId = decodeURIComponent(url.slice('/v1/places/'.length));
+        return Promise.resolve(jsonResponse(makePlaceDetail(placeId, `Địa điểm ${placeId}`), 200));
+      }
+      if (url === '/v1/plans/p-1' && method === 'PUT') {
+        return Promise.resolve(
+          jsonResponse(
+            {
+              type: PROBLEM_TYPES.editConflict,
+              title: 'Edit conflict',
+              status: 409,
+              detail: 'The schedule changed after revision 5.',
+              currentPlan: byBinh,
+            },
+            409,
+          ),
+        );
+      }
+      return Promise.resolve(jsonResponse({ detail: `Unexpected ${method} ${url}` }, 500));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderPlansPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Sửa lịch trình cùng nhóm' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi cho nhóm' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem bản mới của nhóm' }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Bản #6, sửa lần cuối bởi Bình/)).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/đã sửa lịch trình này trước bạn/)).not.toBeInTheDocument();
+    expect(screen.getByText(/14:00/)).toBeInTheDocument();
+    expect(screen.queryByText(/#2 · /)).not.toBeInTheDocument();
   });
 
   it('runs the full two-step confirmation flow from request form to Save', async () => {
