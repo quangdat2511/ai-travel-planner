@@ -242,7 +242,8 @@ describe('the dashboard', () => {
 describe('PostgresOpsStore and migration 0006', () => {
   it('stores and reads logs, runs and alerts, and the migration goes down cleanly', async () => {
     const db = await pgliteDb();
-    const migrations = await readMigrations();
+    // Up to 0006 only, so that migrateDown below reverts 0006 and not a later migration.
+    const migrations = (await readMigrations()).filter(({ version }) => version <= '0006');
     await migrateUp(db, migrations);
     const store = new PostgresOpsStore(db);
 

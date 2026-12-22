@@ -24,7 +24,7 @@ import { computeCost } from './cost.js';
 import { forecastWindow, type Forecast } from './forecast.js';
 import type { DailyPlanLimiter } from './rate-limit.js';
 import type { Telemetry } from '../ops/telemetry.js';
-import type { PlanRecord, PlanRepository, Trip, TripRepository } from './repository.js';
+import type { PlanMode, PlanRecord, PlanRepository, Trip, TripRepository } from './repository.js';
 import { MAX_DAYS, parsePlan, type Plan } from './schedule.js';
 import { memberIdsOf, type SpendingLimits } from './spending.js';
 import { dateOfDayNumber, dayNumberOf } from './time.js';
@@ -175,15 +175,17 @@ async function startPlan(deps: PlanRouteDeps, req: Request, res: Response): Prom
   if (body === null) return;
 
   const errors: ParameterError[] = [];
-  unknownFields(body, ['prompt'], errors);
+  unknownFields(body, ['prompt', 'mode'], errors);
   const prompt = readOptionalPrompt(body, errors);
+  const mode = readMode(body, errors);
   const idempotencyKey = readIdempotencyKey(req, errors);
-  if (errors.length > 0 || prompt === undefined) {
+  if (errors.length > 0 || prompt === undefined || mode === null) {
     sendInvalidBody(res, errors);
     return;
   }
 
-  const requestHash = hashValue({ prompt });
+  // An agent request keeps the hash of PA#3, so a replay without `mode` still matches.
+  const requestHash = mode === 'agent' ? hashValue({ prompt }) : hashValue({ prompt, mode });
   if (idempotencyKey !== null) {
     const existing = await deps.plans.findByIdempotencyKey(
       found.trip.id,
@@ -202,6 +204,18 @@ async function startPlan(deps: PlanRouteDeps, req: Request, res: Response): Prom
       res.status(200).json(planView(existing));
       return;
     }
+  }
+
+  if (mode === 'manual') {
+    await startManualPlan(deps, res, {
+      tripId: found.trip.id,
+      groupId: found.group.id,
+      createdBy: caller.session.userId,
+      prompt,
+      idempotencyKey,
+      requestHash,
+    });
+    return;
   }
 
   if (deps.planLimiter !== undefined) {
@@ -254,6 +268,36 @@ async function startPlan(deps: PlanRouteDeps, req: Request, res: Response): Prom
   res.status(201).json(planView(plan));
 }
 
+/** Manual mode (docs/contract/plans.md, section 5.4): no model, no daily limit, an empty draft. */
+async function startManualPlan(
+  deps: PlanRouteDeps,
+  res: Response,
+  input: {
+    tripId: string;
+    groupId: string;
+    createdBy: string;
+    prompt: string | null;
+    idempotencyKey: string | null;
+    requestHash: string;
+  },
+): Promise<void> {
+  const planId = (deps.newId ?? randomUUID)();
+  deps.telemetry?.log('info', 'plan.requested', 'A plan request was opened.', {
+    planId,
+    attrs: { mode: 'manual', tripId: input.tripId, groupId: input.groupId },
+  });
+  const plan = await deps.plans.create({
+    ...input,
+    id: planId,
+    mode: 'manual',
+    proposedPlaces: [],
+    dayFrame: null,
+    warnings: [],
+    createdAt: deps.now(),
+  });
+  res.status(201).json(planView(plan));
+}
+
 async function getPlan(deps: PlanRouteDeps, req: Request, res: Response): Promise<void> {
   const caller = await requireCaller(req, res, deps.sessions, deps.now());
   if (caller === null) return;
@@ -270,6 +314,10 @@ async function confirmPlaces(deps: PlanRouteDeps, req: Request, res: Response): 
 
   if (found.plan.status === 'saved') {
     sendProblem(res, 'invalid-plan-state', 'This plan has already been saved.');
+    return;
+  }
+  if (found.plan.mode === 'manual') {
+    sendProblem(res, 'invalid-plan-state', 'A manual plan has no proposed places to confirm.');
     return;
   }
 
@@ -436,7 +484,7 @@ async function editPlan(deps: PlanRouteDeps, req: Request, res: Response): Promi
   }
   deps.telemetry?.log('info', 'plan.edited', 'The creator edited the draft.', {
     planId: updated.id,
-    attrs: { stops: schedule.days.reduce((n, day) => n + day.stops.length, 0) },
+    attrs: { mode: updated.mode, stops: schedule.days.reduce((n, day) => n + day.stops.length, 0) },
   });
   res.status(200).json(planView(updated));
 }
@@ -459,6 +507,9 @@ async function savePlan(deps: PlanRouteDeps, req: Request, res: Response): Promi
   unknownFields(body, ['schedule'], errors);
   const hasSchedule = 'schedule' in body;
   const parsedSchedule = hasSchedule ? readScheduleField(body, true, errors) : found.plan.schedule;
+  if (!hasSchedule && parsedSchedule === null) {
+    errors.push({ parameter: 'schedule', detail: 'The draft has no schedule yet. Send one.' });
+  }
 
   if (errors.length > 0 || parsedSchedule === null) {
     sendInvalidBody(res, errors);
@@ -525,7 +576,7 @@ async function savePlan(deps: PlanRouteDeps, req: Request, res: Response): Promi
   deps.telemetry?.log('info', 'plan.saved', 'The creator saved the plan for the group.', {
     planId: saved.id,
     attrs: {
-      mode: 'agent',
+      mode: saved.mode,
       openedAt: saved.createdAt.toISOString(),
       savedAt: saved.savedAt?.toISOString() ?? null,
       openToSaveMs: deps.now().getTime() - saved.createdAt.getTime(),
@@ -549,7 +600,7 @@ function recordSave(
     runId: `${plan.id}.save.${(deps.newId ?? randomUUID)().slice(0, 8)}`,
     planId: plan.id,
     phase: 'save',
-    mode: 'agent',
+    mode: plan.mode,
     startedAt: startedAt.toISOString(),
     durationMs: Math.max(0, end.getTime() - startedAt.getTime()),
     model: null,
@@ -683,6 +734,14 @@ function readDateField(
     return null;
   }
   return raw;
+}
+
+function readMode(body: Record<string, unknown>, errors: ParameterError[]): PlanMode | null {
+  const value = body.mode;
+  if (value === undefined || value === 'agent') return 'agent';
+  if (value === 'manual') return 'manual';
+  errors.push({ parameter: 'mode', detail: 'Use "agent" or "manual".' });
+  return null;
 }
 
 function readOptionalPrompt(
@@ -828,6 +887,7 @@ function planView(plan: PlanRecord) {
     groupId: plan.groupId,
     createdBy: plan.createdBy,
     status: plan.status,
+    mode: plan.mode,
     prompt: plan.prompt,
     proposedPlaces: plan.proposedPlaces,
     dayFrame: plan.dayFrame,

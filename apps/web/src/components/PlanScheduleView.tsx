@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Group } from '../api/groups.js';
-import { formatVnd, type PlaceDetail } from '../api/places.js';
-import type { Plan, PlanSchedule } from '../api/plans.js';
+import {
+  formatVnd,
+  getPlaceDetail,
+  type PlaceDetail,
+  type PlaceSummary,
+  searchPlaces,
+} from '../api/places.js';
+import type { Plan, PlanSchedule, PlanStop } from '../api/plans.js';
 import { ApiProblemError } from '../api/problem.js';
 import { ProblemBanner } from './ProblemBanner.js';
 
@@ -9,6 +15,10 @@ export interface PlanScheduleViewProps {
   plan: Plan;
   group: Group;
   placeMap: ReadonlyMap<string, PlaceDetail>;
+  /** The dates of the trip. A draft with no schedule yet (manual mode) starts with these days. */
+  tripDates: readonly string[];
+  /** Called with the details of a place that the user adds, so that its menu can be shown. */
+  onPlaceLoaded: (place: PlaceDetail) => void;
   savingDraft: boolean;
   savingFinal: boolean;
   validationError: unknown;
@@ -45,6 +55,8 @@ export function PlanScheduleView({
   plan,
   group,
   placeMap,
+  tripDates,
+  onPlaceLoaded,
   savingDraft,
   savingFinal,
   validationError,
@@ -52,14 +64,14 @@ export function PlanScheduleView({
   onSave,
 }: PlanScheduleViewProps) {
   const [draftSchedule, setDraftSchedule] = useState<PlanSchedule>(
-    () => plan.schedule ?? { days: [] },
+    () => plan.schedule ?? { days: tripDates.map((date) => ({ date, stops: [] })) },
   );
   const [selectedMemberByStop, setSelectedMemberByStop] = useState<Record<string, string>>({});
   const [selectedItemByStop, setSelectedItemByStop] = useState<Record<string, string>>({});
 
   const isSaved = plan.status === 'saved';
-  const isDirty = plan.schedule !== null && draftSchedule !== plan.schedule;
   const totalStops = draftSchedule.days.reduce((sum, day) => sum + day.stops.length, 0);
+  const isDirty = plan.schedule === null ? totalStops > 0 : draftSchedule !== plan.schedule;
   const hasAnyInvalidTime = draftSchedule.days.some((day) =>
     day.stops.some((stop) => stop.arrive === '' || stop.leave === '' || stop.arrive >= stop.leave),
   );
@@ -94,6 +106,19 @@ export function PlanScheduleView({
               stops: day.stops.map((stop, sIdx) =>
                 sIdx !== stopIndex ? stop : { ...stop, [field]: value },
               ),
+            },
+      ),
+    }));
+  }
+
+  function addStop(dayIndex: number, stop: PlanStop) {
+    setDraftSchedule((prev) => ({
+      days: prev.days.map((day, dIdx) =>
+        dIdx !== dayIndex
+          ? day
+          : {
+              ...day,
+              stops: [...day.stops, stop].sort((a, b) => a.arrive.localeCompare(b.arrive)),
             },
       ),
     }));
@@ -163,6 +188,12 @@ export function PlanScheduleView({
           <h2 id="schedule-heading" tabIndex={-1}>
             Bước 3: {isSaved ? 'Lịch trình đã lưu' : 'Lịch trình dự kiến & Chỉnh sửa'}
           </h2>
+          {plan.mode === 'manual' && (
+            <p className="muted-note">
+              Lịch trình tự lập: bạn tự chọn địa điểm và giờ. Khi Save, hệ thống kiểm tra cùng các
+              quy tắc V1–V5 như lịch trình của agent.
+            </p>
+          )}
           {isSaved ? (
             <p className="muted-note">
               Đã chia sẻ với tất cả thành viên nhóm {plan.savedAt ? `(${plan.savedAt})` : ''}.
@@ -228,7 +259,11 @@ export function PlanScheduleView({
             khi Save.
           </p>
         )}
-        {plan.cost === null ? (
+        {plan.cost === null && plan.schedule === null ? (
+          <p className="muted-note">
+            Chưa có điểm dừng nào. Thêm điểm dừng, rồi bấm Cập nhật bản nháp để tính chi tiêu.
+          </p>
+        ) : plan.cost === null ? (
           <p className="muted-note">
             Chưa thể tính chi tiêu vì có tham chiếu địa điểm hoặc món chưa hợp lệ.
           </p>
@@ -458,12 +493,23 @@ export function PlanScheduleView({
         ))}
       </fieldset>
 
+      {!isSaved && draftSchedule.days.length > 0 && (
+        <AddStopForm
+          days={draftSchedule.days.map((day) => day.date)}
+          disabled={savingDraft || savingFinal}
+          onAdd={(dayIndex, stop, place) => {
+            if (place !== null) onPlaceLoaded(place);
+            addStop(dayIndex, stop);
+          }}
+        />
+      )}
+
       {!isSaved && (
         <div className="confirm-bar">
           <button
             type="button"
             className="btn-secondary"
-            disabled={savingDraft || savingFinal || hasAnyInvalidTime}
+            disabled={savingDraft || savingFinal || hasAnyInvalidTime || totalStops === 0}
             onClick={() => {
               onUpdateDraft(draftSchedule);
             }}
@@ -473,7 +519,7 @@ export function PlanScheduleView({
           <button
             type="button"
             className="btn-primary"
-            disabled={savingDraft || savingFinal || hasAnyInvalidTime}
+            disabled={savingDraft || savingFinal || hasAnyInvalidTime || totalStops === 0}
             onClick={() => {
               onSave(draftSchedule);
             }}
@@ -483,5 +529,151 @@ export function PlanScheduleView({
         </div>
       )}
     </section>
+  );
+}
+
+interface AddStopFormProps {
+  days: readonly string[];
+  disabled: boolean;
+  onAdd: (dayIndex: number, stop: PlanStop, place: PlaceDetail | null) => void;
+}
+
+/** Finds a place by name and adds it as a stop. The server checks the stop at Save (V1–V5). */
+function AddStopForm({ days, disabled, onAdd }: AddStopFormProps) {
+  const [dayIndex, setDayIndex] = useState(0);
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<PlaceSummary[] | null>(null);
+  const [placeId, setPlaceId] = useState('');
+  const [arrive, setArrive] = useState('09:00');
+  const [leave, setLeave] = useState('10:00');
+  const [searching, setSearching] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+
+  async function handleSearch() {
+    setSearching(true);
+    setError(null);
+    try {
+      const page = await searchPlaces({ q: query, limit: 20 });
+      setResults(page.items);
+      setPlaceId(page.items[0]?.id ?? '');
+    } catch (err) {
+      setError(err);
+    } finally {
+      setSearching(false);
+    }
+  }
+
+  async function handleAdd() {
+    if (placeId === '' || arrive === '' || leave === '' || arrive >= leave) return;
+    // Without the details, the stop is still added. Only its menu is missing until a reload.
+    const place = await getPlaceDetail(placeId).catch(() => null);
+    onAdd(dayIndex, { placeId, arrive, leave, items: [] }, place);
+  }
+
+  const timeInvalid = arrive === '' || leave === '' || arrive >= leave;
+
+  return (
+    <fieldset className="add-stop-form plain-fieldset" disabled={disabled || searching}>
+      <legend>Thêm điểm dừng</legend>
+      <div className="form-grid-2">
+        <div className="field">
+          <label htmlFor="add-stop-day">Ngày</label>
+          <select
+            id="add-stop-day"
+            value={dayIndex}
+            onChange={(e) => {
+              setDayIndex(Number(e.target.value));
+            }}
+          >
+            {days.map((date, index) => (
+              <option key={date} value={index}>
+                Ngày {index + 1} · {date}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="add-stop-query">Tìm địa điểm theo tên</label>
+          <div className="add-item-row">
+            <input
+              id="add-stop-query"
+              type="search"
+              value={query}
+              placeholder="Ví dụ: bảo tàng, cà phê"
+              onChange={(e) => {
+                setQuery(e.target.value);
+              }}
+            />
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              onClick={() => {
+                void handleSearch();
+              }}
+            >
+              {searching ? 'Đang tìm...' : 'Tìm'}
+            </button>
+          </div>
+        </div>
+      </div>
+      {error !== null && <ProblemBanner error={error} />}
+      {results !== null && results.length === 0 && (
+        <p className="muted-note" role="status">
+          Không tìm thấy địa điểm nào.
+        </p>
+      )}
+      {results !== null && results.length > 0 && (
+        <div className="form-grid-2">
+          <div className="field">
+            <label htmlFor="add-stop-place">Địa điểm</label>
+            <select
+              id="add-stop-place"
+              value={placeId}
+              onChange={(e) => {
+                setPlaceId(e.target.value);
+              }}
+            >
+              {results.map((place) => (
+                <option key={place.id} value={place.id}>
+                  {place.name} · {place.districtName}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <span className="field-label">Giờ đến và giờ đi</span>
+            <div className="add-item-row">
+              <input
+                type="time"
+                aria-label="Giờ đến của điểm dừng mới"
+                value={arrive}
+                onChange={(e) => {
+                  setArrive(e.target.value);
+                }}
+              />
+              <input
+                type="time"
+                aria-label="Giờ đi của điểm dừng mới"
+                value={leave}
+                onChange={(e) => {
+                  setLeave(e.target.value);
+                }}
+              />
+              <button
+                type="button"
+                className="btn-primary btn-sm"
+                disabled={placeId === '' || timeInvalid}
+                onClick={() => {
+                  void handleAdd();
+                }}
+              >
+                Thêm vào lịch trình
+              </button>
+            </div>
+            {timeInvalid && <p className="muted-note">Giờ đi phải sau giờ đến.</p>}
+          </div>
+        </div>
+      )}
+    </fieldset>
   );
 }

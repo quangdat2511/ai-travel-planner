@@ -1459,3 +1459,44 @@ textarea::placeholder {
   background: currentColor;
   opacity: 0.5;
 }
+
+/* Manual mode (#82): the mode choice in the request form and the add-stop form. */
+.plan-mode-choice {
+  border: 1px solid var(--border, #d0d7de);
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+  margin: 0 0 1rem;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.plan-mode-choice legend {
+  font-weight: 600;
+  padding: 0 0.25rem;
+}
+
+.add-stop-form {
+  border-top: 1px dashed var(--border, #d0d7de);
+  margin-top: 1rem;
+  padding-top: 1rem;
+}
+
+.add-stop-form legend {
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+}
+
+.field-label {
+  display: block;
+  font-weight: 500;
+  margin-bottom: 0.25rem;
+}
+
+.add-stop-form .add-item-row {
+  flex-wrap: nowrap;
+}
+
+.add-stop-form .add-item-row input[type='search'] {
+  flex: 1;
+  min-width: 0;
+}
