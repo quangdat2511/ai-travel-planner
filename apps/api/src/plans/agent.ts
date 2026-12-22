@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { TraceStep } from '../ops/trace.js';
 import type { Weekday } from '../places/catalog.js';
 import type { PlaceRecord } from '../places/place.js';
 import type { PlaceRepository } from '../places/repository.js';
@@ -8,8 +9,10 @@ import { computeCost } from './cost.js';
 import type { Forecast } from './forecast.js';
 import {
   addTokenUsage,
+  calculateCostUsd,
   EMPTY_USAGE,
   ModelClientError,
+  pricingForModel,
   type ModelClient,
   type ModelMessage,
   type ModelToolDefinition,
@@ -63,6 +66,8 @@ export interface TripWindow {
 
 export interface ProposePlacesInput {
   agentUsage?: AgentUsage;
+  /** The plan that the run belongs to, for the log and the trace. Never sent to the model. */
+  planId?: string;
   trip: TripWindow;
   userId?: string;
   prompt: string | null;
@@ -78,6 +83,8 @@ export interface ProposePlacesOutput {
 
 export interface BuildScheduleInput {
   agentUsage?: AgentUsage;
+  /** The plan that the run belongs to, for the log and the trace. Never sent to the model. */
+  planId?: string;
   trip: TripWindow;
   userId?: string;
   prompt: string | null;
@@ -111,6 +118,12 @@ export interface PlanAgentRunLog {
   limitReached: AgentLimitReason | null;
   warnings: readonly string[];
   usage: TokenUsage;
+  planId: string | null;
+  /** Each model call, tool call, repair round and validator run, in order. */
+  steps: readonly TraceStep[];
+  /** `error` when a model call failed and the run gave no result. */
+  outcome: 'ok' | 'error';
+  errorCode: string | null;
 }
 
 export interface ModelPlanAgentOptions {
@@ -118,6 +131,8 @@ export interface ModelPlanAgentOptions {
   toolDeps: Omit<ToolDeps, 'catalog' | 'forecast' | 'now'>;
   now?: () => Date;
   onRunLog?: (log: PlanAgentRunLog) => void;
+  /** A run that a model error ended. `onRunLog` gets only the runs that gave a result. */
+  onRunFailed?: (log: PlanAgentRunLog) => void;
 }
 
 const proposeOutputSchema = z.object({
@@ -140,6 +155,7 @@ interface LoopState {
   usage: TokenUsage;
   deadlineMs: number;
   limitReached: AgentLimitReason | null;
+  steps: TraceStep[];
 }
 
 function stripJsonFence(raw: string): string {
@@ -202,6 +218,7 @@ export class ModelPlanAgent implements PlanAgent {
   private readonly toolDeps: Omit<ToolDeps, 'catalog' | 'forecast' | 'now'>;
   private readonly now: () => Date;
   private readonly onRunLog: ((log: PlanAgentRunLog) => void) | undefined;
+  private readonly onRunFailed: ((log: PlanAgentRunLog) => void) | undefined;
   private readonly fallback: FakePlanAgent;
 
   constructor(options: ModelPlanAgentOptions) {
@@ -209,28 +226,58 @@ export class ModelPlanAgent implements PlanAgent {
     this.toolDeps = options.toolDeps;
     this.now = options.now ?? (() => new Date());
     this.onRunLog = options.onRunLog;
+    this.onRunFailed = options.onRunFailed;
     this.fallback = new FakePlanAgent(options.toolDeps.places);
   }
 
   proposePlaces(input: ProposePlacesInput): Promise<ProposePlacesOutput> {
-    return this.runPhase(input.agentUsage ?? newAgentUsage(), (startedAt, agentUsage) =>
-      this.runProposal(input, startedAt, agentUsage),
+    return this.runPhase(
+      'propose_places',
+      input.planId,
+      input.agentUsage ?? newAgentUsage(),
+      (startedAt, agentUsage, steps) => this.runProposal(input, startedAt, agentUsage, steps),
     );
   }
 
   buildSchedule(input: BuildScheduleInput): Promise<BuildScheduleOutput> {
-    return this.runPhase(input.agentUsage ?? newAgentUsage(), (startedAt, agentUsage) =>
-      this.runSchedule(input, startedAt, agentUsage),
+    return this.runPhase(
+      'build_schedule',
+      input.planId,
+      input.agentUsage ?? newAgentUsage(),
+      (startedAt, agentUsage, steps) => this.runSchedule(input, startedAt, agentUsage, steps),
     );
   }
 
   private async runPhase<T>(
+    phase: PlanAgentRunLog['phase'],
+    planId: string | undefined,
     agentUsage: AgentUsage,
-    run: (startedAt: Date, agentUsage: AgentUsage) => Promise<T>,
+    run: (startedAt: Date, agentUsage: AgentUsage, steps: TraceStep[]) => Promise<T>,
   ): Promise<T> {
     const startedAt = this.now();
+    const steps: TraceStep[] = [];
     try {
-      return await run(startedAt, agentUsage);
+      return await run(startedAt, agentUsage, steps);
+    } catch (error) {
+      // A failed run gives the user no plan, so the SLO counts it. The log keeps the code only.
+      this.onRunFailed?.({
+        phase,
+        startedAt: startedAt.toISOString(),
+        durationMs: Math.max(0, this.now().getTime() - startedAt.getTime()),
+        model: this.modelClient.model,
+        prompts: [],
+        toolCalls: [],
+        repairRounds: 0,
+        blockedViolations: [],
+        limitReached: null,
+        warnings: [],
+        usage: { ...EMPTY_USAGE },
+        planId: planId ?? null,
+        steps,
+        outcome: 'error',
+        errorCode: error instanceof ModelClientError ? error.code : 'internal',
+      });
+      throw error;
     } finally {
       agentUsage.elapsedMs += Math.max(0, this.now().getTime() - startedAt.getTime());
     }
@@ -240,6 +287,7 @@ export class ModelPlanAgent implements PlanAgent {
     input: ProposePlacesInput,
     startedAt: Date,
     agentUsage: AgentUsage,
+    steps: TraceStep[],
   ): Promise<ProposePlacesOutput> {
     const state: LoopState = {
       messages: [
@@ -270,6 +318,7 @@ export class ModelPlanAgent implements PlanAgent {
       usage: { ...EMPTY_USAGE },
       deadlineMs: startedAt.getTime() + MAX_DURATION_MS - agentUsage.elapsedMs,
       limitReached: null,
+      steps,
     };
 
     const initialPrompts = [...state.messages];
@@ -296,6 +345,7 @@ export class ModelPlanAgent implements PlanAgent {
       if (attempt > 0 && this.now().getTime() < state.deadlineMs) {
         repairRounds += 1;
         agentUsage.repairRounds += 1;
+        this.recordRepair(state, repairRounds, blockedViolations.at(-1));
       }
 
       const turn = await this.runTurnWithTools(state, STEP1_TOOLS, toolContext, fullDeps);
@@ -383,6 +433,10 @@ export class ModelPlanAgent implements PlanAgent {
       limitReached: state.limitReached,
       warnings: finalOutput.warnings,
       usage: state.usage,
+      planId: input.planId ?? null,
+      steps: state.steps,
+      outcome: 'ok',
+      errorCode: null,
     });
 
     return finalOutput;
@@ -392,6 +446,7 @@ export class ModelPlanAgent implements PlanAgent {
     input: BuildScheduleInput,
     startedAt: Date,
     agentUsage: AgentUsage,
+    steps: TraceStep[],
   ): Promise<BuildScheduleOutput> {
     const state: LoopState = {
       messages: [
@@ -438,6 +493,7 @@ export class ModelPlanAgent implements PlanAgent {
       usage: { ...EMPTY_USAGE },
       deadlineMs: startedAt.getTime() + MAX_DURATION_MS - agentUsage.elapsedMs,
       limitReached: null,
+      steps,
     };
 
     const initialPrompts = [...state.messages];
@@ -466,6 +522,7 @@ export class ModelPlanAgent implements PlanAgent {
       if (attempt > 0 && this.now().getTime() < state.deadlineMs) {
         repairRounds += 1;
         agentUsage.repairRounds += 1;
+        this.recordRepair(state, repairRounds, blockedViolations.at(-1));
       }
 
       const turn = await this.runTurnWithTools(state, PLAN_TOOL_DEFINITIONS, toolContext, fullDeps);
@@ -493,11 +550,7 @@ export class ModelPlanAgent implements PlanAgent {
                 input.pinnedPlaceIds,
                 input.removedPlaceIds,
               );
-              const validation = validatePlan(extracted.plan, {
-                catalog: input.catalog,
-                spending: input.spending,
-                forecast: input.forecast,
-              });
+              const validation = this.validateWithStep(state, extracted.plan, input);
               computeCost(extracted.plan, input.catalog, input.spending);
               const satisfiesPinRemove = pinRemoveErrors.length === 0;
               const isBetter =
@@ -539,11 +592,7 @@ export class ModelPlanAgent implements PlanAgent {
         input.pinnedPlaceIds,
         input.removedPlaceIds,
       );
-      const validation = validatePlan(plan, {
-        catalog: input.catalog,
-        spending: input.spending,
-        forecast: input.forecast,
-      });
+      const validation = this.validateWithStep(state, plan, input);
       // Compute cost in code to ensure it is always derived from dataset menu, never model output.
       computeCost(plan, input.catalog, input.spending);
 
@@ -607,6 +656,10 @@ export class ModelPlanAgent implements PlanAgent {
       limitReached: state.limitReached,
       warnings,
       usage: state.usage,
+      planId: input.planId ?? null,
+      steps: state.steps,
+      outcome: 'ok',
+      errorCode: null,
     });
 
     return {
@@ -658,6 +711,17 @@ export class ModelPlanAgent implements PlanAgent {
 
         state.agentUsage.toolCalls += 1;
         const result = await executePlanTool(call.name, call.arguments, toolContext, toolDeps);
+        const entry = state.toolLog.at(-1);
+        if (entry !== undefined) {
+          state.steps.push({
+            kind: 'tool',
+            name: entry.tool,
+            startedAt: entry.startedAt,
+            durationMs: entry.durationMs,
+            ok: entry.ok,
+            detail: { summary: entry.summary.slice(0, 200) },
+          });
+        }
         state.messages.push({
           role: 'tool',
           toolCallId: call.id,
@@ -676,10 +740,40 @@ export class ModelPlanAgent implements PlanAgent {
     const timeoutMs = state.deadlineMs - this.now().getTime();
     if (timeoutMs <= 0) throw new ModelClientError('timeout', limitWarning('timeout'));
 
-    const response = await this.modelClient.generate({
-      messages,
-      ...(tools === undefined ? {} : { tools }),
-      timeoutMs,
+    const callStartedAt = this.now();
+    let response;
+    try {
+      response = await this.modelClient.generate({
+        messages,
+        ...(tools === undefined ? {} : { tools }),
+        timeoutMs,
+      });
+    } catch (error) {
+      state.steps.push({
+        kind: 'model',
+        name: this.modelClient.model,
+        startedAt: callStartedAt.toISOString(),
+        durationMs: Math.max(0, this.now().getTime() - callStartedAt.getTime()),
+        ok: false,
+        detail: { errorCode: error instanceof ModelClientError ? error.code : 'internal' },
+      });
+      throw error;
+    }
+    const pricing = pricingForModel(response.model) ?? pricingForModel(this.modelClient.model);
+    const costUsd =
+      response.costUsd ?? (pricing === undefined ? 0 : calculateCostUsd(response.usage, pricing));
+    state.steps.push({
+      kind: 'model',
+      name: response.model,
+      startedAt: callStartedAt.toISOString(),
+      durationMs: Math.max(0, this.now().getTime() - callStartedAt.getTime()),
+      ok: true,
+      detail: {
+        inputTokens: response.usage.inputTokens,
+        outputTokens: response.usage.outputTokens,
+        costUsd,
+        costSource: response.costUsd === undefined ? 'price-table' : 'provider',
+      },
     });
     state.usage = addTokenUsage(state.usage, response.usage);
     if (this.now().getTime() >= state.deadlineMs) {
@@ -729,6 +823,38 @@ export class ModelPlanAgent implements PlanAgent {
         warnings: [],
       },
     };
+  }
+
+  private recordRepair(state: LoopState, round: number, reason: string | undefined): void {
+    state.steps.push({
+      kind: 'repair',
+      name: `repair ${String(round)}`,
+      startedAt: this.now().toISOString(),
+      durationMs: 0,
+      ok: true,
+      detail: { round, ...(reason === undefined ? {} : { summary: reason.slice(0, 200) }) },
+    });
+  }
+
+  private validateWithStep(state: LoopState, plan: Plan, input: BuildScheduleInput) {
+    const started = this.now();
+    const validation = validatePlan(plan, {
+      catalog: input.catalog,
+      spending: input.spending,
+      forecast: input.forecast,
+    });
+    state.steps.push({
+      kind: 'validator',
+      name: 'validate_plan',
+      startedAt: started.toISOString(),
+      durationMs: Math.max(0, this.now().getTime() - started.getTime()),
+      ok: validation.violations.length === 0,
+      detail: {
+        violations: validation.violations.length,
+        rules: [...new Set(validation.violations.map((v) => v.rule))],
+      },
+    });
+    return validation;
   }
 
   private emitRunLog(log: PlanAgentRunLog): void {

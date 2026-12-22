@@ -48,6 +48,8 @@ export interface ModelGenerateResponse {
   finishReason: ModelFinishReason;
   usage: TokenUsage;
   model: string;
+  /** The cost in US dollars that the provider reported for the call, when it reported one. */
+  costUsd?: number;
 }
 
 export interface ModelClient {
@@ -221,6 +223,8 @@ const openAiResponseSchema = z.object({
       prompt_tokens: z.number().int().nonnegative().default(0),
       completion_tokens: z.number().int().nonnegative().default(0),
       total_tokens: z.number().int().nonnegative().optional(),
+      // OpenRouter reports the cost of the call in US dollars.
+      cost: z.number().nonnegative().optional(),
     })
     .optional(),
 });
@@ -349,6 +353,7 @@ export class OpenCodeModelClient implements ModelClient {
         finishReason: normalizeFinishReason(choice.finish_reason),
         usage: { inputTokens, outputTokens, totalTokens },
         model: parsed.data.model ?? this.model,
+        ...(parsed.data.usage?.cost === undefined ? {} : { costUsd: parsed.data.usage.cost }),
       };
     } catch (error) {
       if (error instanceof ModelClientError) throw error;
@@ -628,6 +633,8 @@ export interface FakeModelResponseInput {
   usage?: Partial<TokenUsage>;
   model?: string;
   delayMs?: number;
+  /** The cost that the provider reports for the call, as OpenRouter does. */
+  costUsd?: number;
 }
 
 export type FakeModelStep =
@@ -690,6 +697,7 @@ export class FakeModelClient implements ModelClient {
         finishReason: resolved.finishReason ?? (toolCalls.length > 0 ? 'tool_calls' : 'stop'),
         usage,
         model: resolved.model ?? this.model,
+        ...(resolved.costUsd === undefined ? {} : { costUsd: resolved.costUsd }),
       };
     } finally {
       combined.cleanup();

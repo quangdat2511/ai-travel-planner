@@ -8,6 +8,8 @@ import { InMemorySessionStore } from '../../src/auth/sessions.js';
 import type { MenuItem } from '../../src/data/dataset.js';
 import { InMemoryGroupRepository } from '../../src/groups/repository.js';
 import { InMemoryPlaceRepository, type PlaceRepository } from '../../src/places/repository.js';
+import { InMemoryOpsStore } from '../../src/ops/store.js';
+import { Telemetry } from '../../src/ops/telemetry.js';
 import { FakePlanAgent, type PlanAgent } from '../../src/plans/agent.js';
 import type { PlanCatalog } from '../../src/plans/catalog.js';
 import type { Forecast } from '../../src/plans/forecast.js';
@@ -27,6 +29,9 @@ export interface TestApp {
   userPlaces: InMemoryUserPlaceRepository;
   accounts: InMemoryAccountRepository;
   logged: unknown[];
+  telemetry: Telemetry;
+  /** The JSON lines that the telemetry wrote, as the server writes them to stdout. */
+  stdout: string[];
 }
 
 export interface TestAppOptions {
@@ -35,7 +40,11 @@ export interface TestAppOptions {
   menuOf?: (placeId: string) => readonly MenuItem[];
   forecast?: Forecast | null;
   loadPlanForecast?: (now: Date) => Promise<Forecast>;
-  planAgentFactory?: (defaultAgent: PlanAgent) => PlanAgent;
+  planAgentFactory?: (
+    defaultAgent: PlanAgent,
+    context: { now: () => Date; telemetry: Telemetry },
+  ) => PlanAgent;
+  modelSpendCapUsd?: number;
   dailyPlanLimit?: number;
   passwordResetMailer?: PasswordResetMailer;
   /** The commit hash that the host gives the deploy (docs/contract/version.md). */
@@ -72,10 +81,19 @@ export function makeTestApp(options: TestAppOptions = {}): TestApp {
     },
   };
 
+  const stdout: string[] = [];
+  const telemetry = new Telemetry({
+    store: new InMemoryOpsStore(),
+    now: clock.now,
+    write: (line) => stdout.push(line),
+  });
+
   const placeRepo = options.placeRepository ?? places;
   const defaultAgent = new FakePlanAgent(placeRepo);
   const planAgent =
-    options.planAgentFactory === undefined ? defaultAgent : options.planAgentFactory(defaultAgent);
+    options.planAgentFactory === undefined
+      ? defaultAgent
+      : options.planAgentFactory(defaultAgent, { now: clock.now, telemetry });
 
   const app = createApp({
     places: placeRepo,
@@ -97,10 +115,14 @@ export function makeTestApp(options: TestAppOptions = {}): TestApp {
       ? {}
       : { loadPlanForecast: options.loadPlanForecast }),
     ...(options.commit === undefined ? {} : { commit: options.commit }),
+    ...(options.modelSpendCapUsd === undefined
+      ? {}
+      : { modelSpendCapUsd: options.modelSpendCapUsd }),
+    telemetry,
     now: clock.now,
     logger,
   });
-  return { app, clock, places, userPlaces, accounts, logged };
+  return { app, clock, places, userPlaces, accounts, logged, telemetry, stdout };
 }
 
 function fixtureCatalog(): PlanCatalog {

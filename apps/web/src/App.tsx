@@ -5,6 +5,7 @@ import { AuthAndProfilePage } from './pages/AuthAndProfilePage.js';
 import { GroupsPage } from './pages/GroupsPage.js';
 import { HomePage } from './pages/HomePage.js';
 import { JoinInvitePage } from './pages/JoinInvitePage.js';
+import { OpsPage } from './pages/OpsPage.js';
 import { ForgotPasswordPage, ResetPasswordPage } from './pages/PasswordRecoveryPage.js';
 import { PlaceDetailPage } from './pages/PlaceDetailPage.js';
 import { PlansPage } from './pages/PlansPage.js';
@@ -122,6 +123,8 @@ export function App() {
         />
       );
     }
+
+    if (pathname === '/ops') return <OpsPage />;
 
     if (pathname === '/account') {
       return (

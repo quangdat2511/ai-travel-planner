@@ -67,6 +67,17 @@ export function Layout({ children, currentPath = '/', onNavigate }: LayoutProps)
             >
               Lập kế hoạch
             </a>
+            {session?.role === 'admin' && (
+              <a
+                href="/ops"
+                aria-current={currentPath.startsWith('/ops') ? 'page' : undefined}
+                onClick={(event) => {
+                  handleNavClick(event, '/ops');
+                }}
+              >
+                Vận hành
+              </a>
+            )}
           </nav>
           <div className="auth-status">
             <a
