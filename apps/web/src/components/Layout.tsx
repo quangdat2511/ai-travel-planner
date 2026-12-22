@@ -50,6 +50,15 @@ export function Layout({ children, currentPath = '/', onNavigate }: LayoutProps)
               Tìm địa điểm
             </a>
             <a
+              href="/my-places"
+              aria-current={currentPath.startsWith('/my-places') ? 'page' : undefined}
+              onClick={(event) => {
+                handleNavClick(event, '/my-places');
+              }}
+            >
+              Địa điểm của bạn
+            </a>
+            <a
               href="/groups"
               aria-current={currentPath.startsWith('/groups') ? 'page' : undefined}
               onClick={(event) => {

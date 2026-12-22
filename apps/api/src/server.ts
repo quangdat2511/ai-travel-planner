@@ -20,6 +20,7 @@ import { InMemoryOpsStore, PostgresOpsStore } from './ops/store.js';
 import { Telemetry } from './ops/telemetry.js';
 import { PostgresReportRepository } from './reports/repository.js';
 import { InMemoryPlaceRepository } from './places/repository.js';
+import { InMemoryPlaceReviewRepository, PostgresPlaceReviewRepository } from './places/reviews.js';
 import { catalogOf } from './plans/catalog.js';
 import { createForecastLoader } from './plans/forecast.js';
 import { createModelClient } from './plans/model-client.js';
@@ -107,6 +108,7 @@ const app = createApp({
         groups: new InMemoryGroupRepository(),
         trips: new InMemoryTripRepository(),
         plans: new InMemoryPlanRepository(),
+        reviews: new InMemoryPlaceReviewRepository(memoryAccounts),
         userPlaces: new InMemoryUserPlaceRepository(),
         sessions: new InMemorySessionStore((id) => memoryAccounts.passwordVersion(id)),
         accounts: memoryAccounts,
@@ -117,6 +119,7 @@ const app = createApp({
         plans: new PostgresPlanRepository(db),
         reports: new PostgresReportRepository(db),
         companions: new PostgresCompanionRepository(db),
+        reviews: new PostgresPlaceReviewRepository(db),
         userPlaces: new PostgresUserPlaceRepository(db),
         sessions: new PostgresSessionStore(db),
         accounts: new PostgresAccountRepository(db),

@@ -20,6 +20,7 @@ export const PROBLEM_TYPES = {
   invalidPlanState: `${PROBLEM_TYPE_BASE}invalid-plan-state`,
   planInvalid: `${PROBLEM_TYPE_BASE}plan-invalid`,
   editConflict: `${PROBLEM_TYPE_BASE}edit-conflict`,
+  checkInRequired: `${PROBLEM_TYPE_BASE}check-in-required`,
 } as const;
 
 export type KnownProblemKind = keyof typeof PROBLEM_TYPES;
@@ -196,6 +197,10 @@ const PROBLEM_MESSAGES: Readonly<Record<KnownProblemKind, { title: string; detai
   editConflict: {
     title: 'Lịch trình vừa được người khác sửa',
     detail: 'Một thành viên khác đã lưu thay đổi trước bạn. Thay đổi của bạn chưa được lưu.',
+  },
+  checkInRequired: {
+    title: 'Cần check-in trước khi đánh giá',
+    detail: 'Bạn phải check-in tại địa điểm này trước khi gửi đánh giá.',
   },
 };
 

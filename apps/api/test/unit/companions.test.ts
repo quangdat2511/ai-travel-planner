@@ -16,7 +16,7 @@ import { migratedDb, pgliteDb } from '../support/pglite.js';
 const NOW = new Date('2026-12-22T14:00:00+07:00');
 
 describe('PostgresCompanionRepository', () => {
-  it('supports opt-in, mutual blocks, and reports with migration 0010', async () => {
+  it('supports opt-in, mutual blocks, and reports with migration 0011', async () => {
     const db = await migratedDb();
     try {
       const accounts = new PostgresAccountRepository(db);
@@ -99,12 +99,12 @@ describe('PostgresCompanionRepository', () => {
     }
   }, 15_000);
 
-  it('reverts 0010_companions cleanly with migrateDown', async () => {
+  it('reverts 0011_companions cleanly with migrateDown', async () => {
     const db = await pgliteDb();
     try {
       const migrations = await readMigrations();
       await migrateUp(db, migrations);
-      expect(await migrateDown(db, migrations)).toBe('0010');
+      expect(await migrateDown(db, migrations)).toBe('0011');
       const [row] = await db.query<{ name: string | null }>(
         "SELECT to_regclass('companion_profiles')::text AS name",
       );

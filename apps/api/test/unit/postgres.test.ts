@@ -7,6 +7,7 @@ import { hashToken, PostgresSessionStore, type Role } from '../../src/auth/sessi
 import type { Db, SqlClient } from '../../src/db/db.js';
 import { assertMigrated, migrateDown, migrateUp, readMigrations } from '../../src/db/migrate.js';
 import { PostgresGroupRepository } from '../../src/groups/repository.js';
+import { PostgresPlaceReviewRepository } from '../../src/places/reviews.js';
 import { PostgresUserPlaceRepository } from '../../src/users/user-places.js';
 import { migratedDb, pgliteDb, tableNames } from '../support/pglite.js';
 
@@ -76,7 +77,7 @@ beforeEach(async () => {
 });
 
 describe('migration 0001_initial', () => {
-  it('creates, with 0002, 0003, 0006, 0009 and 0010, the tables of accounts, sessions, groups, invites, places, trips, plans, ops, reports and companions', async () => {
+  it('creates, with 0002, 0003, 0006, 0009, 0010 and 0011, the tables of accounts, sessions, groups, invites, places, reviews, trips, plans, ops, reports and companions', async () => {
     expect(await tableNames(db)).toEqual([
       'companion_blocks',
       'companion_profiles',
@@ -87,6 +88,7 @@ describe('migration 0001_initial', () => {
       'ops_alerts',
       'ops_logs',
       'ops_runs',
+      'place_reviews',
       'plan_reports',
       'plans',
       'schema_migrations',
@@ -256,6 +258,111 @@ describe('PostgresUserPlaceRepository', () => {
     expect(await places.wantToGoPlaceIds('u-2')).toEqual(new Set());
     expect(await places.visitedPlaceIds('u-none')).toEqual(new Set());
   });
+
+  it('adds and removes want-to-go, checks in idempotently, and lists newest first', async () => {
+    await addUser(db, 'u-1');
+    const places = new PostgresUserPlaceRepository(db);
+    const t1 = new Date('2026-12-22T07:00:00Z');
+    const t2 = new Date('2026-12-22T08:00:00Z');
+    const t3 = new Date('2026-12-22T09:00:00Z');
+
+    const added1 = await places.addWantToGoPlace('u-1', 'p001', t1);
+    expect(added1).toEqual({ placeId: 'p001', createdAt: t1 });
+    // Idempotent add preserves the original timestamp.
+    expect(await places.addWantToGoPlace('u-1', 'p001', t3)).toEqual({
+      placeId: 'p001',
+      createdAt: t1,
+    });
+    await places.addWantToGoPlace('u-1', 'p002', t2);
+    expect(await places.listPlaces('u-1', 'want_to_go')).toEqual([
+      { placeId: 'p002', createdAt: t2 },
+      { placeId: 'p001', createdAt: t1 },
+    ]);
+
+    expect(await places.removeWantToGoPlace('u-1', 'p001')).toBe(true);
+    expect(await places.removeWantToGoPlace('u-1', 'p001')).toBe(false);
+    expect(await places.listPlaces('u-1', 'want_to_go')).toEqual([
+      { placeId: 'p002', createdAt: t2 },
+    ]);
+
+    expect(await places.hasVisited('u-1', 'p001')).toBe(false);
+    const visited = await places.checkInPlace('u-1', 'p001', t2);
+    expect(visited).toEqual({ placeId: 'p001', createdAt: t2 });
+    expect(await places.checkInPlace('u-1', 'p001', t3)).toEqual({
+      placeId: 'p001',
+      createdAt: t2,
+    });
+    expect(await places.hasVisited('u-1', 'p001')).toBe(true);
+  });
+});
+
+describe('PostgresPlaceReviewRepository', () => {
+  it('stores and updates 1-5 star reviews per user and place, and reverts 0010 cleanly', async () => {
+    await addUser(db, 'u-1');
+    await addUser(db, 'u-2');
+    const reviews = new PostgresPlaceReviewRepository(db);
+    const t1 = new Date('2026-12-22T07:00:00Z');
+    const t2 = new Date('2026-12-22T08:00:00Z');
+
+    const first = await reviews.upsert({
+      id: 'rev-1',
+      placeId: 'p001',
+      userId: 'u-1',
+      rating: 4,
+      comment: 'Nice place',
+      now: t1,
+    });
+    expect(first.created).toBe(true);
+    expect(first.review).toEqual({
+      id: 'rev-1',
+      placeId: 'p001',
+      authorId: 'u-1',
+      authorDisplayName: 'User u-1',
+      rating: 4,
+      comment: 'Nice place',
+      createdAt: t1,
+      updatedAt: t1,
+    });
+
+    const updated = await reviews.upsert({
+      id: 'rev-ignored',
+      placeId: 'p001',
+      userId: 'u-1',
+      rating: 5,
+      comment: null,
+      now: t2,
+    });
+    expect(updated.created).toBe(false);
+    expect(updated.review.id).toBe('rev-1');
+    expect(updated.review.rating).toBe(5);
+    expect(updated.review.comment).toBeNull();
+    expect(updated.review.createdAt).toEqual(t1);
+    expect(updated.review.updatedAt).toEqual(t2);
+
+    await reviews.upsert({
+      id: 'rev-2',
+      placeId: 'p001',
+      userId: 'u-2',
+      rating: 3,
+      comment: 'Okay',
+      now: t1,
+    });
+    const list = await reviews.listByPlace('p001');
+    expect(list.map((r) => r.id)).toEqual(['rev-1', 'rev-2']);
+
+    // Verify 0010 down migration works cleanly on a scratch DB.
+    const scratch = await pgliteDb();
+    try {
+      const migrations = (await readMigrations()).filter(({ version }) => version <= '0010');
+      await migrateUp(scratch, migrations);
+      await migrateDown(scratch, migrations);
+      expect(await tableNames(scratch)).not.toContain('place_reviews');
+      await migrateUp(scratch, migrations);
+      expect(await tableNames(scratch)).toContain('place_reviews');
+    } finally {
+      await scratch.close();
+    }
+  }, 15_000);
 });
 
 describe('a restart', () => {

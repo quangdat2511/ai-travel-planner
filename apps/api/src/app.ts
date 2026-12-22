@@ -21,6 +21,7 @@ import { InMemoryOpsStore } from './ops/store.js';
 import { Telemetry } from './ops/telemetry.js';
 import { InMemoryReportRepository, type ReportRepository } from './reports/repository.js';
 import type { PlaceRepository } from './places/repository.js';
+import { InMemoryPlaceReviewRepository, type PlaceReviewRepository } from './places/reviews.js';
 import { placesRouter } from './places/routes.js';
 import {
   FakePlanAgent,
@@ -40,6 +41,7 @@ import {
 } from './plans/repository.js';
 import { groupTripsRouter, plansRouter, tripsRouter } from './plans/routes.js';
 import type { UserPlaceRepository } from './users/user-places.js';
+import { userPlacesRouter } from './users/user-places-routes.js';
 
 export interface Logger {
   error(message: string, error: unknown): void;
@@ -78,6 +80,8 @@ export interface AppDeps {
   reports?: ReportRepository;
   /** Travel companions (docs/contract/companions.md). */
   companions?: CompanionRepository;
+  /** Place reviews (docs/contract/user-places.md). */
+  reviews?: PlaceReviewRepository;
   now?: () => Date;
   logger?: Logger;
 }
@@ -87,6 +91,7 @@ export function createApp(deps: AppDeps): Express {
   const telemetry = deps.telemetry ?? new Telemetry({ store: new InMemoryOpsStore(), now });
   const reports = deps.reports ?? new InMemoryReportRepository();
   const companions = deps.companions ?? new InMemoryCompanionRepository(deps.accounts);
+  const reviews = deps.reviews ?? new InMemoryPlaceReviewRepository(deps.accounts);
   const logger = deps.logger ?? telemetry;
   const app = express();
   app.disable('x-powered-by');
@@ -121,6 +126,15 @@ export function createApp(deps: AppDeps): Express {
   });
   v1.use('/auth', authRouter(auth));
   v1.use('/me', meRouter(auth));
+  v1.use(
+    '/me',
+    userPlacesRouter({
+      places: deps.places,
+      userPlaces: deps.userPlaces,
+      sessions: deps.sessions,
+      now,
+    }),
+  );
   const groups = {
     groups: deps.groups,
     accounts: deps.accounts,
@@ -199,6 +213,7 @@ export function createApp(deps: AppDeps): Express {
       ...(deps.menuOf === undefined ? {} : { menuOf: deps.menuOf }),
       groups: deps.groups,
       userPlaces: deps.userPlaces,
+      reviews,
       sessions: deps.sessions,
       cursorSecret: deps.cursorSecret,
       now,

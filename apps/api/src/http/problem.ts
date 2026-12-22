@@ -24,6 +24,7 @@ export const PROBLEMS = {
   'invalid-plan-state': { status: 409, title: 'Invalid plan state' },
   'edit-conflict': { status: 409, title: 'Edit conflict' },
   'plan-invalid': { status: 422, title: 'Plan breaks a rule' },
+  'check-in-required': { status: 403, title: 'Check-in required' },
   'rate-limited': { status: 429, title: 'Too many requests' },
   'model-unavailable': { status: 503, title: 'Model unavailable' },
 } as const;

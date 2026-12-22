@@ -1540,3 +1540,159 @@ textarea::placeholder {
   margin: 0;
   font-size: 0.8rem;
 }
+
+/* User places, visited map, and 1-5 star reviews (Issue #85) */
+.badge-want {
+  background: #fff6db;
+  color: #7c5800;
+}
+.badge-visited {
+  background: var(--mint);
+  color: var(--green-hover);
+}
+.place-user-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin-block: 0.75rem 0.5rem;
+}
+.my-places-stack {
+  display: grid;
+  gap: 1.25rem;
+}
+.section-heading-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: start;
+  gap: 0.75rem;
+  margin-bottom: 0.85rem;
+}
+.empty-box {
+  display: grid;
+  justify-items: start;
+  gap: 0.75rem;
+  padding: 1rem;
+  border: 1px dashed var(--line);
+  border-radius: 0.75rem;
+}
+.visited-map-layout {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: 1rem;
+  align-items: start;
+}
+.visited-map-canvas {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border: 1px solid var(--line);
+  border-radius: 0.8rem;
+  overflow: hidden;
+  background: #eef6f0;
+}
+.visited-map-grid {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.map-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.15rem 0.45rem 0.15rem 0.2rem;
+  border: 1px solid var(--green);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.78rem;
+  font-weight: 650;
+  box-shadow: 0 2px 8px #183a2722;
+  cursor: pointer;
+  z-index: 1;
+}
+.map-pin.is-selected {
+  background: var(--green);
+  color: #fff;
+  z-index: 2;
+}
+.map-pin-dot {
+  display: grid;
+  place-items: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  border-radius: 50%;
+  background: var(--green);
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+.map-pin.is-selected .map-pin-dot {
+  background: #fff;
+  color: var(--green);
+}
+.map-pin-label {
+  max-width: 9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.visited-map-detail {
+  display: grid;
+  gap: 0.6rem;
+}
+.review-form {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: var(--surface);
+  margin-bottom: 1rem;
+}
+.star-selector {
+  display: inline-flex;
+  gap: 0.35rem;
+}
+.star-btn {
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 1.25rem;
+  line-height: 1;
+  padding: 0.35rem 0.55rem;
+  cursor: pointer;
+}
+.star-btn.is-active {
+  border-color: #d99b00;
+  background: #fff6db;
+  color: #b47b00;
+}
+.review-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+.review-item {
+  padding: 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  display: grid;
+  gap: 0.35rem;
+}
+.review-item-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+.review-stars {
+  color: #b47b00;
+  letter-spacing: 0.05em;
+}
