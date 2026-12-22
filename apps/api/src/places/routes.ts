@@ -2,8 +2,9 @@ import express, { type Request, type Response, type Router } from 'express';
 import { authenticate, type Session, type SessionStore } from '../auth/sessions.js';
 import type { MenuItem } from '../data/dataset.js';
 import type { GroupRepository } from '../groups/repository.js';
+import { jsonBody, onBodyError } from '../http/body.js';
 import { sendProblem } from '../http/problem.js';
-import { pathParam } from '../http/routing.js';
+import { notAllowed, pathParam } from '../http/routing.js';
 import type { UserPlaceRepository } from '../users/user-places.js';
 import { ID_PATTERN } from './catalog.js';
 import { decodeCursor, encodeCursor, hashFilters } from './cursor.js';
@@ -11,6 +12,8 @@ import { isOpenAt } from './hours.js';
 import { type PlaceRecord, type PlaceStatus, placeStatus } from './place.js';
 import { filterKey, parsePlacesQuery, type PlacesQuery } from './query.js';
 import type { PlaceRepository } from './repository.js';
+import { buildReviewsSummary, listPlaceReviews, upsertPlaceReview } from './review-routes.js';
+import type { PlaceReviewRepository } from './reviews.js';
 import { compareCodePoints, foldText } from './text.js';
 
 // GET /v1/places and GET /v1/places/:placeId, as docs/contract/get-places.md specifies them.
@@ -20,6 +23,7 @@ export interface PlacesRouteDeps {
   menuOf?: (placeId: string) => readonly MenuItem[];
   groups: GroupRepository;
   userPlaces: UserPlaceRepository;
+  reviews?: PlaceReviewRepository;
   sessions: SessionStore;
   cursorSecret: string;
   now: () => Date;
@@ -58,6 +62,21 @@ export function placesRouter(deps: PlacesRouteDeps): Router {
         `Use GET or HEAD on /v1/places/${pathParam(req, 'placeId')}.`,
       );
     });
+  if (deps.reviews !== undefined) {
+    const reviewDeps = {
+      places: deps.places,
+      userPlaces: deps.userPlaces,
+      reviews: deps.reviews,
+      sessions: deps.sessions,
+      now: deps.now,
+    };
+    router
+      .route('/places/:placeId/reviews')
+      .get((req, res) => listPlaceReviews(reviewDeps, req, res))
+      .post(jsonBody, (req, res) => upsertPlaceReview(reviewDeps, req, res))
+      .all(notAllowed('GET, HEAD, POST'));
+  }
+  router.use(onBodyError);
   return router;
 }
 
@@ -94,7 +113,7 @@ async function getPlaceDetail(deps: PlacesRouteDeps, req: Request, res: Response
     return;
   }
 
-  const [view] = await toViews([place], caller, null, deps.userPlaces);
+  const [view] = await toPlaceViews([place], caller, null, deps.userPlaces);
   const menu = (deps.menuOf?.(place.id) ?? []).map((item) => ({
     itemId: item.itemId,
     name: item.name,
@@ -102,9 +121,12 @@ async function getPlaceDetail(deps: PlacesRouteDeps, req: Request, res: Response
     priceVnd: item.priceVnd,
   }));
 
+  const reviews =
+    deps.reviews === undefined ? undefined : await buildReviewsSummary(deps.reviews, place.id);
+
   res.set('Cache-Control', caller === null ? 'public, max-age=60' : 'private, no-store');
   res.set('Vary', 'Authorization');
-  res.json({ ...view, menu });
+  res.json(reviews === undefined ? { ...view, menu } : { ...view, menu, reviews });
 }
 
 async function listPlaces(deps: PlacesRouteDeps, req: Request, res: Response): Promise<void> {
@@ -216,7 +238,7 @@ async function listPlaces(deps: PlacesRouteDeps, req: Request, res: Response): P
         )
       : null;
 
-  const items = await toViews(
+  const items = await toPlaceViews(
     page.map((item) => item.place),
     caller,
     memberIds,
@@ -267,7 +289,7 @@ async function visitedByAny(
   return new Set(sets.flatMap((set) => [...set]));
 }
 
-async function toViews(
+export async function toPlaceViews(
   places: PlaceRecord[],
   caller: Session | null,
   memberIds: readonly string[] | null,
