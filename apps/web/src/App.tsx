@@ -5,6 +5,7 @@ import { AuthAndProfilePage } from './pages/AuthAndProfilePage.js';
 import { GroupsPage } from './pages/GroupsPage.js';
 import { HomePage } from './pages/HomePage.js';
 import { JoinInvitePage } from './pages/JoinInvitePage.js';
+import { MyPlacesPage } from './pages/MyPlacesPage.js';
 import { OpsPage } from './pages/OpsPage.js';
 import { ForgotPasswordPage, ResetPasswordPage } from './pages/PasswordRecoveryPage.js';
 import { PlaceDetailPage } from './pages/PlaceDetailPage.js';
@@ -77,6 +78,25 @@ export function App() {
           onBack={() => {
             if (keepSearch) window.history.back();
             else navigate('/search');
+          }}
+          onGoToAuth={() => {
+            navigate('/account');
+          }}
+        />
+      );
+    }
+
+    if (pathname === '/my-places') {
+      return (
+        <MyPlacesPage
+          onGoToAuth={() => {
+            navigate('/account');
+          }}
+          onOpenPlace={(placeId) => {
+            navigate(`/places/${encodeURIComponent(placeId)}`);
+          }}
+          onExplore={() => {
+            navigate('/search');
           }}
         />
       );

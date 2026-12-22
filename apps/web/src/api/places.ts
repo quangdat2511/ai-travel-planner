@@ -107,8 +107,24 @@ export interface PlaceMenuItem {
   priceVnd: number;
 }
 
+export interface PlaceDetailReview {
+  id: string;
+  placeId: string;
+  authorId: string;
+  authorDisplayName: string;
+  rating: number;
+  comment: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface PlaceDetail extends PlaceSummary {
   menu: PlaceMenuItem[];
+  reviews?: {
+    items: PlaceDetailReview[];
+    averageRating: number | null;
+    reviewCount: number;
+  };
 }
 
 export interface PlacesPage {
