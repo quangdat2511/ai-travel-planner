@@ -11,6 +11,7 @@ import { InMemoryPlaceRepository, type PlaceRepository } from '../../src/places/
 import { InMemoryOpsStore } from '../../src/ops/store.js';
 import { Telemetry } from '../../src/ops/telemetry.js';
 import { FakePlanAgent, type PlanAgent } from '../../src/plans/agent.js';
+import type { ModelClient } from '../../src/plans/model-client.js';
 import type { PlanCatalog } from '../../src/plans/catalog.js';
 import type { Forecast } from '../../src/plans/forecast.js';
 import { InMemoryUserPlaceRepository } from '../../src/users/user-places.js';
@@ -49,6 +50,7 @@ export interface TestAppOptions {
   passwordResetMailer?: PasswordResetMailer;
   /** The commit hash that the host gives the deploy (docs/contract/version.md). */
   commit?: string;
+  modelClient?: ModelClient | null;
 }
 
 // One app per test: the fixture world, a clock the test controls, and a logger
@@ -109,6 +111,7 @@ export function makeTestApp(options: TestAppOptions = {}): TestApp {
     cursorSecret: 'contract-test-cursor-secret-0123456789abcdef',
     planCatalog: fixtureCatalog(),
     planAgent,
+    ...(options.modelClient === undefined ? {} : { modelClient: options.modelClient }),
     ...(options.dailyPlanLimit === undefined ? {} : { dailyPlanLimit: options.dailyPlanLimit }),
     forecast: options.forecast ?? null,
     ...(options.loadPlanForecast === undefined

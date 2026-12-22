@@ -10,6 +10,8 @@ import {
 import type { PasswordHasher } from './auth/passwords.js';
 import { authRouter, meRouter } from './auth/routes.js';
 import type { SessionStore } from './auth/sessions.js';
+import { InMemoryCompanionRepository, type CompanionRepository } from './companions/repository.js';
+import { companionsRouter } from './companions/routes.js';
 import type { MenuItem } from './data/dataset.js';
 import type { GroupRepository } from './groups/repository.js';
 import { groupsRouter, invitesRouter } from './groups/routes.js';
@@ -74,6 +76,8 @@ export interface AppDeps {
   modelSpendCapUsd?: number;
   /** Reports of a problem on a stop (docs/contract/reports.md). */
   reports?: ReportRepository;
+  /** Travel companions (docs/contract/companions.md). */
+  companions?: CompanionRepository;
   now?: () => Date;
   logger?: Logger;
 }
@@ -82,6 +86,7 @@ export function createApp(deps: AppDeps): Express {
   const now = deps.now ?? (() => new Date());
   const telemetry = deps.telemetry ?? new Telemetry({ store: new InMemoryOpsStore(), now });
   const reports = deps.reports ?? new InMemoryReportRepository();
+  const companions = deps.companions ?? new InMemoryCompanionRepository(deps.accounts);
   const logger = deps.logger ?? telemetry;
   const app = express();
   app.disable('x-powered-by');
@@ -124,6 +129,17 @@ export function createApp(deps: AppDeps): Express {
   };
   v1.use('/groups', groupsRouter(groups));
   v1.use('/invites', invitesRouter(groups));
+  v1.use(
+    '/companions',
+    companionsRouter({
+      companions,
+      accounts: deps.accounts,
+      sessions: deps.sessions,
+      modelClient: deps.modelClient ?? null,
+      telemetry,
+      now,
+    }),
+  );
   const planDeps = {
     trips: deps.trips ?? new InMemoryTripRepository(),
     plans: deps.plans ?? new InMemoryPlanRepository(),
@@ -171,6 +187,7 @@ export function createApp(deps: AppDeps): Express {
     opsRouter({
       store: telemetry.store,
       reports,
+      companions,
       sessions: deps.sessions,
       capUsd: deps.modelSpendCapUsd ?? null,
       now,

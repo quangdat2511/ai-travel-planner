@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
+import { PostgresCompanionRepository } from './companions/repository.js';
 import { InMemoryAccountRepository, PostgresAccountRepository } from './auth/accounts.js';
 import {
   createGmailPasswordResetMailer,
@@ -115,6 +116,7 @@ const app = createApp({
         trips: new PostgresTripRepository(db),
         plans: new PostgresPlanRepository(db),
         reports: new PostgresReportRepository(db),
+        companions: new PostgresCompanionRepository(db),
         userPlaces: new PostgresUserPlaceRepository(db),
         sessions: new PostgresSessionStore(db),
         accounts: new PostgresAccountRepository(db),

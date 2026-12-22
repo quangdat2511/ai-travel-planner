@@ -76,8 +76,11 @@ beforeEach(async () => {
 });
 
 describe('migration 0001_initial', () => {
-  it('creates, with 0002, 0003, 0006 and 0009, the tables of accounts, sessions, groups, invites, places, trips, plans, ops and reports', async () => {
+  it('creates, with 0002, 0003, 0006, 0009 and 0010, the tables of accounts, sessions, groups, invites, places, trips, plans, ops, reports and companions', async () => {
     expect(await tableNames(db)).toEqual([
+      'companion_blocks',
+      'companion_profiles',
+      'companion_reports',
       'group_invites',
       'group_members',
       'groups',

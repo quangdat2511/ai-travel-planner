@@ -67,6 +67,15 @@ export function Layout({ children, currentPath = '/', onNavigate }: LayoutProps)
             >
               Lập kế hoạch
             </a>
+            <a
+              href="/companions"
+              aria-current={currentPath.startsWith('/companions') ? 'page' : undefined}
+              onClick={(event) => {
+                handleNavClick(event, '/companions');
+              }}
+            >
+              Bạn đồng hành
+            </a>
             {session?.role === 'admin' && (
               <a
                 href="/ops"
