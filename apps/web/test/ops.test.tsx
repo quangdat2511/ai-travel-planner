@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AuthSession } from '../src/api/auth.js';
 import type { OpsDashboard, OpsLogLine, OpsTracedRun } from '../src/api/ops.js';
+import type { StopReport } from '../src/api/reports.js';
 import { AuthProvider } from '../src/auth/AuthProvider.js';
 import { OpsPage } from '../src/pages/OpsPage.js';
 
@@ -181,5 +182,47 @@ describe('OpsPage', () => {
     expect(String(fetchMock.mock.calls[0]?.[0])).toBe('/v1/ops/logs?id=p-1');
     expect(screen.getByText('ai-travel-planner-api')).toBeVisible();
     expect(screen.getByText(/10:00:00 22\/12\/2026 \(UTC\+7\)/)).toBeVisible();
+  });
+
+  it('lists the reports of stops, and opens the log of the run of a report', async () => {
+    const reported: StopReport = {
+      id: 'r-1',
+      planId: 'p-1',
+      tripId: 't-1',
+      groupId: 'g-1',
+      reporterId: 'u-binh',
+      dayIndex: 0,
+      stopIndex: 1,
+      date: '2026-12-12',
+      placeId: 'banh-mi-anh',
+      arrive: '08:00',
+      leave: '09:00',
+      reason: 'wrong_price',
+      note: 'Giá 30.000 ₫',
+      runId: 'p-1.build.abcd1234',
+      planRevision: 3,
+      createdAt: '2026-12-22T10:00:00+07:00',
+    };
+    const fetchMock = vi.fn((input: string) => {
+      const url = input;
+      if (url.startsWith('/v1/ops/reports')) {
+        return Promise.resolve(jsonResponse({ items: [reported] }));
+      }
+      return Promise.resolve(jsonResponse({ id: reported.runId, lines: LOGS }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    window.history.replaceState(null, '', '/ops?tab=reports');
+    renderAs('admin');
+
+    expect(await screen.findByText('Sai giá')).toBeVisible();
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/v1/ops/reports?limit=200');
+    expect(screen.getByText(/banh-mi-anh · 2026-12-12 08:00–09:00/)).toBeVisible();
+    expect(screen.getByText('Giá 30.000 ₫')).toBeVisible();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Log của lượt chạy' }));
+    expect(await screen.findByText('plan.requested')).toBeVisible();
+    expect(fetchMock.mock.calls.at(-1)?.[0]).toBe(
+      `/v1/ops/logs?id=${encodeURIComponent('p-1.build.abcd1234')}`,
+    );
   });
 });

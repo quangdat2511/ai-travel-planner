@@ -1505,3 +1505,32 @@ textarea::placeholder {
 .edit-conflict-banner .form-actions {
   margin-top: 0.75rem;
 }
+
+/* Report a problem on a stop (#83). */
+.stop-report-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-top: 0.6rem;
+}
+
+.stop-report-form {
+  margin-top: 0.6rem;
+  padding: 0.75rem;
+  border: 1px dashed var(--control, #c9d1d9);
+  border-radius: 0.65rem;
+}
+
+.stop-report-form legend {
+  font-weight: 600;
+}
+
+.plan-reports {
+  margin-top: 1rem;
+}
+
+.plan-reports ul {
+  margin: 0.4rem 0 0;
+  padding-left: 1.2rem;
+}
