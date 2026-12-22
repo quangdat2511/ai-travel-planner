@@ -21,7 +21,7 @@ function createTempDist(): { parent: string; dir: string } {
   return { parent, dir };
 }
 
-function makeAppWithWebDist(webDistDir?: string) {
+function makeAppWithWebDist(webDistDir?: string, commit?: string) {
   const accounts = new InMemoryAccountRepository();
   return createApp({
     places: new InMemoryPlaceRepository([]),
@@ -32,6 +32,7 @@ function makeAppWithWebDist(webDistDir?: string) {
     passwords: scryptHasher({ N: 1024, r: 8, p: 1 }),
     cursorSecret: 'unit-test-cursor-secret-0123456789abcdef',
     ...(webDistDir === undefined ? {} : { webDistDir }),
+    ...(commit === undefined ? {} : { commit }),
   });
 }
 
@@ -41,6 +42,29 @@ describe('web static serving', () => {
   afterEach(() => {
     for (const parent of tempParents.splice(0)) {
       rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  it('names the commit of the deploy in a meta tag of the page, and only a full hash', async () => {
+    const { parent, dir } = createTempDist();
+    tempParents.push(parent);
+    writeFileSync(
+      path.join(dir, 'index.html'),
+      '<!doctype html><html><head><title>ATP</title></head><body>ATP</body></html>',
+    );
+    const commit = '8c03e25b7e0f4d6a9c1b2e3f4a5b6c7d8e9f0a1b';
+
+    for (const route of ['/', '/plans']) {
+      const res = await request(makeAppWithWebDist(dir, commit)).get(route);
+      expect(res.status).toBe(200);
+      expect(res.headers['content-type']).toMatch(/^text\/html/);
+      expect(res.text).toContain(`<meta name="atp-commit" content="${commit}" /></head>`);
+    }
+    for (const other of [undefined, 'abc123', '<script>', commit.toUpperCase()]) {
+      const res = await request(makeAppWithWebDist(dir, other)).get('/');
+      expect(res.status).toBe(200);
+      expect(res.text).not.toContain('atp-commit');
+      expect(res.text).toContain('<title>ATP</title></head>');
     }
   });
 

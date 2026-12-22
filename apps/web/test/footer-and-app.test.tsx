@@ -18,6 +18,41 @@ describe('Footer', () => {
     expect(footer).toHaveTextContent('Open-Meteo');
     expect(footer).toHaveTextContent('CC BY 4.0');
   });
+
+  it('shows the short commit of the deploy from the page meta tag, linked to the commit', () => {
+    const commit = '8c03e25b7e0f4d6a9c1b2e3f4a5b6c7d8e9f0a1b';
+    const meta = document.createElement('meta');
+    meta.name = 'atp-commit';
+    meta.content = commit;
+    document.head.append(meta);
+    try {
+      render(<Footer />);
+      expect(screen.getByRole('link', { name: '8c03e25' })).toHaveAttribute(
+        'href',
+        `https://github.com/quangdat2511/ai-travel-planner/commit/${commit}`,
+      );
+      expect(screen.getByText(/Phiên bản/)).toBeVisible();
+    } finally {
+      meta.remove();
+    }
+  });
+
+  it('shows no version without the meta tag, or with a value that is not a full hash', () => {
+    const { unmount } = render(<Footer />);
+    expect(screen.queryByText(/Phiên bản/)).not.toBeInTheDocument();
+    unmount();
+
+    const meta = document.createElement('meta');
+    meta.name = 'atp-commit';
+    meta.content = '8c03e25';
+    document.head.append(meta);
+    try {
+      render(<Footer />);
+      expect(screen.queryByText(/Phiên bản/)).not.toBeInTheDocument();
+    } finally {
+      meta.remove();
+    }
+  });
 });
 
 describe('App and AuthProvider', () => {
