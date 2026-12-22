@@ -62,6 +62,8 @@ export interface AppDeps {
   loadPlanForecast?: (now: Date) => Promise<Forecast>;
   /** Optional directory containing the built web static bundle (`apps/web/dist`). */
   webDistDir?: string;
+  /** The commit hash of the deploy, from the host (docs/contract/version.md). */
+  commit?: string;
   now?: () => Date;
   logger?: Logger;
 }
@@ -95,6 +97,11 @@ export function createApp(deps: AppDeps): Express {
   };
 
   const v1 = express.Router();
+  const commit = deps.commit ?? null;
+  v1.get('/version', (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ commit, shortCommit: commit === null ? null : commit.slice(0, 7) });
+  });
   v1.use('/auth', authRouter(auth));
   v1.use('/me', meRouter(auth));
   const groups = {
