@@ -24,6 +24,14 @@ export interface PlanScheduleViewProps {
   validationError: unknown;
   onUpdateDraft: (schedule: PlanSchedule) => void;
   onSave: (schedule: PlanSchedule) => void;
+  /** Editing together: another member saved `current` before the user's change `mine`. */
+  conflict: { mine: PlanSchedule; current: Plan } | null;
+  /** Sends a change of the saved schedule, from the revision that the user sees. */
+  onGroupEdit: (schedule: PlanSchedule) => void;
+  /** Drops the user's change and shows the other member's schedule. */
+  onKeepTheirs: () => void;
+  /** Sends the user's change again, from the other member's revision. */
+  onRetryMine: () => void;
 }
 
 function parseRuleAndStopLabel(
@@ -62,6 +70,10 @@ export function PlanScheduleView({
   validationError,
   onUpdateDraft,
   onSave,
+  conflict,
+  onGroupEdit,
+  onKeepTheirs,
+  onRetryMine,
 }: PlanScheduleViewProps) {
   const [draftSchedule, setDraftSchedule] = useState<PlanSchedule>(
     () => plan.schedule ?? { days: tripDates.map((date) => ({ date, stops: [] })) },
@@ -70,12 +82,19 @@ export function PlanScheduleView({
   const [selectedItemByStop, setSelectedItemByStop] = useState<Record<string, string>>({});
 
   const isSaved = plan.status === 'saved';
+  const [groupEditing, setGroupEditing] = useState(false);
+  /** True while the user can change stops: a private draft, or a saved plan in group edit. */
+  const editing = !isSaved || groupEditing;
   const totalStops = draftSchedule.days.reduce((sum, day) => sum + day.stops.length, 0);
   const isDirty = plan.schedule === null ? totalStops > 0 : draftSchedule !== plan.schedule;
   const hasAnyInvalidTime = draftSchedule.days.some((day) =>
     day.stops.some((stop) => stop.arrive === '' || stop.leave === '' || stop.arrive >= stop.leave),
   );
   const errorRef = useRef<HTMLDivElement>(null);
+  const conflictRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (conflict !== null) conflictRef.current?.focus();
+  }, [conflict]);
   useEffect(() => {
     if (validationError !== null && validationError !== undefined) errorRef.current?.focus();
   }, [validationError]);
@@ -196,7 +215,9 @@ export function PlanScheduleView({
           )}
           {isSaved ? (
             <p className="muted-note">
-              Đã chia sẻ với tất cả thành viên nhóm {plan.savedAt ? `(${plan.savedAt})` : ''}.
+              Đã chia sẻ với tất cả thành viên nhóm {plan.savedAt ? `(${plan.savedAt})` : ''}. Bản #
+              {plan.revision}, sửa lần cuối bởi{' '}
+              {memberNameById.get(plan.updatedBy) ?? plan.updatedBy}. Mọi thành viên đều sửa được.
             </p>
           ) : (
             <p className="muted-note">
@@ -209,6 +230,50 @@ export function PlanScheduleView({
           {isSaved ? 'Đã Save · Công khai nhóm' : 'Bản nháp riêng tư'}
         </span>
       </div>
+
+      {conflict !== null && (
+        <div
+          ref={conflictRef}
+          tabIndex={-1}
+          role="alert"
+          className="warning-banner-red edit-conflict-banner"
+        >
+          <p className="warning-banner-title">
+            {memberNameById.get(conflict.current.updatedBy) ?? conflict.current.updatedBy} đã sửa
+            lịch trình này trước bạn (bản #{conflict.current.revision}).
+          </p>
+          <p>Thay đổi của bạn chưa được lưu. Bản mới của nhóm:</p>
+          <ul>
+            {(conflict.current.schedule?.days ?? []).map((day, dayIndex) => (
+              <li key={day.date}>
+                Ngày {dayIndex + 1} ({day.date}):{' '}
+                {day.stops.length === 0
+                  ? 'không có điểm dừng'
+                  : day.stops
+                      .map(
+                        (stop) =>
+                          `${placeMap.get(stop.placeId)?.name ?? stop.placeId} ${stop.arrive}–${stop.leave}`,
+                      )
+                      .join(', ')}
+              </li>
+            ))}
+          </ul>
+          <p>Bạn chọn một trong hai cách:</p>
+          <div className="form-actions">
+            <button type="button" className="btn-secondary" onClick={onKeepTheirs}>
+              Xem bản mới của nhóm
+            </button>
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={savingDraft || savingFinal}
+              onClick={onRetryMine}
+            >
+              Lưu lại thay đổi của tôi lên bản mới
+            </button>
+          </div>
+        </div>
+      )}
 
       {plan.warnings.length > 0 && (
         <div role="alert" className="warning-banner-red">
@@ -255,8 +320,9 @@ export function PlanScheduleView({
         <h3>Chi tiêu dự kiến</h3>
         {isDirty && (
           <p className="muted-note" role="status">
-            Chi phí đang hiển thị theo bản nháp gần nhất. Bấm Cập nhật bản nháp để tính lại trước
-            khi Save.
+            {isSaved
+              ? 'Chi phí đang hiển thị theo bản đã lưu. Bấm Lưu thay đổi cho nhóm để kiểm tra và tính lại.'
+              : 'Chi phí đang hiển thị theo bản nháp gần nhất. Bấm Cập nhật bản nháp để tính lại trước khi Save.'}
           </p>
         )}
         {plan.cost === null && plan.schedule === null ? (
@@ -275,7 +341,7 @@ export function PlanScheduleView({
                 <span className="muted-note"> / Ngân sách nhóm: {formatVnd(group.budgetVnd)}</span>
               )}
             </p>
-            {!isSaved && lowestCapVnd !== null && (
+            {editing && lowestCapVnd !== null && (
               <p className="muted-note">
                 Mức trần áp dụng cho mỗi người: {formatVnd(lowestCapVnd)}
               </p>
@@ -285,7 +351,7 @@ export function PlanScheduleView({
                 const name = memberNameById.get(entry.memberId) ?? entry.memberId;
                 const cap = memberCapById.get(entry.memberId) ?? null;
                 const overCap =
-                  !isSaved && !isDirty && lowestCapVnd !== null && entry.totalVnd > lowestCapVnd;
+                  editing && !isDirty && lowestCapVnd !== null && entry.totalVnd > lowestCapVnd;
                 return (
                   <li key={entry.memberId} className={overCap ? 'over-cap-item' : ''}>
                     <span>{name}</span>: <strong>{formatVnd(entry.totalVnd)}</strong>
@@ -344,7 +410,7 @@ export function PlanScheduleView({
                               Chi phí điểm dừng: {formatVnd(stopCost.totalVnd)}
                             </span>
                           )}
-                          {!isSaved && (
+                          {editing && (
                             <button
                               type="button"
                               className="btn-danger btn-sm"
@@ -365,7 +431,7 @@ export function PlanScheduleView({
                       </div>
 
                       <div className="stop-time-row">
-                        {isSaved ? (
+                        {!editing ? (
                           <p className="stop-time-readonly">
                             Giờ: <strong>{stop.arrive}</strong> – <strong>{stop.leave}</strong>
                           </p>
@@ -398,7 +464,7 @@ export function PlanScheduleView({
                           </>
                         )}
                       </div>
-                      {!isSaved &&
+                      {editing &&
                         (stop.arrive === '' || stop.leave === '' || stop.arrive >= stop.leave) && (
                           <p className="field-error" role="alert">
                             Giờ đến phải nhỏ hơn giờ đi.
@@ -425,7 +491,7 @@ export function PlanScheduleView({
                                     {menuEntry !== undefined &&
                                       ` (${formatVnd(menuEntry.priceVnd)})`}
                                   </span>
-                                  {!isSaved && (
+                                  {editing && (
                                     <button
                                       type="button"
                                       className="btn-link-danger"
@@ -442,7 +508,7 @@ export function PlanScheduleView({
                           </ul>
                         )}
 
-                        {!isSaved && menuItems.length > 0 && (
+                        {editing && menuItems.length > 0 && (
                           <div className="add-item-row">
                             <select
                               aria-label={`Chọn thành viên thêm món tại ${place?.name ?? stop.placeId}`}
@@ -493,7 +559,7 @@ export function PlanScheduleView({
         ))}
       </fieldset>
 
-      {!isSaved && draftSchedule.days.length > 0 && (
+      {editing && draftSchedule.days.length > 0 && (
         <AddStopForm
           days={draftSchedule.days.map((day) => day.date)}
           disabled={savingDraft || savingFinal}
@@ -502,6 +568,46 @@ export function PlanScheduleView({
             addStop(dayIndex, stop);
           }}
         />
+      )}
+
+      {isSaved && !groupEditing && (
+        <div className="confirm-bar">
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => {
+              setGroupEditing(true);
+            }}
+          >
+            Sửa lịch trình cùng nhóm
+          </button>
+        </div>
+      )}
+
+      {isSaved && groupEditing && (
+        <div className="confirm-bar">
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={savingDraft}
+            onClick={() => {
+              setDraftSchedule(plan.schedule ?? { days: [] });
+              setGroupEditing(false);
+            }}
+          >
+            Hủy thay đổi
+          </button>
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={savingDraft || hasAnyInvalidTime || totalStops === 0 || conflict !== null}
+            onClick={() => {
+              onGroupEdit(draftSchedule);
+            }}
+          >
+            {savingDraft ? 'Đang kiểm tra & lưu...' : 'Lưu thay đổi cho nhóm'}
+          </button>
+        </div>
       )}
 
       {!isSaved && (
