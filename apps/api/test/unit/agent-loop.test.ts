@@ -398,6 +398,47 @@ describe('ModelPlanAgent limits (fake model, zero network)', () => {
     expect(stopPlaceIds).toContain(PLACE_A.id);
   });
 
+  // docs/postmortem/2026-12-15-eval-unanswered-tool-calls.md: a strict provider answers HTTP 400
+  // when an assistant tool call has no tool message. The eval runner had this fault, and so did
+  // the web agent.
+  it('answers every tool call that it keeps in the conversation after the 12-call limit', async () => {
+    const current = new Date('2026-12-10T09:00:00+07:00').getTime();
+    const makeBatch = (start: number, count: number) =>
+      Array.from({ length: count }, (_, idx) => ({
+        id: `tc-${String(start + idx)}`,
+        name: 'get_profile',
+        arguments: '{}',
+      }));
+    const modelClient = new FakeModelClient([
+      { toolCalls: makeBatch(1, 5) },
+      { toolCalls: makeBatch(6, 5) },
+      { toolCalls: makeBatch(11, 3) },
+      { content: JSON.stringify({ schedule: VALID_SCHEDULE }) },
+    ]);
+    const { toolDeps } = await makeWorld();
+    const agent = new ModelPlanAgent({ modelClient, toolDeps, now: () => new Date(current) });
+
+    await agent.buildSchedule({
+      trip: TRIP,
+      userId: 'u-an',
+      prompt: 'Cafe and food',
+      keptPlaceIds: [PLACE_A.id, PLACE_B.id],
+      pinnedPlaceIds: [PLACE_A.id],
+      removedPlaceIds: [],
+      spending: TEST_SPENDING,
+      catalog: TEST_CATALOG,
+      forecast: null,
+    });
+
+    const recovery = modelClient.calls.at(-1)?.messages ?? [];
+    const asked = recovery.flatMap((m) => (m.role === 'assistant' ? (m.toolCalls ?? []) : []));
+    const answered = recovery.flatMap((m) => (m.role === 'tool' ? [m.toolCallId] : []));
+    expect(modelClient.calls).toHaveLength(4);
+    expect(asked.map((call) => call.id)).toEqual(answered);
+    expect(answered).toHaveLength(12);
+    expect(answered).not.toContain('tc-13');
+  });
+
   it('stops when elapsed time exceeds 90 seconds using fake clock', async () => {
     let current = new Date('2026-12-10T09:00:00+07:00').getTime();
     const now = () => new Date(current);
