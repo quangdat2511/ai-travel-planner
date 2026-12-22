@@ -1,0 +1,109 @@
+# PA#5: final build and operations
+
+Team: Ngo Tran Quang Dat (23127341), Ho Van Khai (23127059), Nguyen Gia Huy (23127378).
+
+Repository: <https://github.com/quangdat2511/ai-travel-planner>. The submitted commit has the tag
+`pa5`.
+
+## Public URL and version
+
+- App: <https://ai-travel-planner-l9kk.onrender.com>
+- Version endpoint: <https://ai-travel-planner-l9kk.onrender.com/v1/version>. It answers the
+  commit that the deploy runs, as `commit` and `shortCommit`. The footer of every page shows the
+  short commit. The contract is `docs/contract/version.md`.
+- The accounts for each role are in `ACCESS.md`, in the zip only. It holds an admin, a business
+  account, and two traveler accounts in one group for editing together.
+
+On the free Render plan, the service stops after 15 minutes without a request. The first request
+after that waits about one minute.
+
+## How we deploy
+
+The deploy is one Docker service on Render, built from the `Dockerfile`. It serves the API under
+`/v1` and the web build on the same origin. The database is a Neon Postgres project.
+
+1. Merge a pull request into main. Main is protected by seven required checks.
+2. Render builds the image of the new main commit and starts it. The container applies the
+   missing migrations, then starts the server.
+3. Open `/v1/version` and make sure that it answers the commit of the merge.
+
+If a migration fails, the new container stops, and Render keeps the previous deploy. The steps
+for a new deploy from zero are in the README, section "Deploy".
+
+## Where the configuration lives
+
+| Environment   | Configuration                                                                 |
+| ------------- | ----------------------------------------------------------------------------- |
+| Deploy        | `render.yaml` for the service, and the Render dashboard for the secrets.      |
+| CI            | `.github/workflows/ci.yml`, and the repository secret for the CI model key.   |
+| Local machine | `.env`, which git ignores. `.env.example` lists every variable with no value. |
+
+The server reads environment variables only in `apps/api/src/config.ts`. No key reaches the
+browser code.
+
+## How to go back to the previous release
+
+At start, the server compares the database with its own migrations. It refuses to start if the
+database has a migration that its code does not have. So if the bad release added a migration,
+revert that migration first.
+
+1. If the bad release added migrations, check out its commit on your machine. Set
+   `DATABASE_URL` to the Neon connection string in your shell. Then run this command once for each
+   migration that the release added:
+
+   ```sh
+   npm run migrate:down
+   ```
+
+   Each run reverts the newest migration with its down file. The down file drops the tables or
+   columns of that migration, and their data.
+
+2. In the Render dashboard, open the service, then the Events tab. Find the previous deploy with
+   the status "Deploy live", and choose Rollback. Render starts that image again, with no new build.
+3. Open `/v1/version`, and make sure that it answers the commit of the previous release.
+4. On a branch, revert the bad merge with `git revert -m 1 <merge commit>`, and open a pull
+   request. Without this step, the next merge deploys the bad change again.
+
+A test applies the down file of each migration, so each step 1 command is tested.
+
+## Parts that the product owners cut
+
+No part is cut. Parts 3, 9 and 10 (issues #85, #84 and #86) are still in progress on 22 Dec 2026.
+This section names each cut with the link to its decision before the tag, if the product owners
+cut one.
+
+## Observability
+
+- Logs, traces, dashboard and alerts: `/ops` on the deploy, with the admin account of `ACCESS.md`.
+  It has six tabs: the dashboard, the runs, the trace of a plan, the log lines of an id, the SLO
+  and its alerts, and the reports of a stop. The API is `GET /v1/ops/*`, and the contract is
+  `docs/contract/ops.md`.
+- Every event is also one JSON line on stdout, in the Logs tab of the Render service.
+- A report of a problem on a stop keeps the run id of the run that built the schedule. The
+  reports tab links each report to that run's log and to the trace of its plan
+  (`docs/contract/reports.md`).
+
+## The SLO and its alert
+
+The objective `plan-latency-60s`: 90% of the agent requests of the last 60 minutes return a result
+within 60 seconds. A request that ends in an error counts as a bad request. With fewer than 3
+agent requests in the window, the alert does not change.
+
+The alert fires when the share of good requests falls under 90%. The server stores the alert,
+writes the log line `alert.fired`, and sends an email to `ALERT_EMAIL_TO`. When the share is 90% or
+more again, the server resolves the alert and writes `alert.resolved`. The history is in the SLO
+tab of `/ops`.
+
+## Manual mode and the agent
+
+The comparison of the two modes on 10 requests is in
+[`docs/manual-vs-agent.md`](docs/manual-vs-agent.md).
+
+## Post-mortem
+
+[`docs/postmortem/2026-12-15-eval-unanswered-tool-calls.md`](docs/postmortem/2026-12-15-eval-unanswered-tool-calls.md):
+the eval gate went red on 15 Dec 2026, because the runner kept tool calls that it did not run.
+
+## Walkthrough recording
+
+The recording is made after the tag `pa5`, as the brief asks. Its link goes here.
