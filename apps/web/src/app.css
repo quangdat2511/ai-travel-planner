@@ -1534,3 +1534,9 @@ textarea::placeholder {
   margin: 0.4rem 0 0;
   padding-left: 1.2rem;
 }
+
+/* The commit of the deploy (docs/contract/version.md). */
+.footer-version {
+  margin: 0;
+  font-size: 0.8rem;
+}

@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import express, { type ErrorRequestHandler, type Express } from 'express';
 import type { AccountRepository } from './auth/accounts.js';
@@ -193,7 +193,7 @@ export function createApp(deps: AppDeps): Express {
   });
   app.use('/v1', v1);
 
-  mountWebAssets(app, deps.webDistDir);
+  mountWebAssets(app, deps.webDistDir, deps.commit ?? null);
 
   app.use((_req, res) => {
     sendProblem(res, 'not-found', 'There is no such path under /v1.');
@@ -220,11 +220,21 @@ export function createApp(deps: AppDeps): Express {
   return app;
 }
 
-function mountWebAssets(app: Express, webDistDir: string | undefined): void {
+/**
+ * The page names the commit of the deploy in `<meta name="atp-commit">`, so that the footer shows
+ * it with no request (docs/contract/version.md). Only a full lowercase hash goes into the page.
+ */
+export function withCommitMeta(html: string, commit: string | null): string {
+  if (commit === null || !/^[0-9a-f]{40}$/.test(commit)) return html;
+  return html.replace('</head>', `<meta name="atp-commit" content="${commit}" /></head>`);
+}
+
+function mountWebAssets(app: Express, webDistDir: string | undefined, commit: string | null): void {
   if (webDistDir === undefined) return;
   const resolvedDist = path.resolve(webDistDir);
   const indexHtml = path.join(resolvedDist, 'index.html');
   if (!existsSync(indexHtml)) return;
+  const page = withCommitMeta(readFileSync(indexHtml, 'utf8'), commit);
 
   app.use(
     '/assets',
@@ -242,6 +252,6 @@ function mountWebAssets(app: Express, webDistDir: string | undefined): void {
       return;
     }
     res.set('Cache-Control', 'no-cache');
-    res.sendFile('index.html', { root: resolvedDist });
+    res.type('html').send(page);
   });
 }

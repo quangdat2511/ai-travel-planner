@@ -1,3 +1,11 @@
+const REPOSITORY = 'https://github.com/quangdat2511/ai-travel-planner';
+
+/** The commit of the deploy, from the meta tag that the server writes (docs/contract/version.md). */
+function deployCommit(doc: Document = document): string | null {
+  const content = doc.querySelector('meta[name="atp-commit"]')?.getAttribute('content') ?? '';
+  return /^[0-9a-f]{40}$/.test(content) ? content : null;
+}
+
 const DATA_CREDITS = [
   {
     name: 'OpenStreetMap',
@@ -22,6 +30,7 @@ const DATA_CREDITS = [
 ] as const;
 
 export function Footer() {
+  const commit = deployCommit();
   return (
     <footer className="site-footer" aria-label="Nguồn dữ liệu">
       <div className="container footer-inner">
@@ -38,6 +47,14 @@ export function Footer() {
             </span>
           ))}
         </p>
+        {commit !== null && (
+          <p className="footer-version">
+            Phiên bản{' '}
+            <a href={`${REPOSITORY}/commit/${commit}`} target="_blank" rel="noreferrer">
+              <code>{commit.slice(0, 7)}</code>
+            </a>
+          </p>
+        )}
       </div>
     </footer>
   );
