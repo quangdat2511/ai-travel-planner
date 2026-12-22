@@ -35,6 +35,10 @@ export interface PlanRecord {
   createdBy: string;
   status: PlanStatus;
   mode: PlanMode;
+  /** 1 at creation. Each write adds 1 (docs/contract/plans.md, Plan). */
+  revision: number;
+  /** The member whose write made the current revision. */
+  updatedBy: string;
   prompt: string | null;
   idempotencyKey: string | null;
   requestHash: string | null;
@@ -83,6 +87,17 @@ export interface EditDraftUpdate {
   schedule: Plan;
   cost: CostBreakdown | null;
   updatedAt: Date;
+  /** When given, the write happens only if the plan is still at this revision. */
+  expectedRevision?: number;
+}
+
+export interface EditSavedUpdate {
+  schedule: Plan;
+  cost: CostBreakdown;
+  updatedAt: Date;
+  updatedBy: string;
+  /** The write happens only if the saved plan is still at this revision. */
+  expectedRevision: number;
 }
 
 export interface SavePlanUpdate {
@@ -112,6 +127,8 @@ export interface PlanRepository {
   confirmPlaces(id: string, update: ConfirmPlacesUpdate): Promise<PlanRecord | null>;
   editDraft(id: string, update: EditDraftUpdate): Promise<PlanRecord | null>;
   save(id: string, update: SavePlanUpdate): Promise<PlanRecord | null>;
+  /** Editing together: writes a saved schedule only if `expectedRevision` is still current. */
+  editSaved(id: string, update: EditSavedUpdate): Promise<PlanRecord | null>;
 }
 
 export class InMemoryTripRepository implements TripRepository {
@@ -151,6 +168,8 @@ export class InMemoryPlanRepository implements PlanRepository {
       createdBy: input.createdBy,
       status: input.mode === 'manual' ? 'draft' : 'proposed',
       mode: input.mode ?? 'agent',
+      revision: 1,
+      updatedBy: input.createdBy,
       prompt: input.prompt,
       idempotencyKey: input.idempotencyKey,
       requestHash: input.requestHash,
@@ -239,15 +258,33 @@ export class InMemoryPlanRepository implements PlanRepository {
     plan.cost = update.cost === null ? null : structuredClone(update.cost);
     plan.warnings = [...update.warnings];
     plan.updatedAt = new Date(update.updatedAt);
+    plan.revision += 1;
     return Promise.resolve(clonePlan(plan));
   }
 
   editDraft(id: string, update: EditDraftUpdate): Promise<PlanRecord | null> {
     const plan = this.plans.get(id);
     if (plan?.status !== 'draft') return Promise.resolve(null);
+    if (update.expectedRevision !== undefined && plan.revision !== update.expectedRevision) {
+      return Promise.resolve(null);
+    }
     plan.schedule = structuredClone(update.schedule);
     plan.cost = update.cost === null ? null : structuredClone(update.cost);
     plan.updatedAt = new Date(update.updatedAt);
+    plan.revision += 1;
+    return Promise.resolve(clonePlan(plan));
+  }
+
+  editSaved(id: string, update: EditSavedUpdate): Promise<PlanRecord | null> {
+    const plan = this.plans.get(id);
+    if (plan?.status !== 'saved' || plan.revision !== update.expectedRevision) {
+      return Promise.resolve(null);
+    }
+    plan.schedule = structuredClone(update.schedule);
+    plan.cost = structuredClone(update.cost);
+    plan.updatedAt = new Date(update.updatedAt);
+    plan.updatedBy = update.updatedBy;
+    plan.revision += 1;
     return Promise.resolve(clonePlan(plan));
   }
 
@@ -265,6 +302,7 @@ export class InMemoryPlanRepository implements PlanRepository {
     plan.warnings = [];
     plan.updatedAt = new Date(update.savedAt);
     plan.savedAt = new Date(update.savedAt);
+    plan.revision += 1;
     return Promise.resolve(clonePlan(plan));
   }
 }
@@ -303,6 +341,8 @@ interface PlanRow {
   created_by: string;
   status: PlanStatus;
   mode: PlanMode;
+  revision: number;
+  updated_by: string;
   prompt: string | null;
   idempotency_key: string | null;
   request_hash: string | null;
@@ -320,7 +360,7 @@ interface PlanRow {
   saved_at: Date | null;
 }
 
-const PLAN_COLUMNS = `id, trip_id, group_id, created_by, status, mode, prompt, idempotency_key, request_hash,
+const PLAN_COLUMNS = `id, trip_id, group_id, created_by, status, mode, revision, updated_by, prompt, idempotency_key, request_hash,
   proposed_places, day_frame, pinned_place_ids, removed_place_ids, schedule, cost, warnings,
   agent_usage, confirmation_until, created_at, updated_at, saved_at`;
 
@@ -373,9 +413,9 @@ export class PostgresPlanRepository implements PlanRepository {
     const rows = await this.db.query<PlanRow>(
       `INSERT INTO plans (
          id, trip_id, group_id, created_by, status, prompt, idempotency_key, request_hash,
-         proposed_places, day_frame, warnings, created_at, updated_at, agent_usage, mode
+         proposed_places, day_frame, warnings, created_at, updated_at, agent_usage, mode, updated_by
        )
-       VALUES ($1, $2, $3, $4, $13, $5, $6, $7, $8::jsonb, $9, $10, $11, $11, $12::jsonb, $14)
+       VALUES ($1, $2, $3, $4, $13, $5, $6, $7, $8::jsonb, $9, $10, $11, $11, $12::jsonb, $14, $4)
        RETURNING ${PLAN_COLUMNS}`,
       [
         input.id,
@@ -460,7 +500,8 @@ export class PostgresPlanRepository implements PlanRepository {
            cost = $5::jsonb,
            warnings = $6,
            updated_at = $7,
-           confirmation_until = NULL
+           confirmation_until = NULL,
+           revision = revision + 1
        WHERE id = $1 AND status = 'proposed' AND confirmation_until IS NOT DISTINCT FROM $8
        RETURNING ${PLAN_COLUMNS}`,
       [
@@ -482,14 +523,38 @@ export class PostgresPlanRepository implements PlanRepository {
       `UPDATE plans
        SET schedule = $2::jsonb,
            cost = $3::jsonb,
-           updated_at = $4
-       WHERE id = $1 AND status = 'draft'
+           updated_at = $4,
+           revision = revision + 1
+       WHERE id = $1 AND status = 'draft' AND ($5::integer IS NULL OR revision = $5::integer)
        RETURNING ${PLAN_COLUMNS}`,
       [
         id,
         JSON.stringify(update.schedule),
         update.cost === null ? null : JSON.stringify(update.cost),
         update.updatedAt,
+        update.expectedRevision ?? null,
+      ],
+    );
+    return rows[0] === undefined ? null : toPlanRecord(rows[0]);
+  }
+
+  async editSaved(id: string, update: EditSavedUpdate): Promise<PlanRecord | null> {
+    const rows = await this.db.query<PlanRow>(
+      `UPDATE plans
+       SET schedule = $2::jsonb,
+           cost = $3::jsonb,
+           updated_at = $4,
+           updated_by = $5,
+           revision = revision + 1
+       WHERE id = $1 AND status = 'saved' AND revision = $6
+       RETURNING ${PLAN_COLUMNS}`,
+      [
+        id,
+        JSON.stringify(update.schedule),
+        JSON.stringify(update.cost),
+        update.updatedAt,
+        update.updatedBy,
+        update.expectedRevision,
       ],
     );
     return rows[0] === undefined ? null : toPlanRecord(rows[0]);
@@ -503,7 +568,8 @@ export class PostgresPlanRepository implements PlanRepository {
            cost = $3::jsonb,
            warnings = '{}',
            updated_at = $4,
-           saved_at = $4
+           saved_at = $4,
+           revision = revision + 1
        WHERE id = $1 AND status = 'draft' AND ($5::jsonb IS NULL OR schedule = $5::jsonb)
        RETURNING ${PLAN_COLUMNS}`,
       [
@@ -542,6 +608,8 @@ function toPlanRecord(row: PlanRow): PlanRecord {
     createdBy: row.created_by,
     status: row.status,
     mode: row.mode,
+    revision: row.revision,
+    updatedBy: row.updated_by,
     prompt: row.prompt,
     idempotencyKey: row.idempotency_key,
     requestHash: row.request_hash,

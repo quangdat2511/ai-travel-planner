@@ -24,6 +24,8 @@ export const PROBLEM_TABLE = {
   'trip-not-found': { status: 404, title: 'Trip not found' },
   'plan-not-found': { status: 404, title: 'Plan not found' },
   'invalid-plan-state': { status: 409, title: 'Invalid plan state' },
+  // plans.md, section 3: an edit from an old revision.
+  'edit-conflict': { status: 409, title: 'Edit conflict' },
   'plan-invalid': { status: 422, title: 'Plan breaks a rule' },
   'rate-limited': { status: 429, title: 'Too many requests' },
   'model-unavailable': { status: 503, title: 'Model unavailable' },
@@ -200,6 +202,8 @@ const problemSchema = z.strictObject({
     .array(z.strictObject({ parameter: z.string(), detail: z.string().min(1) }))
     .min(1)
     .optional(),
+  // plans.md, section 5.8: only `edit-conflict` carries the plan as it is now.
+  currentPlan: z.record(z.string(), z.unknown()).optional(),
 });
 
 export type ProblemBody = z.infer<typeof problemSchema>;
@@ -244,6 +248,8 @@ export function expectProblem(res: Response, slug: Slug): ProblemBody {
   expect(body.status).toBe(status);
   if (slug === 'validation' || slug === 'plan-invalid') expect(body.errors).toBeDefined();
   else expect(body).not.toHaveProperty('errors');
+  if (slug === 'edit-conflict') expect(body.currentPlan).toBeDefined();
+  else expect(body).not.toHaveProperty('currentPlan');
   return body;
 }
 

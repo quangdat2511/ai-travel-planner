@@ -22,6 +22,7 @@ export const PROBLEMS = {
   'trip-not-found': { status: 404, title: 'Trip not found' },
   'plan-not-found': { status: 404, title: 'Plan not found' },
   'invalid-plan-state': { status: 409, title: 'Invalid plan state' },
+  'edit-conflict': { status: 409, title: 'Edit conflict' },
   'plan-invalid': { status: 422, title: 'Plan breaks a rule' },
   'rate-limited': { status: 429, title: 'Too many requests' },
   'model-unavailable': { status: 503, title: 'Model unavailable' },
@@ -40,6 +41,8 @@ export interface Problem {
   status: number;
   detail: string;
   errors?: ParameterError[];
+  /** `edit-conflict` only: the plan as it is now (docs/contract/plans.md, section 5.8). */
+  currentPlan?: unknown;
 }
 
 export const INTERNAL_DETAIL = 'Something went wrong on our side. Try again later.';
@@ -56,8 +59,9 @@ export function sendProblem(
   slug: ProblemSlug,
   detail: string,
   errors?: ParameterError[],
+  extra?: Pick<Problem, 'currentPlan'>,
 ): void {
-  const body = problem(slug, detail, errors);
+  const body = { ...problem(slug, detail, errors), ...extra };
   res.status(body.status).type('application/problem+json').set('Cache-Control', 'no-store');
   if (body.status === 401) res.set('WWW-Authenticate', 'Bearer');
   res.json(body);

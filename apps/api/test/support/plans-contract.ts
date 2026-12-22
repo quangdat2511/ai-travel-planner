@@ -58,6 +58,8 @@ export const planShape = z
     createdBy: z.string().regex(/^[a-z0-9-]{1,64}$/),
     status: z.enum(['proposed', 'draft', 'saved']),
     mode: z.enum(['agent', 'manual']),
+    revision: z.int().min(1),
+    updatedBy: z.string().regex(/^[a-z0-9-]{1,64}$/),
     prompt: z.string().nullable(),
     proposedPlaces: z.array(proposedPlaceShape).max(12),
     dayFrame: z.string().nullable(),
