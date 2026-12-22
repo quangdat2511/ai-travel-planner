@@ -22,6 +22,11 @@ export const envSchema = z.object({
   OPENROUTER_REASONING_EFFORT: z
     .enum(['none', 'minimal', 'low', 'medium', 'high', 'xhigh'])
     .optional(),
+  // The commit of the deploy. Render sets it on every deploy (docs/contract/version.md).
+  RENDER_GIT_COMMIT: z
+    .string()
+    .regex(/^[0-9a-f]{40}$/, 'must be a 40-character lowercase commit hash')
+    .optional(),
   // Daily per-account quota for starting new plans to protect the model key.
   PLAN_DAILY_LIMIT: z.coerce.number().int().min(1).default(20),
   // Password recovery is enabled when all three settings are present.

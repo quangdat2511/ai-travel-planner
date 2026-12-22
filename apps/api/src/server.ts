@@ -69,6 +69,7 @@ if (PASSWORD_RESET_PUBLIC_ORIGIN !== undefined) {
 const memoryAccounts = new InMemoryAccountRepository();
 
 const app = createApp({
+  ...(config.RENDER_GIT_COMMIT === undefined ? {} : { commit: config.RENDER_GIT_COMMIT }),
   places: new InMemoryPlaceRepository(dataset.places),
   menuOf: dataset.menuOf,
   planCatalog: catalogOf(dataset),

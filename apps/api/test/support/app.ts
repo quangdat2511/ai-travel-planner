@@ -38,6 +38,8 @@ export interface TestAppOptions {
   planAgentFactory?: (defaultAgent: PlanAgent) => PlanAgent;
   dailyPlanLimit?: number;
   passwordResetMailer?: PasswordResetMailer;
+  /** The commit hash that the host gives the deploy (docs/contract/version.md). */
+  commit?: string;
 }
 
 // One app per test: the fixture world, a clock the test controls, and a logger
@@ -94,6 +96,7 @@ export function makeTestApp(options: TestAppOptions = {}): TestApp {
     ...(options.loadPlanForecast === undefined
       ? {}
       : { loadPlanForecast: options.loadPlanForecast }),
+    ...(options.commit === undefined ? {} : { commit: options.commit }),
     now: clock.now,
     logger,
   });
