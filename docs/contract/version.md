@@ -36,3 +36,15 @@ set, for example on a developer machine, both fields are `null`. The server neve
 
 Any other method on this path gets `404 not-found`, as section 2 of [`get-places.md`](get-places.md)
 says for every unknown path.
+
+## 4. The footer
+
+The server also writes the commit into each page of the web app that it serves, before `</head>`:
+
+```html
+<meta name="atp-commit" content="8c03e25b7e0f4d6a9c1b2e3f4a5b6c7d8e9f0a1b" />
+```
+
+The footer reads this tag and shows the first 7 characters, linked to the commit on GitHub. So the
+footer needs no request. If the hash is not 40 lowercase hexadecimal characters, the page has no
+tag and the footer shows no version.
