@@ -303,6 +303,10 @@ Vitest, gitleaks and the six required checks on main) checked every pull request
 - PR #96. In the first local run with two accounts, the edit conflict banner was out of view. The
   assistant saw no change on the screen after the click. The banner now takes the focus and lists
   the stops of the other member.
+- Issue #81 (23 Dec 2026). The alert email used Gmail SMTP on port 465, and the assistant told the
+  member that it works on the deploy. The README already said that a free Render service blocks
+  that port. The assistant found it when it read the notifier again before the alert test. The
+  alert email now goes through the Resend API over HTTPS.
 - The CI eval model gave a red first attempt on three pull requests that do not change the eval.
   PR #92 failed `t05` (`CLOSED`, run `50978004909`). PR #93 failed `d08` (`ITEM_NOT_FOUND`, run
   `50979542272`). PR #96 failed `d11` (`CLOSED`, run `50989453450`). Each rerun with no change

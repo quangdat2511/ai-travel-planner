@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { migrateDown, migrateUp, readMigrations } from '../../src/db/migrate.js';
 import { computeDashboard, percentile } from '../../src/ops/metrics.js';
-import { alertMessage } from '../../src/ops/notifier.js';
+import { alertMessage, alertNotifierFrom } from '../../src/ops/notifier.js';
 import { InMemoryOpsStore, PostgresOpsStore, type AlertRecord } from '../../src/ops/store.js';
 import { scrub, Telemetry } from '../../src/ops/telemetry.js';
 import type { RunRecord } from '../../src/ops/trace.js';
@@ -137,6 +137,69 @@ describe('the SLO alert plan-latency-60s', () => {
     expect(message.text).toContain('2026-12-22T03:00:00.000Z');
     expect(message.text).toContain('50% of 4 requests');
     expect(message.text).toContain('https://ai-travel-planner-l9kk.onrender.com/ops');
+  });
+});
+
+describe('the alert email', () => {
+  const ALERT: AlertRecord = {
+    id: 'a-1',
+    rule: 'plan-latency-60s',
+    firedAt: '2026-12-22T03:00:00.000Z',
+    resolvedAt: null,
+    observed: 0.5,
+    threshold: 0.9,
+    windowRuns: 4,
+    notified: false,
+    message: 'Only 2 of 4 plan requests in the last hour returned within 60 s (target 90%).',
+  };
+  const GMAIL = { GMAIL_USER: 'sender@example.com', GMAIL_APP_PASSWORD: 'xxxxxxxxxxxxxxxx' };
+  const RESEND = { ALERT_EMAIL_TO: 'ops@example.com', RESEND_API_KEY: 'xxxx-test' };
+
+  it('goes over HTTPS through Resend, also when the Gmail settings are present', async () => {
+    const send = vi.fn<typeof fetch>(() => Promise.resolve(new Response('{}', { status: 200 })));
+    const notify = alertNotifierFrom(
+      { ...RESEND, ...GMAIL, PASSWORD_RESET_PUBLIC_ORIGIN: 'https://app.example.com' },
+      send,
+    );
+    await notify?.(ALERT);
+
+    expect(send).toHaveBeenCalledTimes(1);
+    const [url, init] = send.mock.calls[0] ?? [];
+    expect(url).toBe('https://api.resend.com/emails');
+    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer xxxx-test');
+    const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
+      text: string;
+    };
+    expect(body).toMatchObject({
+      from: 'onboarding@resend.dev',
+      to: ['ops@example.com'],
+      subject: '[AI Travel Planner] Alert plan-latency-60s fired',
+    });
+    expect(body.text).toContain('https://app.example.com/ops');
+  });
+
+  it('uses the verified sender when there is one', async () => {
+    const send = vi.fn<typeof fetch>(() => Promise.resolve(new Response('{}', { status: 200 })));
+    await alertNotifierFrom(
+      { ...RESEND, PASSWORD_RESET_FROM: 'no-reply@example.com' },
+      send,
+    )?.(ALERT);
+    const body = send.mock.calls[0]?.[1]?.body;
+    expect(JSON.parse(typeof body === 'string' ? body : '{}')).toMatchObject({
+      from: 'no-reply@example.com',
+    });
+  });
+
+  it('fails when the provider refuses it, and the error holds no address and no key', async () => {
+    const send = vi.fn<typeof fetch>(() => Promise.resolve(new Response('{}', { status: 403 })));
+    const notify = alertNotifierFrom(RESEND, send);
+    await expect(notify?.(ALERT)).rejects.toThrow('Email provider returned HTTP 403.');
+  });
+
+  it('is off without an address or without a provider, and Gmail is the second choice', () => {
+    expect(alertNotifierFrom({ ...GMAIL, RESEND_API_KEY: 'xxxx-test' })).toBeNull();
+    expect(alertNotifierFrom({ ALERT_EMAIL_TO: 'ops@example.com' })).toBeNull();
+    expect(alertNotifierFrom({ ALERT_EMAIL_TO: 'ops@example.com', ...GMAIL })).not.toBeNull();
   });
 });
 

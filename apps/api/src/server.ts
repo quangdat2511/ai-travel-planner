@@ -15,7 +15,7 @@ import { loadDataset } from './data/dataset.js';
 import { assertMigrated, readMigrations } from './db/migrate.js';
 import { connectPostgres } from './db/postgres.js';
 import { InMemoryGroupRepository, PostgresGroupRepository } from './groups/repository.js';
-import { createGmailAlertNotifier } from './ops/notifier.js';
+import { alertNotifierFrom } from './ops/notifier.js';
 import { InMemoryOpsStore, PostgresOpsStore } from './ops/store.js';
 import { Telemetry } from './ops/telemetry.js';
 import { PostgresReportRepository } from './reports/repository.js';
@@ -81,20 +81,7 @@ const telemetry = new Telemetry({
   write: (line) => {
     process.stdout.write(`${line}\n`);
   },
-  notifier:
-    config.ALERT_EMAIL_TO !== undefined &&
-    GMAIL_USER !== undefined &&
-    GMAIL_APP_PASSWORD !== undefined
-      ? createGmailAlertNotifier({
-          user: GMAIL_USER,
-          appPassword: GMAIL_APP_PASSWORD,
-          to: config.ALERT_EMAIL_TO,
-          opsUrl:
-            PASSWORD_RESET_PUBLIC_ORIGIN === undefined
-              ? null
-              : new URL('/ops', PASSWORD_RESET_PUBLIC_ORIGIN).toString(),
-        })
-      : null,
+  notifier: alertNotifierFrom(config),
 });
 
 const app = createApp({
