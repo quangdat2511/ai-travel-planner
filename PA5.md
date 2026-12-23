@@ -68,7 +68,8 @@ A test applies the down file of each migration, so each step 1 command is tested
 
 ## Parts that the product owners cut
 
-No part is cut. Parts 3, 9 and 10 (issues #85, #84 and #86) are still in progress on 22 Dec 2026.
+No part is cut. Parts 3 and 10 are in PR #102 and PR #101. Part 9 (issue #84) is still in progress
+on 23 Dec 2026.
 This section names each cut with the link to its decision before the tag, if the product owners
 cut one.
 
@@ -89,10 +90,13 @@ The objective `plan-latency-60s`: 90% of the agent requests of the last 60 minut
 within 60 seconds. A request that ends in an error counts as a bad request. With fewer than 3
 agent requests in the window, the alert does not change.
 
-The alert fires when the share of good requests falls under 90%. The server stores the alert,
-writes the log line `alert.fired`, and sends an email to `ALERT_EMAIL_TO`. When the share is 90% or
-more again, the server resolves the alert and writes `alert.resolved`. The history is in the SLO
-tab of `/ops`.
+The alert fires when the share of good requests falls under 90%. The server stores the alert and
+writes the log line `alert.fired`. When the share is 90% or more again, the server resolves the
+alert and writes `alert.resolved`. The history is in the SLO tab of `/ops`.
+
+With `ALERT_EMAIL_TO` and `RESEND_API_KEY`, the server also sends an email through the Resend API.
+The history shows for each alert if the email was sent. Gmail SMTP does not work on the deploy,
+because a free Render service blocks it.
 
 ## Manual mode and the agent
 

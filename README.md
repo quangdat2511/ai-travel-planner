@@ -93,6 +93,10 @@ To send through Resend, set the following.
 - `RESEND_API_KEY` is the server-side key used to send the email through the
   [Resend Email API](https://resend.com/docs/api-reference/emails/send-email).
 
+The SLO alert sends its email to `ALERT_EMAIL_TO`. It uses `RESEND_API_KEY` when it is present, and
+the Gmail settings otherwise. Without `PASSWORD_RESET_FROM`, the sender is `onboarding@resend.dev`,
+which delivers only to the address of the Resend account that owns the key.
+
 For local development, set the origin and your provider's settings in the root `.env` and restart
 `npm run dev`.
 If the API starts with `data in memory, lost on restart`, sign up again after the restart before
