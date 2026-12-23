@@ -28,6 +28,62 @@ export function createGmailAlertNotifier({
   };
 }
 
+/** Resend's own sender. It delivers only to the address of the Resend account that owns the key. */
+const RESEND_TEST_SENDER = 'onboarding@resend.dev';
+
+/** Sends each fired alert through the Resend API. A free Render service allows HTTPS, not SMTP. */
+export function createResendAlertNotifier(
+  { apiKey, from, to, opsUrl }: { apiKey: string; from: string; to: string; opsUrl: string | null },
+  send: typeof fetch = fetch,
+): AlertNotifier {
+  return async (alert: AlertRecord) => {
+    const response = await send('https://api.resend.com/emails', {
+      method: 'POST',
+      redirect: 'error',
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from, to: [to], ...alertMessage(alert, opsUrl) }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    await response.body?.cancel();
+    if (!response.ok) {
+      throw new Error(`Email provider returned HTTP ${String(response.status)}.`);
+    }
+  };
+}
+
+export interface AlertEmailSettings {
+  ALERT_EMAIL_TO?: string | undefined;
+  RESEND_API_KEY?: string | undefined;
+  PASSWORD_RESET_FROM?: string | undefined;
+  GMAIL_USER?: string | undefined;
+  GMAIL_APP_PASSWORD?: string | undefined;
+  PASSWORD_RESET_PUBLIC_ORIGIN?: string | undefined;
+}
+
+/** Resend first, then Gmail, else no email (docs/contract/ops.md, section 7). */
+export function alertNotifierFrom(
+  settings: AlertEmailSettings,
+  send: typeof fetch = fetch,
+): AlertNotifier | null {
+  const to = settings.ALERT_EMAIL_TO;
+  if (to === undefined) return null;
+  const origin = settings.PASSWORD_RESET_PUBLIC_ORIGIN;
+  const opsUrl = origin === undefined ? null : new URL('/ops', origin).toString();
+  if (settings.RESEND_API_KEY !== undefined) {
+    const from = settings.PASSWORD_RESET_FROM ?? RESEND_TEST_SENDER;
+    return createResendAlertNotifier({ apiKey: settings.RESEND_API_KEY, from, to, opsUrl }, send);
+  }
+  if (settings.GMAIL_USER !== undefined && settings.GMAIL_APP_PASSWORD !== undefined) {
+    return createGmailAlertNotifier({
+      user: settings.GMAIL_USER,
+      appPassword: settings.GMAIL_APP_PASSWORD,
+      to,
+      opsUrl,
+    });
+  }
+  return null;
+}
+
 export function alertMessage(
   alert: AlertRecord,
   opsUrl: string | null,
