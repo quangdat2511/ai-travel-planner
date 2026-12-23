@@ -102,7 +102,7 @@ describe('PostgresCompanionRepository', () => {
   it('reverts 0011_companions cleanly with migrateDown', async () => {
     const db = await pgliteDb();
     try {
-      const migrations = await readMigrations();
+      const migrations = (await readMigrations()).filter(({ version }) => version <= '0011');
       await migrateUp(db, migrations);
       expect(await migrateDown(db, migrations)).toBe('0011');
       const [row] = await db.query<{ name: string | null }>(

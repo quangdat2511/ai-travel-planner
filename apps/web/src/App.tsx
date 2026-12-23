@@ -11,6 +11,7 @@ import { OpsPage } from './pages/OpsPage.js';
 import { ForgotPasswordPage, ResetPasswordPage } from './pages/PasswordRecoveryPage.js';
 import { PlaceDetailPage } from './pages/PlaceDetailPage.js';
 import { PlansPage } from './pages/PlansPage.js';
+import { PostsPage } from './pages/PostsPage.js';
 import { SearchPage } from './pages/SearchPage.js';
 
 function currentPathname(): string {
@@ -152,6 +153,19 @@ export function App() {
         <CompanionsPage
           onGoToAuth={() => {
             navigate('/account');
+          }}
+        />
+      );
+    }
+
+    if (pathname === '/posts') {
+      return (
+        <PostsPage
+          onGoToAuth={() => {
+            navigate('/account');
+          }}
+          onOpenPlace={(placeId) => {
+            navigate(`/places/${encodeURIComponent(placeId)}`);
           }}
         />
       );

@@ -7,6 +7,13 @@
     "interests": ["street_food", "history"]
   },
   {
+    "email": "business@example.test",
+    "displayName": "Test business",
+    "password": "change this business pass phrase",
+    "role": "business",
+    "interests": ["food", "cafe"]
+  },
+  {
     "email": "admin@example.test",
     "displayName": "Test admin",
     "password": "change this pass phrase too",
