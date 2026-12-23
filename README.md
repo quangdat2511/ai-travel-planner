@@ -218,8 +218,8 @@ whole git history with gitleaks on every pull request.
 
 ## Model and spending cap
 
-The deploy calls `deepseek/deepseek-v4.1-flash-1017` through OpenRouter (`relace/fp4` provider,
-`reasoning.effort = low`). The key stays in the environment variables of the backend (`.env` locally,
+The deploy calls `deepseek/deepseek-v4.1-flash-1017` through OpenRouter (`reasoning.effort = low`,
+no fixed provider). The key stays in the environment variables of the backend (`.env` locally,
 Render for the deploy). It never reaches the browser. The variables on Render are:
 
 | Variable                      | Value on the deploy                    |
@@ -227,17 +227,19 @@ Render for the deploy). It never reaches the browser. The variables on Render ar
 | `OPENROUTER_API_KEY`          | the team's OpenRouter API key (secret) |
 | `OPENROUTER_BASE_URL`         | `https://openrouter.ai/api/v1`         |
 | `OPENROUTER_MODEL`            | `deepseek/deepseek-v4.1-flash-1017`    |
-| `OPENROUTER_PROVIDER`         | `relace/fp4`                           |
+| `OPENROUTER_PROVIDER`         | not set, so OpenRouter picks one       |
 | `OPENROUTER_REASONING_EFFORT` | `low`                                  |
 | `OPENROUTER_MODE`             | not set, so the default `api` applies  |
 
 The client works with any provider that has an OpenAI-compatible `chat/completions` endpoint.
 
-- Cost per plan: `deepseek/deepseek-v4.1-flash-1017` via `relace/fp4` on OpenRouter is priced at
-  US\$0.08 per 1M input tokens and US\$0.10 per 1M output tokens (roughly US\$0.0014 per 15k-input /
-  2k-output plan). The CI `eval` job uses `upstage/solar-mini-4-5` on OpenRouter (US\$0.01 per 1M
+- Cost per plan: the first plan after the change of 23 Dec 2026 cost US\$0.0028 (`/ops`, plan
+  `d5ef8c01`). The price depends on the provider that OpenRouter picks. The CI `eval` job uses `upstage/solar-mini-4-5` on OpenRouter (US\$0.01 per 1M
   input tokens and US\$0.04 per 1M output tokens, roughly US\$0.004 for a full 15-request CI run). A
   spending cap is configured on the OpenRouter API key.
+- Provider: do not set `OPENROUTER_PROVIDER` on the deploy. The client allows no other provider
+  when it is set. On 22 and 23 Dec 2026 the deploy had `relace/fp4`, OpenRouter no longer listed it,
+  and every agent request failed with HTTP 404 (`PA5.md`, "The alert fired on the deploy").
 - Retries and availability: transient HTTP `429` / `500` / `503` responses are retried after 10, 15,
   20, and 20 seconds inside the 90-second limit of the agent. If the call still fails, the API
   answers `503 model-unavailable` (`docs/contract/plans.md`, section 3).
