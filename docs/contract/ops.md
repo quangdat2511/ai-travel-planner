@@ -146,6 +146,15 @@ most 60000, the request is good. A Save is not an agent request.
 
 After each agent run, the server counts the agent requests of the last 60 minutes. With fewer than
 3, nothing changes. If the share of good requests is under 90% and no alert of the rule is open,
-the alert fires. The server stores it and writes the log line `alert.fired`. If the Gmail settings
-and `ALERT_EMAIL_TO` are present, the server also sends an email to `ALERT_EMAIL_TO`. If the share is 90% or more and an alert is
-open, the server resolves it and writes `alert.resolved`.
+the alert fires. The server stores it and writes the log line `alert.fired`. If the share is 90% or
+more and an alert is open, the server resolves it and writes `alert.resolved`.
+
+If `ALERT_EMAIL_TO` is present, the server also sends an email to that address:
+
+- With `RESEND_API_KEY`, it sends through the Resend API over HTTPS. The sender is
+  `PASSWORD_RESET_FROM`, or `onboarding@resend.dev` without it.
+- Without `RESEND_API_KEY`, it sends through Gmail SMTP with `GMAIL_USER` and
+  `GMAIL_APP_PASSWORD`. A free Render service blocks SMTP, so Gmail works on other hosts only.
+
+After the email, the server writes `alert.notified`. If the provider refuses the email, the server
+writes `alert.notify_failed`, and the alert stays in the history with `notified` false.
