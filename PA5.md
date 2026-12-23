@@ -98,6 +98,29 @@ With `ALERT_EMAIL_TO` and `RESEND_API_KEY`, the server also sends an email throu
 The history shows for each alert if the email was sent. Gmail SMTP does not work on the deploy,
 because a free Render service blocks it.
 
+### The alert fired on the deploy
+
+The alert fired for a real outage on 22 Dec 2026 at 14:57:14 (UTC+7), or `07:57:14.590Z` in the log.
+Its id is `1513068a-0eca-4447-89a3-7f28635002bf`, and it is in the SLO tab of `/ops`.
+
+| Time (UTC+7)        | What the logs show                                                                                      |
+| ------------------- | ------------------------------------------------------------------------------------------------------- |
+| 22 Dec, 14:54:08    | The first failed agent request, plan `76e28492`: `http_error` after 0.9 s                               |
+| 22 Dec, 14:57:14    | The third failed request in the hour, plan `4898be3a`, ends. The alert fires: 0 of 3 requests were good |
+| 22 Dec, 15:04:36    | The last of 10 failed agent requests of that day                                                        |
+| 23 Dec, about 13:44 | We open `/ops`, see the alert, and send one request. The answer names HTTP 404                          |
+| 23 Dec, 13:58:29    | The first good request after the fix, plan `d5ef8c01`: 9.5 s for the places and 7.3 s for the schedule  |
+
+The deploy had one fixed provider, `relace/fp4`, and the client allowed no other one. OpenRouter no
+longer listed that provider for our model. We removed `OPENROUTER_PROVIDER` on Render, so OpenRouter
+now picks a provider that is up.
+
+The alert worked, but nobody saw it for about 23 hours. The server sent no email, so `notified` is
+false. The email address was not set on that day, and the Gmail path does not work on the deploy.
+
+The runs of 23 Dec also hold one failed request with the model `deepseek/alert-drill`. We set that
+wrong name for a planned test of the alert, before we knew that the alert had fired. We removed it.
+
 ## Manual mode and the agent
 
 The comparison of the two modes on 10 requests is in
