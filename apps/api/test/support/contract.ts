@@ -24,6 +24,8 @@ export const PROBLEM_TABLE = {
   'trip-not-found': { status: 404, title: 'Trip not found' },
   'plan-not-found': { status: 404, title: 'Plan not found' },
   'invalid-plan-state': { status: 409, title: 'Invalid plan state' },
+  // docs/contract/posts.md, section 2.
+  'invalid-post-state': { status: 409, title: 'Invalid post state' },
   // plans.md, section 3: an edit from an old revision.
   'edit-conflict': { status: 409, title: 'Edit conflict' },
   'plan-invalid': { status: 422, title: 'Plan breaks a rule' },

@@ -22,6 +22,7 @@ export const PROBLEMS = {
   'trip-not-found': { status: 404, title: 'Trip not found' },
   'plan-not-found': { status: 404, title: 'Plan not found' },
   'invalid-plan-state': { status: 409, title: 'Invalid plan state' },
+  'invalid-post-state': { status: 409, title: 'Invalid post state' },
   'edit-conflict': { status: 409, title: 'Edit conflict' },
   'plan-invalid': { status: 422, title: 'Plan breaks a rule' },
   'check-in-required': { status: 403, title: 'Check-in required' },

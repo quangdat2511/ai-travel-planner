@@ -8,6 +8,7 @@ import type { Db, SqlClient } from '../../src/db/db.js';
 import { assertMigrated, migrateDown, migrateUp, readMigrations } from '../../src/db/migrate.js';
 import { PostgresGroupRepository } from '../../src/groups/repository.js';
 import { PostgresPlaceReviewRepository } from '../../src/places/reviews.js';
+import { PostgresPostRepository } from '../../src/posts/repository.js';
 import { PostgresUserPlaceRepository } from '../../src/users/user-places.js';
 import { migratedDb, pgliteDb, tableNames } from '../support/pglite.js';
 
@@ -77,7 +78,7 @@ beforeEach(async () => {
 });
 
 describe('migration 0001_initial', () => {
-  it('creates, with 0002, 0003, 0006, 0009, 0010 and 0011, the tables of accounts, sessions, groups, invites, places, reviews, trips, plans, ops, reports and companions', async () => {
+  it('creates, with 0002, 0003, 0006, 0009, 0010, 0011 and 0012, the tables of accounts, sessions, groups, invites, places, reviews, trips, plans, ops, reports, companions and posts', async () => {
     expect(await tableNames(db)).toEqual([
       'companion_blocks',
       'companion_profiles',
@@ -91,6 +92,9 @@ describe('migration 0001_initial', () => {
       'place_reviews',
       'plan_reports',
       'plans',
+      'post_comments',
+      'post_likes',
+      'posts',
       'schema_migrations',
       'sessions',
       'trips',
@@ -359,6 +363,92 @@ describe('PostgresPlaceReviewRepository', () => {
       expect(await tableNames(scratch)).not.toContain('place_reviews');
       await migrateUp(scratch, migrations);
       expect(await tableNames(scratch)).toContain('place_reviews');
+    } finally {
+      await scratch.close();
+    }
+  }, 15_000);
+});
+
+describe('PostgresPostRepository', () => {
+  it('stores moments, business ads, moderation, likes, comments and reverts 0012 cleanly', async () => {
+    await addUser(db, 'u-1', 'traveler');
+    await addUser(db, 'u-biz', 'business');
+    await addUser(db, 'u-admin', 'admin');
+    const posts = new PostgresPostRepository(db);
+    const t1 = new Date('2026-12-23T07:00:00Z');
+    const t2 = new Date('2026-12-23T08:00:00Z');
+
+    const moment = await posts.create({
+      id: 'post-1',
+      authorId: 'u-1',
+      kind: 'moment',
+      status: 'approved',
+      content: 'Buổi sáng ở Quận 1',
+      placeId: 'p001',
+      photoUrl: null,
+      createdAt: t1,
+    });
+    expect(moment.status).toBe('approved');
+    expect(moment.authorDisplayName).toBe('User u-1');
+
+    const ad = await posts.create({
+      id: 'post-2',
+      authorId: 'u-biz',
+      kind: 'ad',
+      status: 'pending',
+      content: 'Ưu đãi cuối tuần',
+      placeId: null,
+      photoUrl: 'https://example.com/ad.jpg',
+      createdAt: t2,
+    });
+    expect(ad.status).toBe('pending');
+    expect((await posts.list({ status: 'approved', limit: 50 }, 'u-1')).map((p) => p.id)).toEqual([
+      'post-1',
+    ]);
+
+    const approved = await posts.moderate(
+      'post-2',
+      { status: 'approved', reviewedBy: 'u-admin', reviewedAt: t2, rejectionReason: null },
+      'u-admin',
+    );
+    expect(approved?.status).toBe('approved');
+    expect((await posts.list({ status: 'approved', limit: 50 }, 'u-1')).map((p) => p.id)).toEqual([
+      'post-2',
+      'post-1',
+    ]);
+
+    expect(await posts.like('post-2', 'u-1', t2)).toBe(1);
+    expect(await posts.like('post-2', 'u-1', t2)).toBe(1);
+    const fetched = await posts.findById('post-2', 'u-1');
+    expect(fetched?.likedByMe).toBe(true);
+    expect(fetched?.likeCount).toBe(1);
+
+    const comment = await posts.createComment({
+      id: 'cmt-1',
+      postId: 'post-2',
+      authorId: 'u-1',
+      content: 'Hấp dẫn quá!',
+      createdAt: t2,
+    });
+    expect(comment.authorDisplayName).toBe('User u-1');
+    expect((await posts.listComments('post-2')).map((c) => c.id)).toEqual(['cmt-1']);
+    expect((await posts.findById('post-2', 'u-1'))?.commentCount).toBe(1);
+
+    expect(await posts.unlike('post-2', 'u-1')).toBe(0);
+    expect(await posts.delete('post-2')).toBe(true);
+    expect(await posts.findById('post-2', 'u-1')).toBeNull();
+
+    const scratch = await pgliteDb();
+    try {
+      const migrations = (await readMigrations()).filter(({ version }) => version <= '0012');
+      await migrateUp(scratch, migrations);
+      await migrateDown(scratch, migrations);
+      const tables = await tableNames(scratch);
+      expect(tables).not.toContain('posts');
+      expect(tables).not.toContain('post_likes');
+      expect(tables).not.toContain('post_comments');
+      await migrateUp(scratch, migrations);
+      expect(await tableNames(scratch)).toContain('posts');
     } finally {
       await scratch.close();
     }

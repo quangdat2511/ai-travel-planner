@@ -23,6 +23,8 @@ import { InMemoryReportRepository, type ReportRepository } from './reports/repos
 import type { PlaceRepository } from './places/repository.js';
 import { InMemoryPlaceReviewRepository, type PlaceReviewRepository } from './places/reviews.js';
 import { placesRouter } from './places/routes.js';
+import { InMemoryPostRepository, type PostRepository } from './posts/repository.js';
+import { postsRouter } from './posts/routes.js';
 import {
   FakePlanAgent,
   ModelPlanAgent,
@@ -82,6 +84,8 @@ export interface AppDeps {
   companions?: CompanionRepository;
   /** Place reviews (docs/contract/user-places.md). */
   reviews?: PlaceReviewRepository;
+  /** Moments, admin-approved business ads, likes and comments (docs/contract/posts.md). */
+  posts?: PostRepository;
   now?: () => Date;
   logger?: Logger;
 }
@@ -92,6 +96,7 @@ export function createApp(deps: AppDeps): Express {
   const reports = deps.reports ?? new InMemoryReportRepository();
   const companions = deps.companions ?? new InMemoryCompanionRepository(deps.accounts);
   const reviews = deps.reviews ?? new InMemoryPlaceReviewRepository(deps.accounts);
+  const posts = deps.posts ?? new InMemoryPostRepository(deps.accounts);
   const logger = deps.logger ?? telemetry;
   const app = express();
   app.disable('x-powered-by');
@@ -151,6 +156,15 @@ export function createApp(deps: AppDeps): Express {
       sessions: deps.sessions,
       modelClient: deps.modelClient ?? null,
       telemetry,
+      now,
+    }),
+  );
+  v1.use(
+    '/posts',
+    postsRouter({
+      posts,
+      places: deps.places,
+      sessions: deps.sessions,
       now,
     }),
   );
