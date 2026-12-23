@@ -18,6 +18,7 @@ export const PROBLEM_TYPES = {
   tripNotFound: `${PROBLEM_TYPE_BASE}trip-not-found`,
   planNotFound: `${PROBLEM_TYPE_BASE}plan-not-found`,
   invalidPlanState: `${PROBLEM_TYPE_BASE}invalid-plan-state`,
+  invalidPostState: `${PROBLEM_TYPE_BASE}invalid-post-state`,
   planInvalid: `${PROBLEM_TYPE_BASE}plan-invalid`,
   editConflict: `${PROBLEM_TYPE_BASE}edit-conflict`,
   checkInRequired: `${PROBLEM_TYPE_BASE}check-in-required`,
@@ -189,6 +190,10 @@ const PROBLEM_MESSAGES: Readonly<Record<KnownProblemKind, { title: string; detai
   invalidPlanState: {
     title: 'Trạng thái lịch trình không hợp lệ',
     detail: 'Không thể thực hiện thao tác này ở trạng thái hiện tại của lịch trình.',
+  },
+  invalidPostState: {
+    title: 'Trạng thái bài đăng không hợp lệ',
+    detail: 'Chỉ bài quảng cáo của doanh nghiệp mới cần duyệt hoặc từ chối.',
   },
   planInvalid: {
     title: 'Lịch trình vi phạm quy tắc',
