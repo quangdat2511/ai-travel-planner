@@ -131,7 +131,8 @@ wrong name for a planned test of the alert, before we knew that the alert had fi
 ## Manual mode and the agent
 
 The comparison of the two modes on 10 requests is in
-[`docs/manual-vs-agent.md`](docs/manual-vs-agent.md).
+[`docs/manual-vs-agent.md`](docs/manual-vs-agent.md). The median of agent time ÷ manual time is
+0.53, so the agent misses the target of at most half.
 
 ## Post-mortem
 
