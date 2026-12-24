@@ -280,6 +280,12 @@ Vitest, gitleaks and the six required checks on main) checked every pull request
 - Ho Van Khai and Nguyen Gia Huy add their tool and their parts with their pull requests for
   issues #84 to #87.
 
+## Model and real cost
+
+The deploy runs `deepseek/deepseek-v4.1-flash-1017` on OpenRouter. The first plan after the provider
+change of 23 Dec 2026 cost US$0.0028 (plan `d5ef8c01`). We read the cost in `/ops`, which adds up the
+cost of each model call of the plan. The price depends on the provider that OpenRouter picks.
+
 ## Changed
 
 - PR #92 (22 Dec 2026). The first version of the SLO alert fired several alerts for one fall. Two
