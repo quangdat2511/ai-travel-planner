@@ -319,6 +319,11 @@ cost of each model call of the plan. The price depends on the provider that Open
 - Issue #81. The assistant blamed the fixed provider `relace/fp4` for the HTTP 404. Six requests
   after the change still failed, because Render had not finished the deploy. The member sent a
   screenshot of the queue. The agent worked after the deploy with no fixed provider (`PA5.md`).
+- PR #92 (found on 24 Dec 2026). The assistant wrote `openToSaveMs` from the creation time of the
+  plan. For an agent plan, that instant comes after the agent proposed the places, so the value left
+  out the first agent phase (9 to 18 seconds). The old test only asked for a number. We found it when
+  we computed the times again from the raw `plan.requested` and `plan.saved` lines of
+  `docs/manual-vs-agent.md`. The new test advances the clock in the first agent phase.
 - The CI eval model gave a red first attempt on three pull requests that do not change the eval.
   PR #92 failed `t05` (`CLOSED`, run `50978004909`). PR #93 failed `d08` (`ITEM_NOT_FOUND`, run
   `50979542272`). PR #96 failed `d11` (`CLOSED`, run `50989453450`). Each rerun with no change
