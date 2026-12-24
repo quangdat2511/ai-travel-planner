@@ -277,8 +277,11 @@ Vitest, gitleaks and the six required checks on main) checked every pull request
   it wrote the contract change first, then the tests and the code, and ran the app in its browser
   pane. The member does three steps by hand: the Render variables, the alert that fires on the
   deploy, and the video.
-- Ho Van Khai and Nguyen Gia Huy add their tool and their parts with their pull requests for
-  issues #84 to #87.
+- Nguyen Gia Huy: Antigravity (Gemini). It wrote Your places — want-to-go list, check-ins, visited
+  map, and check-in-gated reviews (#85, PR #102), Travel companions — opt-in, AI match score, block
+  and report (#86, PR #101), and the 10-request manual mode vs. agent comparison report (#87, PR
+  #107 and PR #109).
+- Ho Van Khai adds his tool and his part for issue #84 in his pull request.
 
 ## Model and real cost
 
@@ -328,6 +331,19 @@ cost of each model call of the plan. The price depends on the provider that Open
   PR #92 failed `t05` (`CLOSED`, run `50978004909`). PR #93 failed `d08` (`ITEM_NOT_FOUND`, run
   `50979542272`). PR #96 failed `d11` (`CLOSED`, run `50989453450`). Each rerun with no change
   passed. A comment on each pull request records the red attempt, and nothing hides it.
+- PR #101 and PR #102 (22 Dec 2026, Nguyen Gia Huy). Both parallel feature branches generated
+  migration `0010_*` (`0010_place_reviews` in #85 and `0010_companions` in #86). After PR #102
+  merged first, merging `origin/main` into `feat/companions-pr` (`35012eb`) and running
+  `npm run check` caught the migration number collision and unit test mismatches in
+  `apps/api/test/unit/postgres.test.ts` and `companions.test.ts`. We renumbered the companions
+  migration to `0011_companions` and updated the tests.
+- PR #107 and PR #109 (24 Dec 2026, Nguyen Gia Huy). For the first pass on issue #87 (PR #107,
+  `0bc3de4`), the assistant ran a scripted API benchmark instead of interactive web UI runs,
+  producing an artificial median `agent ÷ manual` of `0.1967` (`19.7%`). Reviewing the raw
+  `plan.requested` and `plan.saved` logs against PA#5 Criterion 4 caught both the non-interactive
+  measurement and the missing `propose_places` time (fixed in PR #108). Huy re-ran all 20 plans by
+  hand in the web UI (PR #109, `26869bc`), yielding an honest median of `0.5281` (`52.8%`) and real
+  validator blocks in manual mode (`r01`: 5 violations, `r10`: 1 violation).
 
 ## Rejected
 
@@ -342,3 +358,11 @@ cost of each model call of the plan. The price depends on the provider that Open
 - A sign-in on the deploy for the test of report a problem. The assistant does not type a
   password on the deploy. It checked report a problem on a local server with test accounts, and
   the deploy only through `GET /v1/version`.
+- Keeping the scripted comparison table from PR #107 (`0.1967` median, which met the `<= 0.50`
+  target) instead of re-running by hand (Nguyen Gia Huy, #87). Criterion 4 requires real manual vs.
+  agent runs in the web UI, so we discarded the scripted numbers even though the honest hand-timed
+  runs missed the `0.50` target at `0.5281`.
+- Sending user display names, emails, or user ids to the model for companion match scoring (Nguyen
+  Gia Huy, #86, PR #101). Rejected to keep personal details out of model prompts (`CLAUDE.md`);
+  `scoreCompanions` sends only interests and opaque candidate indexes, with a deterministic
+  fallback when the model is absent or fails.
