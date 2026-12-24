@@ -55,6 +55,7 @@ PA#5 Criterion 4 evaluation on the public deployment (`https://ai-travel-planner
 - **Request `r02` (`1.09x` slower — `151.50 s` agent vs. `139.21 s` manual):**
   - `r02` is a 3-member group with mixed interests and asymmetric caps (`150k` / `350k` / none). The agent's `propose_places` took `18.20 s` and `build_schedule` took `45.28 s` (`63.5 s` of model wait time alone), plus ~`88 s` of human inspection of the 3-person menu split before Save.
   - In manual mode immediately afterward, knowing which stops fit the `150k` cap, Huy assembled and saved the 3-stop schedule in `139.21 s`.
+  - The agent also stopped at its limit of 12 tool calls in `build_schedule` (`limitReached: tool_calls`, 4 calls in `propose_places` and 8 in `build_schedule`). It returned its best draft with one warning. Huy saved that draft with no edit, and the validator accepted it at Save. It is the only one of the 10 agent runs that reached a limit.
 - **Validator blocks in manual mode:**
   - On `r01`, the validator blocked 5 violations across 3 refused Save attempts (`422 plan-invalid`) before Huy fixed the timing/items and saved (`706.60 s`). On `r10`, the validator blocked 1 violation on the first Save attempt of the 2-day manual schedule (`205.39 s`). Every agent schedule passed Save on the first try with `0` user edits.
 

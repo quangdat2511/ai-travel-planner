@@ -117,6 +117,7 @@ Its id is `1513068a-0eca-4447-89a3-7f28635002bf`, and it is in the SLO tab of `/
 | 22 Dec, 15:04:36    | The last of 10 failed agent requests of that day                                                        |
 | 23 Dec, about 13:44 | We open `/ops`, see the alert, and send one request. The answer names HTTP 404                          |
 | 23 Dec, 13:58:29    | The first good request after the fix, plan `d5ef8c01`: 9.5 s for the places and 7.3 s for the schedule  |
+| 23 Dec, 19:05:19    | The alert resolves: 90% or more of the requests of the last hour are good                               |
 
 The deploy had one fixed provider, `relace/fp4`, and the client allowed no other one. OpenRouter no
 longer listed that provider for our model. We removed `OPENROUTER_PROVIDER` on Render, so OpenRouter
