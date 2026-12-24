@@ -281,7 +281,10 @@ Vitest, gitleaks and the six required checks on main) checked every pull request
   map, and check-in-gated reviews (#85, PR #102), Travel companions — opt-in, AI match score, block
   and report (#86, PR #101), and the 10-request manual mode vs. agent comparison report (#87, PR
   #107 and PR #109).
-- Ho Van Khai adds his tool and his part for issue #84 in his pull request.
+- Ho Van Khai: Antigravity (Gemini). It wrote travel moment posts, admin-approved business
+  advertisements, likes, comments, migration `0012_posts`, `docs/contract/posts.md`, the `business`
+  seed example in `apps/api/seed/accounts.example.json`, and `PostsPage` with contract, PGlite, and
+  web tests (#84, PR #105).
 
 ## Model and real cost
 
@@ -344,6 +347,15 @@ cost of each model call of the plan. The price depends on the provider that Open
   measurement and the missing `propose_places` time (fixed in PR #108). Huy re-ran all 20 plans by
   hand in the web UI (PR #109, `26869bc`), yielding an honest median of `0.5281` (`52.8%`) and real
   validator blocks in manual mode (`r01`: 5 violations, `r10`: 1 violation).
+- PR #105 (23 Dec 2026, Ho Van Khai). `InMemoryPostRepository` fell back to role `traveler` when
+  `makeTestApp()` seeded session roles (`u-biz`) without matching account records, so a business ad
+  returned `authorRole: "traveler"` instead of `"business"`. The contract test
+  (`posts.contract.test.ts`) caught it, and we fixed it by carrying the session's `authorRole` as a
+  fallback in the in-memory store. Running `npm run check` also caught three more issues before
+  push: migration `0012_posts` broke `companions.test.ts` (which asserted `migrateDown` reverted
+  `0011` without filtering `version <= '0011'`), ESLint flagged synchronous `setState` inside
+  `useEffect` and deprecated `FormEvent` in `PostsPage.tsx`, and the web test failed because
+  `AuthProvider` needed `loadSession` instead of only mocking `/v1/me`.
 
 ## Rejected
 
@@ -366,3 +378,7 @@ cost of each model call of the plan. The price depends on the provider that Open
   Gia Huy, #86, PR #101). Rejected to keep personal details out of model prompts (`CLAUDE.md`);
   `scoreCompanions` sends only interests and opaque candidate indexes, with a deterministic
   fallback when the model is absent or fails.
+- Putting ad moderation endpoints under `/v1/ops/*` and adding a duplicate moderation tab inside
+  `OpsPage.tsx` (Ho Van Khai, #84, PR #105). Rejected because `/v1/ops/*` is specified as read-only
+  observability (`docs/contract/ops.md`); moderation stays on `/v1/posts/:postId/approve` and
+  `/reject` with admin-only `Chờ duyệt` and `Đã từ chối` tabs directly on `/posts`.
