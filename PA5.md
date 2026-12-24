@@ -66,12 +66,19 @@ revert that migration first.
 
 A test applies the down file of each migration, so each step 1 command is tested.
 
-## Parts that the product owners cut
+## Scope and the parts that the product owners cut
 
-No part is cut. Parts 3 and 10 are in PR #102 and PR #101. Part 9 (issue #84) is still in progress
-on 23 Dec 2026.
-This section names each cut with the link to its decision before the tag, if the product owners
-cut one.
+No part is cut. The ten parts of section 4 of the brief are all in the deploy.
+PA#3 and PA#4 delivered search, groups with caps and the agent. PA#5 added these parts:
+
+| Part                | Pull request | Where to try it                                       |
+| ------------------- | ------------ | ----------------------------------------------------- |
+| 3. Your places      | PR #102      | "Địa điểm của bạn", and the reviews of a place        |
+| 6. Both modes       | PR #94       | "Lập kế hoạch", choice "Tự lập lịch trình (thủ công)" |
+| 7. Editing together | PR #96       | a saved plan, button "Sửa lịch trình cùng nhóm"       |
+| 8. Report a problem | PR #97       | a stop of a plan, button "Báo lỗi điểm dừng"          |
+| 9. Posts            | PR #105      | "Bài đăng". A business ad waits for the admin         |
+| 10. Companions      | PR #101      | "Bạn đồng hành"                                       |
 
 ## Observability
 
