@@ -113,13 +113,25 @@ function fullScript(memberId: string): FakeModelStep[] {
   ];
 }
 
-async function savedAgentPlan() {
+async function savedAgentPlan(proposeMs = 0) {
   let memberId = '';
+  let firstCall: () => void = () => undefined;
   const steps = fullScript('placeholder');
   const test = agentApp([
-    ...steps.slice(0, 4),
+    () => {
+      firstCall();
+      return {
+        toolCalls: [{ id: 's-1', name: 'search_places', arguments: '{"limit":8}' }],
+        costUsd: 0.0004,
+      };
+    },
+    ...steps.slice(1, 4),
     () => ({ content: JSON.stringify({ schedule: scheduleFor(memberId) }), costUsd: 0.0001 }),
   ]);
+  // The first model call takes `proposeMs` on the test clock.
+  firstCall = () => {
+    test.clock.advance(proposeMs);
+  };
   const { an, group } = await world(test.app);
   memberId = an.account.id;
   const trip = expectTrip(await createTrip(test.app, an.token, group.id, WINDOW), 201);
@@ -178,6 +190,18 @@ describe('section 3: every log line of a plan, by one id', () => {
     const saved = lines.at(-1);
     expect(saved?.attrs).toMatchObject({ mode: 'agent' });
     expect(typeof saved?.attrs.openToSaveMs).toBe('number');
+  });
+
+  it('counts the time of the first agent phase in openToSaveMs', async () => {
+    const PROPOSE_MS = 10_000;
+    const { app, planId } = await savedAgentPlan(PROPOSE_MS);
+    const lines = ((await get(app, `/v1/ops/logs?id=${planId}`)).body as { lines: LogLine[] })
+      .lines;
+    const requested = lines.find((line) => line.event === 'plan.requested');
+    const saved = lines.find((line) => line.event === 'plan.saved');
+
+    expect(saved?.attrs.openedAt).toBe(requested?.time);
+    expect(saved?.attrs.openToSaveMs).toBe(PROPOSE_MS);
   });
 
   it('finds the lines of one run by its run id', async () => {

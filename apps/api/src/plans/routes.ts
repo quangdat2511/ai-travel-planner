@@ -245,6 +245,8 @@ async function startPlan(deps: PlanRouteDeps, req: Request, res: Response): Prom
   }
 
   const planId = (deps.newId ?? randomUUID)();
+  // The plan starts here, not after the agent answers: `openToSaveMs` counts from this instant.
+  const openedAt = deps.now();
   deps.telemetry?.log('info', 'plan.requested', 'A plan request was opened.', {
     planId,
     attrs: { mode: 'agent', tripId: found.trip.id, groupId: found.group.id },
@@ -273,7 +275,7 @@ async function startPlan(deps: PlanRouteDeps, req: Request, res: Response): Prom
     dayFrame: proposal.dayFrame,
     warnings: proposal.warnings,
     agentUsage,
-    createdAt: deps.now(),
+    createdAt: openedAt,
   });
   deps.telemetry?.log('info', 'plan.proposed', 'The agent proposed places.', {
     planId,
