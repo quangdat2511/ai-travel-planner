@@ -530,6 +530,7 @@ describe('ModelPlanAgent step 1, step 2, invariants, and run log', () => {
 
     expect(out.places.length).toBeGreaterThanOrEqual(8);
     expect(out.places.length).toBeLessThanOrEqual(12);
+    expect(out.places.map((p) => p.score)).toEqual(candidateIds.map((_, i) => 9 - (i % 3)));
     expect(out.dayFrame).toBe('Morning cafe, afternoon sightseeing, evening street food');
     expect(out.warnings).toEqual([]);
 
@@ -744,6 +745,41 @@ describe('ModelPlanAgent step 1, step 2, invariants, and run log', () => {
     });
 
     expect(out.places.map((p) => p.placeId)).toEqual(candidateIds);
+    expect(out.places.every((p) => p.score === 8)).toBe(true);
     expect(out.dayFrame).toBe('Recovered day frame');
+  });
+
+  it('preserves valid optional scores and omits score when absent in proposePlaces', async () => {
+    const now = () => new Date('2026-12-10T09:00:00+07:00');
+    const candidateIds = openPlaces.slice(0, 8).map((p) => p.id);
+    const modelClient = new FakeModelClient([
+      {
+        content: JSON.stringify({
+          places: candidateIds.map((placeId, i) => ({
+            placeId,
+            reason: `Candidate #${String(i + 1)}.`,
+            ...(i === 0 ? { score: 0 } : i === 1 ? { score: 8.5 } : i === 2 ? { score: 10 } : {}),
+          })),
+          dayFrame: 'Mixed scores',
+        }),
+      },
+    ]);
+
+    const { toolDeps } = await makeWorld();
+    const agent = new ModelPlanAgent({ modelClient, toolDeps, now });
+
+    const out = await agent.proposePlaces({
+      trip: TRIP,
+      userId: 'u-an',
+      prompt: 'History and coffee',
+      memberInterests: ['history', 'cafe'],
+      catalog: TEST_CATALOG,
+    });
+
+    expect(out.places[0]?.score).toBe(0);
+    expect(out.places[1]?.score).toBe(8.5);
+    expect(out.places[2]?.score).toBe(10);
+    expect(out.places[3]?.score).toBeUndefined();
+    expect(Object.hasOwn(out.places[3] ?? {}, 'score')).toBe(false);
   });
 });

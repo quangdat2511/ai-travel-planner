@@ -264,6 +264,27 @@ describe('5.4-5.7 Two-step confirmation and privacy before Save', () => {
     });
     expectProblem(unknown, 'validation');
   });
+
+  it('preserves optional score on proposedPlaces in the plan response', async () => {
+    const { app } = makeTestApp({
+      planAgentFactory: (inner) => ({
+        async proposePlaces(input) {
+          const base = await inner.proposePlaces(input);
+          return {
+            ...base,
+            places: base.places.map((p, idx) => (idx === 0 ? { ...p, score: 8.5 } : p)),
+          };
+        },
+        buildSchedule: (input) => inner.buildSchedule(input),
+      }),
+    });
+    const { an, group } = await world(app);
+    const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
+
+    const proposed = expectPlan(await startPlan(app, an.token, trip.id, {}), 201);
+    expect(proposed.proposedPlaces[0]?.score).toBe(8.5);
+    expect(proposed.proposedPlaces[1]?.score).toBeUndefined();
+  });
 });
 
 describe('5.8-5.9 Manual edit, idempotent Save, and validator V1-V5 at Save', () => {
