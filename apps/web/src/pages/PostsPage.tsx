@@ -75,6 +75,16 @@ export function PostsPage({ onGoToAuth, onOpenPlace }: PostsPageProps) {
   const isAdmin = session?.role === 'admin';
   const effectiveKind: PostKind = isBusiness ? kind : 'moment';
 
+  // The API refuses these lists without the session that they need. Leave the tab during the render,
+  // so no request goes out and no private post stays on the screen.
+  const tabNeedsMore =
+    (tab === 'mine' && session === null) || ((tab === 'pending' || tab === 'rejected') && !isAdmin);
+  if (tabNeedsMore) {
+    setTab('all');
+    setPosts([]);
+    setLoading(true);
+  }
+
   useEffect(() => {
     const controller = new AbortController();
     const params: ListPostsParams = {};
