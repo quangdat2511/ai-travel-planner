@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AuthSession } from '../src/api/auth.js';
+import type { CompanionReport } from '../src/api/companions.js';
 import type { OpsDashboard, OpsLogLine, OpsTracedRun } from '../src/api/ops.js';
 import type { StopReport } from '../src/api/reports.js';
 import { AuthProvider } from '../src/auth/AuthProvider.js';
@@ -224,5 +225,81 @@ describe('OpsPage', () => {
     expect(fetchMock.mock.calls.at(-1)?.[0]).toBe(
       `/v1/ops/logs?id=${encodeURIComponent('p-1.build.abcd1234')}`,
     );
+  });
+
+  it('lists the reports of companions with who, why and when', async () => {
+    const reports: CompanionReport[] = [
+      {
+        id: 'cr-2',
+        reporterId: 'u-an',
+        reportedId: 'u-binh',
+        reason: 'fake_profile',
+        note: 'Ảnh không phải của người này',
+        createdAt: '2026-12-22T14:10:00+07:00',
+      },
+      {
+        id: 'cr-1',
+        reporterId: 'u-chi',
+        reportedId: 'u-dung',
+        reason: 'spam',
+        note: null,
+        createdAt: '2026-12-21T09:00:00+07:00',
+      },
+    ];
+    const fetchMock = vi.fn((input: string) =>
+      Promise.resolve(
+        input.startsWith('/v1/ops/companion-reports')
+          ? jsonResponse({ items: reports })
+          : jsonResponse(DASHBOARD),
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    renderAs('admin');
+
+    fireEvent.click(await screen.findByRole('tab', { name: 'Báo cáo bạn đồng hành' }));
+
+    const first = (await screen.findByText('Hồ sơ giả mạo')).closest('tr');
+    expect(fetchMock.mock.calls.at(-1)?.[0]).toBe('/v1/ops/companion-reports?limit=200');
+    const cells = [...(first?.querySelectorAll('td') ?? [])].map((cell) => cell.textContent);
+    expect(cells).toEqual([
+      '14:10:00 22/12/2026 (UTC+7)',
+      'u-an',
+      'u-binh',
+      'Hồ sơ giả mạo',
+      'Ảnh không phải của người này',
+    ]);
+    // The API sends the newest report first, and the page keeps that order.
+    expect(screen.getAllByRole('row').map((row) => row.lastChild?.textContent)).toEqual([
+      'Ghi chú',
+      'Ảnh không phải của người này',
+      '',
+    ]);
+    expect(screen.getByText('Spam / quảng cáo')).toBeVisible();
+  });
+
+  it('opens the reports of companions from ?tab=companion-reports, and says when there is none', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ items: [] }));
+    vi.stubGlobal('fetch', fetchMock);
+    window.history.replaceState(null, '', '/ops?tab=companion-reports');
+    renderAs('admin');
+
+    expect(await screen.findByText('Chưa có báo cáo bạn đồng hành nào.')).toBeVisible();
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe('/v1/ops/companion-reports?limit=200');
+  });
+
+  it('shows the error when the reports of companions cannot be read', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(jsonResponse({ type: 'internal', title: 'Broken' }, 500))),
+    );
+    window.history.replaceState(null, '', '/ops?tab=companion-reports');
+    renderAs('admin');
+
+    expect(await screen.findByRole('alert')).toBeVisible();
+    expect(screen.getByRole('tab', { name: 'Báo cáo bạn đồng hành' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(screen.queryByText('Chưa có báo cáo bạn đồng hành nào.')).toBeNull();
   });
 });
