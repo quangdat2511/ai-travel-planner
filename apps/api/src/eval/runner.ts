@@ -54,20 +54,59 @@ function hasBudgetViolation(violations: readonly EvalViolation[]): boolean {
 
 interface BestDraft {
   stops: EvalStop[];
-  violations: EvalViolation[];
+  /** Violations of `stops`, plus the items that the draft lost. Fewer is better. */
+  issueCount: number;
 }
 
 function pickBetterDraft(
   current: BestDraft | null,
-  candidateStops: EvalStop[],
-  candidateViolations: EvalViolation[],
+  candidateStops: readonly EvalStop[],
+  req: EvalRequest,
+  deps: Pick<RunEvalRequestDeps, 'catalog' | 'weather'>,
 ): BestDraft | null {
+  // Fixed rule: never keep an item that is not on the menu of its stop. Such an item has no price,
+  // so the draft would look free. The stop stays, and NO_ITEM reports what is missing.
+  let droppedItems = 0;
+  const stops = candidateStops.map((stop) => {
+    const items = stop.items.filter(
+      ({ item }) => deps.catalog.menuItem(item)?.placeId === stop.place,
+    );
+    droppedItems += stop.items.length - items.length;
+    return { ...stop, items };
+  });
+  const { violations } = validateEvalStops(stops, req, deps.catalog, deps.weather);
   // Fixed rule: never keep a draft that exceeds an individual budget, lowest cap, or group total.
-  if (hasBudgetViolation(candidateViolations)) return current;
-  if (current === null || candidateViolations.length < current.violations.length) {
-    return { stops: candidateStops, violations: candidateViolations };
-  }
+  if (hasBudgetViolation(violations)) return current;
+  const issueCount = violations.length + droppedItems;
+  if (current === null || issueCount < current.issueCount) return { stops, issueCount };
   return current;
+}
+
+/**
+ * Lists the violations for the model. After an item violation it adds the real menu of the stop,
+ * because the model cannot call get_menu when the 12 tool calls are used up.
+ */
+function describeViolations(
+  violations: readonly EvalViolation[],
+  stops: readonly EvalStop[],
+  dataset: Dataset,
+): string {
+  const lines = violations.map(
+    (v) => `- [${v.rule}]${v.stop !== null ? ` stop ${v.stop}` : ''}: ${v.message}`,
+  );
+  const placeIds = new Set(
+    violations.flatMap((v) => {
+      if (v.stop === null || (v.rule !== 'ITEM_NOT_FOUND' && v.rule !== 'NO_ITEM')) return [];
+      return stops[v.stop - 1]?.place ?? [];
+    }),
+  );
+  for (const placeId of placeIds) {
+    const menu = dataset.menuOf(placeId);
+    if (menu.length === 0) continue;
+    const items = menu.map((m) => `${m.itemId} (${m.name}, ${m.priceVnd} VND)`).join('; ');
+    lines.push(`- Item IDs of ${placeId}: ${items}`);
+  }
+  return lines.join('\n');
 }
 
 const stopsOutputSchema = z.object({
@@ -176,9 +215,10 @@ function buildSystemPrompt(): string {
     '- Every requested date needs >= 1 stop within hours.from..hours.to and inside one openingHours[weekday] interval.',
     '- Stop 1 of EVERY day must start at >= hours.from + travelTime(startingPoint -> stop 1); consecutive stops need gap >= travelTime.',
     '- Every member must choose >= 1 menu item per stop (even a 0 VND ticket); omit "for" to assign to all members.',
+    '- Copy every item ID from firstStopOptions or get_menu of the same place. Never build an item ID from a place ID.',
     '- Individual: me <= budget.amount. Group: each member <= effectivePerPersonCapVnd when present, and group sum <= budget.total across all dates.',
     '- Outdoor stops inside forecast window (inForecastWindow=true) cannot touch hours with rain > 60%.',
-    'Return JSON ONLY: {"stops":[{"date":"YYYY-MM-DD","place":"p001","start":"09:00","end":"10:30","items":[{"item":"p001-1"}]}]}',
+    'Return JSON ONLY: {"stops":[{"date":"YYYY-MM-DD","place":"p001","start":"09:00","end":"10:30","items":[{"item":"p001-m1"}]}]}',
   ].join('\n');
 }
 
@@ -303,8 +343,7 @@ export async function runEvalRequest(
         if (call.name === 'validate_plan' || call.name === 'compute_cost') {
           const candidate = extractStops(call.arguments);
           if (candidate.ok) {
-            const v = validateEvalStops(candidate.stops, req, deps.catalog, deps.weather);
-            bestDraft = pickBetterDraft(bestDraft, candidate.stops, v.violations);
+            bestDraft = pickBetterDraft(bestDraft, candidate.stops, req, deps);
           }
         }
         executedCalls.push(call);
@@ -333,7 +372,7 @@ export async function runEvalRequest(
     if (limitReached !== null) {
       if (
         limitReached === 'tool_calls' &&
-        (bestDraft === null || bestDraft.violations.length > 0) &&
+        (bestDraft === null || bestDraft.issueCount > 0) &&
         now().getTime() < deadlineMs
       ) {
         try {
@@ -373,14 +412,12 @@ export async function runEvalRequest(
               continue;
             }
             const v = validateEvalStops(extracted.stops, req, deps.catalog, deps.weather);
-            bestDraft = pickBetterDraft(bestDraft, extracted.stops, v.violations);
+            bestDraft = pickBetterDraft(bestDraft, extracted.stops, req, deps);
             if (v.valid || r >= remainingRepairs) break;
-            const violationLines = v.violations
-              .map((err) => `- [${err.rule}]${err.stop !== null ? ` stop ${err.stop}` : ''}: ${err.message}`)
-              .join('\n');
+            const violationLines = describeViolations(v.violations, extracted.stops, deps.dataset);
             finalMessages.push({
               role: 'user',
-              content: `Your plan failed validation:\n${violationLines}\nFix all violations using ONLY the tool results already in this conversation and return JSON ONLY: {"stops":[...]}.`,
+              content: `Your plan failed validation:\n${violationLines}\nFix all violations using ONLY the data already in this conversation and return JSON ONLY: {"stops":[...]}.`,
             });
           }
         } catch (error) {
@@ -407,7 +444,7 @@ export async function runEvalRequest(
     }
 
     const validation = validateEvalStops(extracted.stops, req, deps.catalog, deps.weather);
-    bestDraft = pickBetterDraft(bestDraft, extracted.stops, validation.violations);
+    bestDraft = pickBetterDraft(bestDraft, extracted.stops, req, deps);
 
     if (validation.valid) {
       break;
@@ -418,9 +455,11 @@ export async function runEvalRequest(
       break;
     }
 
-    const violationLines = validation.violations
-      .map((v) => `- [${v.rule}]${v.stop !== null ? ` stop ${v.stop}` : ''}: ${v.message}`)
-      .join('\n');
+    const violationLines = describeViolations(
+      validation.violations,
+      extracted.stops,
+      deps.dataset,
+    );
     messages.push({
       role: 'user',
       content: `Your plan failed validation:\n${violationLines}\nFix all violations and return JSON ONLY: {"stops":[...]}.`,
