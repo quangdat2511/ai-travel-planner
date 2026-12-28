@@ -3,6 +3,8 @@ import { apiRequest, apiRequestVoid, setUnauthenticatedHandler } from '../src/ap
 import {
   ApiProblemError,
   ApiTransportError,
+  describeApiError,
+  PROBLEM_TYPE_BASE,
   PROBLEM_TYPES,
   type ProblemDetails,
 } from '../src/api/problem.js';
@@ -148,5 +150,65 @@ describe('apiRequest', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
 
     await expect(apiRequestVoid('/v1/auth/sign-out', { method: 'POST' })).resolves.toBeUndefined();
+  });
+
+  it('classifies and describes 429 rate-limited problems', async () => {
+    const problem: ProblemDetails = {
+      type: `${PROBLEM_TYPE_BASE}rate-limited`,
+      title: 'Too many requests',
+      status: 429,
+      detail: 'Daily limit of 20 new plans reached.',
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(jsonResponse(problem, 429, 'application/problem+json')),
+    );
+
+    let caught: unknown;
+    try {
+      await apiRequest('/v1/trips/t-1/plans', { method: 'POST', body: {} });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(ApiProblemError);
+    const apiError = caught as ApiProblemError;
+    expect(apiError.kind).toBe('rateLimited');
+    expect(apiError.status).toBe(429);
+
+    const described = describeApiError(apiError);
+    expect(described.kind).toBe('rateLimited');
+    expect(described.title).not.toBe('Lỗi từ máy chủ');
+    expect(described.title).toContain('giới hạn');
+  });
+
+  it('classifies and describes 503 model-unavailable problems', async () => {
+    const problem: ProblemDetails = {
+      type: `${PROBLEM_TYPE_BASE}model-unavailable`,
+      title: 'Model unavailable',
+      status: 503,
+      detail: 'Model provider returned HTTP 503.',
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(jsonResponse(problem, 503, 'application/problem+json')),
+    );
+
+    let caught: unknown;
+    try {
+      await apiRequest('/v1/trips/t-1/plans', { method: 'POST', body: {} });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(ApiProblemError);
+    const apiError = caught as ApiProblemError;
+    expect(apiError.kind).toBe('modelUnavailable');
+    expect(apiError.status).toBe(503);
+
+    const described = describeApiError(apiError);
+    expect(described.kind).toBe('modelUnavailable');
+    expect(described.title).not.toBe('Lỗi từ máy chủ');
+    expect(described.title).toContain('AI');
   });
 });

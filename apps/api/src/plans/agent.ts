@@ -5,7 +5,6 @@ import type { PlaceRecord } from '../places/place.js';
 import type { PlaceRepository } from '../places/repository.js';
 import { foldText } from '../places/text.js';
 import type { PlanCatalog } from './catalog.js';
-import { computeCost } from './cost.js';
 import type { Forecast } from './forecast.js';
 import {
   addTokenUsage,
@@ -209,6 +208,33 @@ function checkPinRemoveInvariants(
     }
   }
   return errors;
+}
+
+/**
+ * Takes out each item that is not on the menu of its stop's place. Such an item has no price, so
+ * the draft would have no cost, and Save would refuse it. The stop stays.
+ */
+function dropItemsOffMenu(plan: Plan, catalog: PlanCatalog): { plan: Plan; dropped: number } {
+  let dropped = 0;
+  const days = plan.days.map((day) => ({
+    ...day,
+    stops: day.stops.map((stop) => {
+      const items = stop.items.filter(
+        (item) => catalog.menuItem(item.itemId)?.placeId === stop.placeId,
+      );
+      dropped += stop.items.length - items.length;
+      return { ...stop, items };
+    }),
+  }));
+  return { plan: { days }, dropped };
+}
+
+interface BestSchedule {
+  plan: Plan;
+  droppedItems: number;
+  /** Violations of `plan`, plus the items that the draft lost. Fewer is better. */
+  issueCount: number;
+  satisfiesPinRemove: boolean;
 }
 
 /**
@@ -514,9 +540,7 @@ export class ModelPlanAgent implements PlanAgent {
 
     const blockedViolations: string[] = [];
     const warnings: string[] = [];
-    let bestSchedule: Plan | null = null;
-    let bestViolationCount = Number.POSITIVE_INFINITY;
-    let bestSatisfiesPinRemove = false;
+    let best: BestSchedule | null = null;
     let repairRounds = 0;
     const repairsRemaining = MAX_REPAIR_ROUNDS - agentUsage.repairRounds;
 
@@ -533,7 +557,7 @@ export class ModelPlanAgent implements PlanAgent {
         warnings.push(limitWarning(turn.reason));
         if (
           turn.reason === 'tool_calls' &&
-          (bestSchedule === null || !bestSatisfiesPinRemove || bestViolationCount > 0) &&
+          (best === null || !best.satisfiesPinRemove || best.issueCount > 0) &&
           this.now().getTime() < state.deadlineMs
         ) {
           try {
@@ -547,24 +571,7 @@ export class ModelPlanAgent implements PlanAgent {
             ]);
             const extracted = extractScheduleCandidate(finalResp.content);
             if (extracted.ok) {
-              const pinRemoveErrors = checkPinRemoveInvariants(
-                extracted.plan,
-                input.pinnedPlaceIds,
-                input.removedPlaceIds,
-              );
-              const validation = this.validateWithStep(state, extracted.plan, input);
-              computeCost(extracted.plan, input.catalog, input.spending);
-              const satisfiesPinRemove = pinRemoveErrors.length === 0;
-              const isBetter =
-                bestSchedule === null ||
-                (satisfiesPinRemove && !bestSatisfiesPinRemove) ||
-                (satisfiesPinRemove === bestSatisfiesPinRemove &&
-                  validation.violations.length < bestViolationCount);
-              if (isBetter) {
-                bestSchedule = extracted.plan;
-                bestViolationCount = validation.violations.length;
-                bestSatisfiesPinRemove = satisfiesPinRemove;
-              }
+              best = this.reviewSchedule(state, extracted.plan, input, best).best;
             }
           } catch (error) {
             this.recordFinalizationTimeout(error, state, warnings);
@@ -588,32 +595,9 @@ export class ModelPlanAgent implements PlanAgent {
         continue;
       }
 
-      const plan = extracted.plan;
-      const pinRemoveErrors = checkPinRemoveInvariants(
-        plan,
-        input.pinnedPlaceIds,
-        input.removedPlaceIds,
-      );
-      const validation = this.validateWithStep(state, plan, input);
-      // Compute cost in code to ensure it is always derived from dataset menu, never model output.
-      computeCost(plan, input.catalog, input.spending);
-
-      const allIssues = [
-        ...pinRemoveErrors,
-        ...validation.violations.map((v) => `${v.rule} (${v.path}): ${v.message}`),
-      ];
-      const satisfiesPinRemove = pinRemoveErrors.length === 0;
-      const isBetter =
-        bestSchedule === null ||
-        (satisfiesPinRemove && !bestSatisfiesPinRemove) ||
-        (satisfiesPinRemove === bestSatisfiesPinRemove &&
-          validation.violations.length < bestViolationCount);
-
-      if (isBetter) {
-        bestSchedule = plan;
-        bestViolationCount = validation.violations.length;
-        bestSatisfiesPinRemove = satisfiesPinRemove;
-      }
+      const review = this.reviewSchedule(state, extracted.plan, input, best);
+      best = review.best;
+      const allIssues = review.issues;
 
       if (allIssues.length === 0) {
         break;
@@ -629,13 +613,18 @@ export class ModelPlanAgent implements PlanAgent {
 
       state.messages.push({
         role: 'user',
-        content: `Schedule has issues that must be fixed:\n- ${allIssues.join('\n- ')}\nRepair and return valid JSON.`,
+        content: `Schedule has issues that must be fixed:\n- ${[...allIssues, ...review.menus].join('\n- ')}\nRepair and return valid JSON.`,
       });
     }
 
     let finalSchedule: Plan;
-    if (bestSchedule !== null && bestSatisfiesPinRemove) {
-      finalSchedule = bestSchedule;
+    if (best?.satisfiesPinRemove === true) {
+      finalSchedule = best.plan;
+      if (best.droppedItems > 0) {
+        warnings.push(
+          `Left out ${best.droppedItems} menu item(s) that are not on the menu of their place.`,
+        );
+      }
     } else {
       const fb = await this.fallback.buildSchedule(input);
       finalSchedule = fb.schedule;
@@ -868,6 +857,60 @@ export class ModelPlanAgent implements PlanAgent {
       },
     });
     return validation;
+  }
+
+  /** Checks one draft of the model, and keeps it if it is better than the best one so far. */
+  private reviewSchedule(
+    state: LoopState,
+    draft: Plan,
+    input: BuildScheduleInput,
+    best: BestSchedule | null,
+  ): { best: BestSchedule; issues: string[]; menus: string[] } {
+    const pinRemoveErrors = checkPinRemoveInvariants(
+      draft,
+      input.pinnedPlaceIds,
+      input.removedPlaceIds,
+    );
+    const { violations } = this.validateWithStep(state, draft, input);
+    const { plan, dropped } = dropItemsOffMenu(draft, input.catalog);
+    const remaining =
+      dropped === 0
+        ? violations
+        : validatePlan(plan, {
+            catalog: input.catalog,
+            spending: input.spending,
+            forecast: input.forecast,
+          }).violations;
+
+    const candidate: BestSchedule = {
+      plan,
+      droppedItems: dropped,
+      issueCount: remaining.length + dropped,
+      satisfiesPinRemove: pinRemoveErrors.length === 0,
+    };
+    const isBetter =
+      best === null ||
+      (candidate.satisfiesPinRemove && !best.satisfiesPinRemove) ||
+      (candidate.satisfiesPinRemove === best.satisfiesPinRemove &&
+        candidate.issueCount < best.issueCount);
+
+    // The model cannot call get_menu when the 12 tool calls are used up, so the repair request
+    // gives the real menu of each place that had a wrong item.
+    const placeIds = new Set(
+      violations.flatMap((v) =>
+        v.code === 'unknown-item' || v.code === 'item-wrong-place' ? [v.placeId] : [],
+      ),
+    );
+    return {
+      best: isBetter ? candidate : best,
+      issues: [...pinRemoveErrors, ...violations.map((v) => `${v.rule} (${v.path}): ${v.message}`)],
+      menus: [...placeIds].map((placeId) => {
+        const items = this.toolDeps
+          .menuOf(placeId)
+          .map((m) => `${m.itemId} (${m.name}, ${m.priceVnd} VND)`);
+        return `Item ids of ${placeId}: ${items.join('; ')}`;
+      }),
+    };
   }
 
   private emitRunLog(log: PlanAgentRunLog): void {
