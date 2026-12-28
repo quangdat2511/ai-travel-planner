@@ -111,6 +111,21 @@ export function PlanScheduleView({
       lowestCapVnd = Math.min(lowestCapVnd ?? member.spendingCapVnd, member.spendingCapVnd);
     }
   }
+  const savedOverCapMembers =
+    isSaved && !isDirty && plan.cost !== null
+      ? plan.cost.perMember.flatMap((entry) => {
+          const cap = memberCapById.get(entry.memberId) ?? null;
+          if (cap === null || entry.totalVnd <= cap) return [];
+          return [
+            {
+              memberId: entry.memberId,
+              name: memberNameById.get(entry.memberId) ?? entry.memberId,
+              totalVnd: entry.totalVnd,
+              capVnd: cap,
+            },
+          ];
+        })
+      : [];
 
   function updateStopTime(
     dayIndex: number,
@@ -288,6 +303,26 @@ export function PlanScheduleView({
         </div>
       )}
 
+      {savedOverCapMembers.length > 0 && (
+        <div role="alert" className="warning-banner-red">
+          <p className="warning-banner-title">
+            Cảnh báo vượt mức trần chi tiêu mới trên lịch trình đã lưu
+          </p>
+          <p>
+            Lịch trình vẫn giữ trạng thái <strong>Đã Save</strong>, nhưng chi phí của thành viên sau
+            hiện cao hơn mức trần cá nhân mới:
+          </p>
+          <ul>
+            {savedOverCapMembers.map((member) => (
+              <li key={member.memberId}>
+                <strong>{member.name}</strong>: {formatVnd(member.totalVnd)} (mức trần mới:{' '}
+                {formatVnd(member.capVnd)})
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {isPlanInvalid && (
         <div ref={errorRef} tabIndex={-1} role="alert" className="validator-error-box">
           <p className="validator-error-title">
@@ -353,7 +388,10 @@ export function PlanScheduleView({
                 const name = memberNameById.get(entry.memberId) ?? entry.memberId;
                 const cap = memberCapById.get(entry.memberId) ?? null;
                 const overCap =
-                  editing && !isDirty && lowestCapVnd !== null && entry.totalVnd > lowestCapVnd;
+                  !isDirty &&
+                  (editing
+                    ? lowestCapVnd !== null && entry.totalVnd > lowestCapVnd
+                    : cap !== null && entry.totalVnd > cap);
                 return (
                   <li key={entry.memberId} className={overCap ? 'over-cap-item' : ''}>
                     <span>{name}</span>: <strong>{formatVnd(entry.totalVnd)}</strong>

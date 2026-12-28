@@ -825,4 +825,124 @@ describe('Issue #16 PlansPage', () => {
     expect(screen.queryByText(/—\/10/)).not.toBeInTheDocument();
     expect(screen.getAllByText(/^Điểm:/)).toHaveLength(1);
   });
+
+  it('warns on a saved plan when a member lowered their spending cap below their saved share', async () => {
+    const groupWithLowerCap: Group = {
+      ...GROUP_SAIGON,
+      members: [
+        { userId: 'u-an', displayName: 'An', spendingCapVnd: 30_000, isOwner: true },
+        { userId: 'u-binh', displayName: 'Bình', spendingCapVnd: 300_000, isOwner: false },
+      ],
+    };
+    const savedPlan: Plan = {
+      ...PLAN_DRAFT,
+      status: 'saved',
+      revision: 3,
+      warnings: [],
+      savedAt: '2026-12-08T10:08:00+07:00',
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = requestUrl(input);
+        if (url === '/v1/groups') {
+          return Promise.resolve(jsonResponse({ items: [groupWithLowerCap] }, 200));
+        }
+        if (url === '/v1/groups/g-1/trips') {
+          return Promise.resolve(jsonResponse({ items: [TRIP_1] }, 200));
+        }
+        if (url === '/v1/trips/t-1/plans') {
+          return Promise.resolve(jsonResponse({ items: [savedPlan] }, 200));
+        }
+        if (url === '/v1/plans/p-1/reports') {
+          return Promise.resolve(jsonResponse({ items: [] }, 200));
+        }
+        if (url.startsWith('/v1/places/')) {
+          const placeId = decodeURIComponent(url.slice('/v1/places/'.length));
+          return Promise.resolve(
+            jsonResponse(makePlaceDetail(placeId, `Địa điểm ${placeId}`), 200),
+          );
+        }
+        return Promise.resolve(jsonResponse({}, 500));
+      }),
+    );
+
+    renderPlansPage();
+
+    const warningTitle = await screen.findByText(
+      'Cảnh báo vượt mức trần chi tiêu mới trên lịch trình đã lưu',
+    );
+    const alertBox = warningTitle.closest('[role="alert"]');
+    expect(alertBox).not.toBeNull();
+    expect(alertBox).toHaveTextContent('An: 40.000 ₫ (mức trần mới: 30.000 ₫)');
+    expect(alertBox).not.toHaveTextContent('Bình');
+
+    // The plan stays saved.
+    expect(screen.getByText('Đã Save · Công khai nhóm')).toBeInTheDocument();
+
+    // Only the member above their new cap is highlighted in the cost list.
+    const costList = screen.getByLabelText('Chi tiêu dự kiến').querySelector('.cost-member-list');
+    const items = costList ? Array.from(costList.querySelectorAll('li')) : [];
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveClass('over-cap-item');
+    expect(items[1]).not.toHaveClass('over-cap-item');
+  });
+
+  it('does not warn on a saved plan when every member share is at or below their cap', async () => {
+    const groupAtCap: Group = {
+      ...GROUP_SAIGON,
+      members: [
+        { userId: 'u-an', displayName: 'An', spendingCapVnd: 40_000, isOwner: true },
+        { userId: 'u-binh', displayName: 'Bình', spendingCapVnd: null, isOwner: false },
+      ],
+    };
+    const savedPlan: Plan = {
+      ...PLAN_DRAFT,
+      status: 'saved',
+      revision: 3,
+      warnings: [],
+      savedAt: '2026-12-08T10:08:00+07:00',
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = requestUrl(input);
+        if (url === '/v1/groups') {
+          return Promise.resolve(jsonResponse({ items: [groupAtCap] }, 200));
+        }
+        if (url === '/v1/groups/g-1/trips') {
+          return Promise.resolve(jsonResponse({ items: [TRIP_1] }, 200));
+        }
+        if (url === '/v1/trips/t-1/plans') {
+          return Promise.resolve(jsonResponse({ items: [savedPlan] }, 200));
+        }
+        if (url === '/v1/plans/p-1/reports') {
+          return Promise.resolve(jsonResponse({ items: [] }, 200));
+        }
+        if (url.startsWith('/v1/places/')) {
+          const placeId = decodeURIComponent(url.slice('/v1/places/'.length));
+          return Promise.resolve(
+            jsonResponse(makePlaceDetail(placeId, `Địa điểm ${placeId}`), 200),
+          );
+        }
+        return Promise.resolve(jsonResponse({}, 500));
+      }),
+    );
+
+    renderPlansPage();
+
+    await waitFor(() => {
+      expect(screen.getByText('Đã Save · Công khai nhóm')).toBeInTheDocument();
+    });
+    expect(
+      screen.queryByText('Cảnh báo vượt mức trần chi tiêu mới trên lịch trình đã lưu'),
+    ).not.toBeInTheDocument();
+    const costList = screen.getByLabelText('Chi tiêu dự kiến').querySelector('.cost-member-list');
+    const items = costList ? Array.from(costList.querySelectorAll('li')) : [];
+    expect(items).toHaveLength(2);
+    expect(items[0]).not.toHaveClass('over-cap-item');
+    expect(items[1]).not.toHaveClass('over-cap-item');
+  });
 });
