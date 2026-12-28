@@ -37,7 +37,8 @@ export function CompanionsPage({ onGoToAuth }: CompanionsPageProps) {
   const [optIn, setOptIn] = useState(false);
   const [companions, setCompanions] = useState<CompanionMatch[]>([]);
   const [blocks, setBlocks] = useState<BlockedCompanion[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [reloading, setReloading] = useState(false);
+  const [loadedForUserId, setLoadedForUserId] = useState<string | null>(null);
   const [savingOptIn, setSavingOptIn] = useState(false);
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
   const [reportingUserId, setReportingUserId] = useState<string | null>(null);
@@ -45,6 +46,10 @@ export function CompanionsPage({ onGoToAuth }: CompanionsPageProps) {
   const [reportNote, setReportNote] = useState('');
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
+  const userId = session?.id ?? null;
+  // True until the first answer for this account, also when that answer is an error.
+  const firstLoad = loadedForUserId !== userId;
+  const loading = reloading || firstLoad;
 
   const fetchAll = useCallback(async (signal?: AbortSignal) => {
     const [settings, items, blocked] = await Promise.all([
@@ -60,7 +65,7 @@ export function CompanionsPage({ onGoToAuth }: CompanionsPageProps) {
 
   const loadAll = useCallback(
     async (signal?: AbortSignal) => {
-      setLoading(true);
+      setReloading(true);
       setError(null);
       try {
         await fetchAll(signal);
@@ -68,14 +73,14 @@ export function CompanionsPage({ onGoToAuth }: CompanionsPageProps) {
         if (signal?.aborted) return;
         setError(err);
       } finally {
-        if (!signal?.aborted) setLoading(false);
+        if (!signal?.aborted) setReloading(false);
       }
     },
     [fetchAll],
   );
 
   useEffect(() => {
-    if (status !== 'authenticated') return;
+    if (status !== 'authenticated' || userId === null) return;
     const controller = new AbortController();
     void Promise.all([
       getCompanionSettings(controller.signal),
@@ -87,14 +92,17 @@ export function CompanionsPage({ onGoToAuth }: CompanionsPageProps) {
         setOptIn(settings.optIn);
         setCompanions(items);
         setBlocks(blocked);
+        setLoadedForUserId(userId);
       })
       .catch((err: unknown) => {
-        if (!controller.signal.aborted) setError(err);
+        if (controller.signal.aborted) return;
+        setError(err);
+        setLoadedForUserId(userId);
       });
     return () => {
       controller.abort();
     };
-  }, [status]);
+  }, [status, userId]);
 
   async function toggleOptIn(nextOptIn: boolean) {
     setSavingOptIn(true);
@@ -216,7 +224,7 @@ export function CompanionsPage({ onGoToAuth }: CompanionsPageProps) {
           <input
             type="checkbox"
             checked={optIn}
-            disabled={savingOptIn}
+            disabled={savingOptIn || firstLoad}
             onChange={(event) => {
               void toggleOptIn(event.target.checked);
             }}
@@ -249,8 +257,8 @@ export function CompanionsPage({ onGoToAuth }: CompanionsPageProps) {
       </section>
 
       <section className="page-section card">
-        <h2>Gợi ý bạn đồng hành ({companions.length})</h2>
-        {loading && companions.length === 0 ? (
+        <h2>Gợi ý bạn đồng hành{firstLoad ? '' : ` (${String(companions.length)})`}</h2>
+        {firstLoad || (loading && companions.length === 0) ? (
           <p>Đang tính điểm ghép...</p>
         ) : companions.length === 0 ? (
           <p className="muted">Hiện chưa có bạn đồng hành nào phù hợp đã bật opt-in.</p>
@@ -355,8 +363,10 @@ export function CompanionsPage({ onGoToAuth }: CompanionsPageProps) {
       </section>
 
       <section className="page-section card">
-        <h2>Danh sách đã chặn ({blocks.length})</h2>
-        {blocks.length === 0 ? (
+        <h2>Danh sách đã chặn{firstLoad ? '' : ` (${String(blocks.length)})`}</h2>
+        {firstLoad ? (
+          <p>Đang tải danh sách đã chặn...</p>
+        ) : blocks.length === 0 ? (
           <p className="muted">Bạn chưa chặn ai.</p>
         ) : (
           <ul className="stack-md" style={{ listStyle: 'none', padding: 0 }}>

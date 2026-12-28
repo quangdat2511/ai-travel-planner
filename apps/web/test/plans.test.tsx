@@ -276,7 +276,12 @@ describe('Issue #16 PlansPage', () => {
       expect(screen.getByLabelText('Tự lập lịch trình (thủ công)')).toBeEnabled();
     });
     fireEvent.click(screen.getByLabelText('Tự lập lịch trình (thủ công)'));
-    fireEvent.click(screen.getByRole('button', { name: 'Tạo bản nháp tự lập' }));
+    // The page disables this button until the plans of the trip are loaded.
+    const createDraft = screen.getByRole('button', { name: 'Tạo bản nháp tự lập' });
+    await waitFor(() => {
+      expect(createDraft).toBeEnabled();
+    });
+    fireEvent.click(createDraft);
 
     await waitFor(() => {
       expect(screen.getByText(/Lịch trình tự lập/)).toBeInTheDocument();
@@ -376,7 +381,8 @@ describe('Issue #16 PlansPage', () => {
     expect(screen.queryByLabelText(/Giờ đến/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Sửa lịch trình cùng nhóm' }));
-    fireEvent.change(screen.getByLabelText('Giờ đi Địa điểm pl-3 #2'), {
+    // The label shows the place id until the details of the place are loaded.
+    fireEvent.change(await screen.findByLabelText('Giờ đi Địa điểm pl-3 #2'), {
       target: { value: '13:00' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi cho nhóm' }));
@@ -824,5 +830,197 @@ describe('Issue #16 PlansPage', () => {
     expect(screen.getByText('Không có điểm từ fallback')).toBeInTheDocument();
     expect(screen.queryByText(/—\/10/)).not.toBeInTheDocument();
     expect(screen.getAllByText(/^Điểm:/)).toHaveLength(1);
+  });
+
+  it('warns on a saved plan when a member lowered their spending cap below their saved share', async () => {
+    const groupWithLowerCap: Group = {
+      ...GROUP_SAIGON,
+      members: [
+        { userId: 'u-an', displayName: 'An', spendingCapVnd: 30_000, isOwner: true },
+        { userId: 'u-binh', displayName: 'Bình', spendingCapVnd: 300_000, isOwner: false },
+      ],
+    };
+    const savedPlan: Plan = {
+      ...PLAN_DRAFT,
+      status: 'saved',
+      revision: 3,
+      warnings: [],
+      savedAt: '2026-12-08T10:08:00+07:00',
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = requestUrl(input);
+        if (url === '/v1/groups') {
+          return Promise.resolve(jsonResponse({ items: [groupWithLowerCap] }, 200));
+        }
+        if (url === '/v1/groups/g-1/trips') {
+          return Promise.resolve(jsonResponse({ items: [TRIP_1] }, 200));
+        }
+        if (url === '/v1/trips/t-1/plans') {
+          return Promise.resolve(jsonResponse({ items: [savedPlan] }, 200));
+        }
+        if (url === '/v1/plans/p-1/reports') {
+          return Promise.resolve(jsonResponse({ items: [] }, 200));
+        }
+        if (url.startsWith('/v1/places/')) {
+          const placeId = decodeURIComponent(url.slice('/v1/places/'.length));
+          return Promise.resolve(
+            jsonResponse(makePlaceDetail(placeId, `Địa điểm ${placeId}`), 200),
+          );
+        }
+        return Promise.resolve(jsonResponse({}, 500));
+      }),
+    );
+
+    renderPlansPage();
+
+    const warningTitle = await screen.findByText(
+      'Cảnh báo vượt mức trần chi tiêu mới trên lịch trình đã lưu',
+    );
+    const alertBox = warningTitle.closest('[role="alert"]');
+    expect(alertBox).not.toBeNull();
+    expect(alertBox).toHaveTextContent('An: 40.000 ₫ (mức trần mới: 30.000 ₫)');
+    expect(alertBox).not.toHaveTextContent('Bình');
+
+    // The plan stays saved.
+    expect(screen.getByText('Đã Save · Công khai nhóm')).toBeInTheDocument();
+
+    // Only the member above their new cap is highlighted in the cost list.
+    const costList = screen.getByLabelText('Chi tiêu dự kiến').querySelector('.cost-member-list');
+    const items = costList ? Array.from(costList.querySelectorAll('li')) : [];
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveClass('over-cap-item');
+    expect(items[1]).not.toHaveClass('over-cap-item');
+  });
+
+  it('does not warn on a saved plan when every member share is at or below their cap', async () => {
+    const groupAtCap: Group = {
+      ...GROUP_SAIGON,
+      members: [
+        { userId: 'u-an', displayName: 'An', spendingCapVnd: 40_000, isOwner: true },
+        { userId: 'u-binh', displayName: 'Bình', spendingCapVnd: null, isOwner: false },
+      ],
+    };
+    const savedPlan: Plan = {
+      ...PLAN_DRAFT,
+      status: 'saved',
+      revision: 3,
+      warnings: [],
+      savedAt: '2026-12-08T10:08:00+07:00',
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = requestUrl(input);
+        if (url === '/v1/groups') {
+          return Promise.resolve(jsonResponse({ items: [groupAtCap] }, 200));
+        }
+        if (url === '/v1/groups/g-1/trips') {
+          return Promise.resolve(jsonResponse({ items: [TRIP_1] }, 200));
+        }
+        if (url === '/v1/trips/t-1/plans') {
+          return Promise.resolve(jsonResponse({ items: [savedPlan] }, 200));
+        }
+        if (url === '/v1/plans/p-1/reports') {
+          return Promise.resolve(jsonResponse({ items: [] }, 200));
+        }
+        if (url.startsWith('/v1/places/')) {
+          const placeId = decodeURIComponent(url.slice('/v1/places/'.length));
+          return Promise.resolve(
+            jsonResponse(makePlaceDetail(placeId, `Địa điểm ${placeId}`), 200),
+          );
+        }
+        return Promise.resolve(jsonResponse({}, 500));
+      }),
+    );
+
+    renderPlansPage();
+
+    await waitFor(() => {
+      expect(screen.getByText('Đã Save · Công khai nhóm')).toBeInTheDocument();
+    });
+    expect(
+      screen.queryByText('Cảnh báo vượt mức trần chi tiêu mới trên lịch trình đã lưu'),
+    ).not.toBeInTheDocument();
+    const costList = screen.getByLabelText('Chi tiêu dự kiến').querySelector('.cost-member-list');
+    const items = costList ? Array.from(costList.querySelectorAll('li')) : [];
+    expect(items).toHaveLength(2);
+    expect(items[0]).not.toHaveClass('over-cap-item');
+    expect(items[1]).not.toHaveClass('over-cap-item');
+  });
+
+  it('refreshes the schedule after conflict when two writes happen in the same second', async () => {
+    const saved: Plan = {
+      ...PLAN_DRAFT,
+      status: 'saved',
+      revision: 5,
+      warnings: [],
+      updatedAt: '2026-12-08T10:06:00+07:00',
+    };
+    const byBinhSameSecond: Plan = {
+      ...saved,
+      revision: 6,
+      updatedBy: 'u-binh',
+      schedule: {
+        days: [
+          {
+            date: '2026-12-12',
+            stops: [{ placeId: 'pl-3', arrive: '14:00', leave: '15:00', items: [] }],
+          },
+        ],
+      },
+      updatedAt: saved.updatedAt,
+    };
+
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      const method = init?.method ?? 'GET';
+      if (url === '/v1/groups')
+        return Promise.resolve(jsonResponse({ items: [GROUP_SAIGON] }, 200));
+      if (url === '/v1/groups/g-1/trips') {
+        return Promise.resolve(jsonResponse({ items: [TRIP_1] }, 200));
+      }
+      if (url === '/v1/trips/t-1/plans')
+        return Promise.resolve(jsonResponse({ items: [saved] }, 200));
+      if (url === '/v1/plans/p-1/reports') {
+        return Promise.resolve(jsonResponse({ items: [] }, 200));
+      }
+      if (url.startsWith('/v1/places/')) {
+        const placeId = decodeURIComponent(url.slice('/v1/places/'.length));
+        return Promise.resolve(jsonResponse(makePlaceDetail(placeId, `Địa điểm ${placeId}`), 200));
+      }
+      if (url === '/v1/plans/p-1' && method === 'PUT') {
+        return Promise.resolve(
+          jsonResponse(
+            {
+              type: PROBLEM_TYPES.editConflict,
+              title: 'Edit conflict',
+              status: 409,
+              detail: 'The schedule changed after revision 5.',
+              currentPlan: byBinhSameSecond,
+            },
+            409,
+          ),
+        );
+      }
+      return Promise.resolve(jsonResponse({ detail: `Unexpected ${method} ${url}` }, 500));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderPlansPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Sửa lịch trình cùng nhóm' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi cho nhóm' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem bản mới của nhóm' }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Bản #6, sửa lần cuối bởi Bình/)).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/đã sửa lịch trình này trước bạn/)).not.toBeInTheDocument();
+    expect(screen.getByText(/14:00/)).toBeInTheDocument();
+    expect(screen.queryByText(/#2 · /)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sửa lịch trình cùng nhóm' })).toBeInTheDocument();
   });
 });
