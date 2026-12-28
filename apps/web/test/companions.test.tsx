@@ -149,4 +149,57 @@ describe('CompanionsPage', () => {
       expect(screen.getByText('Danh sách đã chặn (0)')).toBeInTheDocument();
     });
   });
+
+  it('says that it computes the scores while the first list loads, not that nobody matches', async () => {
+    let answerList: (response: Response) => void = () => undefined;
+    const fetchMock = vi.fn((input: string) => {
+      if (input === '/v1/companions/settings')
+        return Promise.resolve(jsonResponse({ optIn: true }));
+      if (input === '/v1/companions/blocks') return Promise.resolve(jsonResponse({ items: [] }));
+      if (input === '/v1/companions') {
+        return new Promise<Response>((resolve) => {
+          answerList = resolve;
+        });
+      }
+      return Promise.reject(new Error(`Unexpected request: ${input}`));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <AuthProvider loadSession={() => Promise.resolve(SESSION)}>
+        <CompanionsPage onGoToAuth={vi.fn()} />
+      </AuthProvider>,
+    );
+
+    expect(await screen.findByText('Đang tính điểm ghép...')).toBeInTheDocument();
+    expect(screen.queryByText(/Hiện chưa có bạn đồng hành nào/)).toBeNull();
+    expect(screen.queryByText('Bạn chưa chặn ai.')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Đang tải...' })).toBeDisabled();
+    // The box is not a real answer yet, and a late answer would undo a click on it.
+    expect(screen.getByRole('checkbox')).toBeDisabled();
+
+    answerList(jsonResponse({ items: [] }));
+
+    expect(await screen.findByText(/Hiện chưa có bạn đồng hành nào/)).toBeInTheDocument();
+    expect(screen.queryByText('Đang tính điểm ghép...')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Làm mới' })).toBeEnabled();
+    expect(screen.getByRole('checkbox')).toBeChecked();
+  });
+
+  it('stops the loading text when the first list fails', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(jsonResponse({ type: 'internal', title: 'Broken' }, 500))),
+    );
+
+    render(
+      <AuthProvider loadSession={() => Promise.resolve(SESSION)}>
+        <CompanionsPage onGoToAuth={vi.fn()} />
+      </AuthProvider>,
+    );
+
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.queryByText('Đang tính điểm ghép...')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Làm mới' })).toBeEnabled();
+  });
 });

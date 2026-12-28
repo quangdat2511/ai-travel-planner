@@ -68,13 +68,16 @@ function osmEmbedUrl(lat: number, lng: number): string {
 }
 
 export function MyPlacesPage({ onGoToAuth, onOpenPlace, onExplore }: MyPlacesPageProps) {
-  const { status } = useAuth();
+  const { status, session } = useAuth();
   const [wantToGo, setWantToGo] = useState<WantToGoItem[]>([]);
   const [visited, setVisited] = useState<VisitedPlaceItem[]>([]);
   const [selectedVisitedId, setSelectedVisitedId] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loadedForUserId, setLoadedForUserId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
+  const userId = session?.id ?? null;
+  // True until the first answer for this account, also when that answer is an error.
+  const loading = loadedForUserId !== userId;
 
   const loadPlaces = useCallback(async (signal?: AbortSignal) => {
     const data = await getMyPlaces(signal);
@@ -87,7 +90,7 @@ export function MyPlacesPage({ onGoToAuth, onOpenPlace, onExplore }: MyPlacesPag
   }, []);
 
   useEffect(() => {
-    if (status !== 'authenticated') return;
+    if (status !== 'authenticated' || userId === null) return;
     const controller = new AbortController();
     void getMyPlaces(controller.signal)
       .then((data) => {
@@ -98,17 +101,17 @@ export function MyPlacesPage({ onGoToAuth, onOpenPlace, onExplore }: MyPlacesPag
           return data.visited[0]?.place.id ?? null;
         });
         setError(null);
-        setLoading(false);
+        setLoadedForUserId(userId);
       })
       .catch((err: unknown) => {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         setError(err);
-        setLoading(false);
+        setLoadedForUserId(userId);
       });
     return () => {
       controller.abort();
     };
-  }, [status]);
+  }, [status, userId]);
 
   async function handleCheckInFromList(placeId: string) {
     setBusyId(placeId);
