@@ -725,7 +725,7 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
             selectedGroup !== null &&
             (activePlan.status === 'draft' || activePlan.status === 'saved') && (
               <PlanScheduleView
-                key={`${activePlan.id}-${activePlan.updatedAt}`}
+                key={`${activePlan.id}-${String(activePlan.revision)}`}
                 plan={activePlan}
                 group={selectedGroup}
                 placeMap={placeMap}
