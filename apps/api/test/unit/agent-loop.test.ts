@@ -10,7 +10,7 @@ import {
   ModelPlanAgent,
   type PlanAgentRunLog,
 } from '../../src/plans/agent.js';
-import { catalogOf } from '../../src/plans/catalog.js';
+import { catalogOf, type PlanCatalog } from '../../src/plans/catalog.js';
 import {
   FakeModelClient,
   type FakeModelStep,
@@ -781,5 +781,104 @@ describe('ModelPlanAgent step 1, step 2, invariants, and run log', () => {
     expect(out.places[2]?.score).toBe(10);
     expect(out.places[3]?.score).toBeUndefined();
     expect(Object.hasOwn(out.places[3] ?? {}, 'score')).toBe(false);
+  });
+
+  it('FakePlanAgent.buildSchedule places overnight nightlife venues without V2 violations or 0-stop fallback', async () => {
+    const { validatePlan } = await import('../../src/plans/validator.js');
+    const { FakePlanAgent } = await import('../../src/plans/agent.js');
+    const agent = new FakePlanAgent(new InMemoryPlaceRepository(dataset.places));
+
+    // Real overnight places from data/places.json:
+    // p144 (19:00-02:00), p145 (17:30-01:30), p098 (14:00-02:00), p099 (14:00-02:00)
+    const overnightIds = ['p144', 'p145', 'p098', 'p099'].filter(
+      (id) => TEST_CATALOG.place(id) !== undefined,
+    );
+    expect(overnightIds.length).toBeGreaterThanOrEqual(2);
+
+    const out = await agent.buildSchedule({
+      trip: {
+        id: 't-night',
+        groupId: 'g-1',
+        title: 'Nightlife Saigon',
+        startDate: '2026-12-19',
+        endDate: '2026-12-20',
+      },
+      userId: 'u-an',
+      prompt: 'Nightlife and street food',
+      keptPlaceIds: overnightIds,
+      pinnedPlaceIds: [],
+      removedPlaceIds: [],
+      spending: TEST_SPENDING,
+      catalog: TEST_CATALOG,
+      forecast: null,
+    });
+
+    const totalStops = out.schedule.days.reduce((sum, d) => sum + d.stops.length, 0);
+    expect(totalStops).toBeGreaterThanOrEqual(2);
+    const placedIds = out.schedule.days.flatMap((d) => d.stops.map((s) => s.placeId));
+    expect(placedIds).toContain('p144');
+
+    const validation = validatePlan(out.schedule, {
+      catalog: TEST_CATALOG,
+      spending: TEST_SPENDING,
+      forecast: null,
+    });
+    expect(validation.violations).toEqual([]);
+  });
+
+  it('FakePlanAgent.buildSchedule derives a valid overnight stop when no preset slot fits', async () => {
+    const { validatePlan } = await import('../../src/plans/validator.js');
+    const { FakePlanAgent } = await import('../../src/plans/agent.js');
+
+    const lateNightPlace = {
+      ...PLACE_A,
+      id: 'p-late',
+      name: 'Late Night Bar',
+      openingHours: {
+        mon: [{ open: '23:30', close: '00:15' }],
+        tue: [{ open: '23:30', close: '00:15' }],
+        wed: [{ open: '23:30', close: '00:15' }],
+        thu: [{ open: '23:30', close: '00:15' }],
+        fri: [{ open: '23:30', close: '00:15' }],
+        sat: [{ open: '23:30', close: '00:15' }],
+        sun: [{ open: '23:30', close: '00:15' }],
+      },
+    };
+    const customCatalog: PlanCatalog = {
+      place: (id) => (id === 'p-late' ? lateNightPlace : TEST_CATALOG.place(id)),
+      menuItem: (itemId) => TEST_CATALOG.menuItem(itemId),
+      travelTime: () => ({ minutes: 10, distanceM: 2000 }),
+    };
+
+    const agent = new FakePlanAgent(new InMemoryPlaceRepository([lateNightPlace]));
+    const out = await agent.buildSchedule({
+      trip: {
+        id: 't-late',
+        groupId: 'g-1',
+        title: 'Late Night',
+        startDate: '2026-12-19',
+        endDate: '2026-12-19',
+      },
+      userId: 'u-an',
+      prompt: 'Late night bar',
+      keptPlaceIds: ['p-late'],
+      pinnedPlaceIds: [],
+      removedPlaceIds: [],
+      spending: TEST_SPENDING,
+      catalog: customCatalog,
+      forecast: null,
+    });
+
+    const stops = out.schedule.days.flatMap((d) => d.stops);
+    expect(stops).toHaveLength(1);
+    expect(stops[0]?.arrive).toBe('23:30');
+    expect(stops[0]?.leave).toBe('00:15');
+
+    const validation = validatePlan(out.schedule, {
+      catalog: customCatalog,
+      spending: TEST_SPENDING,
+      forecast: null,
+    });
+    expect(validation.violations).toEqual([]);
   });
 });

@@ -750,7 +750,7 @@ describe('Issue #16 PlansPage', () => {
     expect(screen.getByText(/outside opening hours/)).toBeInTheDocument();
   });
 
-  it('shows inline error and disables Save when arrive time is not before leave time', async () => {
+  it('shows inline error and disables Save when arrive time equals leave time', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn((input: RequestInfo | URL) => {
@@ -779,11 +779,73 @@ describe('Issue #16 PlansPage', () => {
     });
 
     const arriveInput = screen.getByLabelText(/Giờ đến .* #1/);
-    fireEvent.change(arriveInput, { target: { value: '12:00' } });
+    fireEvent.change(arriveInput, { target: { value: '10:30' } });
 
-    expect(screen.getByText('Giờ đến phải nhỏ hơn giờ đi.')).toBeInTheDocument();
+    expect(
+      screen.getByText('Giờ đến và giờ đi phải khác nhau và không được để trống.'),
+    ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Cập nhật bản nháp' })).toBeDisabled();
+  });
+
+  it('allows overnight stops (leave < arrive), shows (+1 ngày), and keeps Save enabled', async () => {
+    const overnightDraft: Plan = {
+      ...PLAN_DRAFT,
+      schedule: {
+        days: [
+          {
+            date: '2026-12-12',
+            stops: [
+              {
+                placeId: 'p144',
+                arrive: '22:00',
+                leave: '01:00',
+                items: [],
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url =
+          typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url === '/v1/groups')
+          return Promise.resolve(jsonResponse({ items: [GROUP_SAIGON] }, 200));
+        if (url === '/v1/groups/g-1/trips')
+          return Promise.resolve(jsonResponse({ items: [TRIP_1] }, 200));
+        if (url === '/v1/trips/t-1/plans')
+          return Promise.resolve(jsonResponse({ items: [overnightDraft] }, 200));
+        if (url === '/v1/plans/p-1/reports')
+          return Promise.resolve(jsonResponse({ items: [] }, 200));
+        if (url.startsWith('/v1/places/')) {
+          const placeId = decodeURIComponent(url.slice('/v1/places/'.length));
+          return Promise.resolve(jsonResponse(makePlaceDetail(placeId, 'Phố đi bộ Bùi Viện'), 200));
+        }
+        return Promise.resolve(jsonResponse({}, 500));
+      }),
+    );
+
+    renderPlansPage();
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+    });
+
+    expect(screen.getByText('(+1 ngày)')).toBeInTheDocument();
+    expect(
+      screen.queryByText('Giờ đến và giờ đi phải khác nhau và không được để trống.'),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Cập nhật bản nháp' })).toBeEnabled();
+
+    const arriveInput = screen.getByLabelText(/Giờ đến .* #1/);
+    const leaveInput = screen.getByLabelText(/Giờ đi .* #1/);
+    expect(arriveInput).not.toHaveAttribute('max');
+    expect(leaveInput).not.toHaveAttribute('min');
   });
 
   it('hides score badge when proposed place has no score instead of showing —/10', async () => {
