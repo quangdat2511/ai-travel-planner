@@ -125,7 +125,7 @@ async function getPlaceDetail(deps: PlacesRouteDeps, req: Request, res: Response
     deps.reviews === undefined ? undefined : await buildReviewsSummary(deps.reviews, place.id);
 
   res.set('Cache-Control', caller === null ? 'public, max-age=60' : 'private, no-store');
-  res.set('Vary', 'Authorization');
+  res.set('Vary', 'Authorization, Cookie');
   res.json(reviews === undefined ? { ...view, menu } : { ...view, menu, reviews });
 }
 
@@ -245,7 +245,7 @@ async function listPlaces(deps: PlacesRouteDeps, req: Request, res: Response): P
     deps.userPlaces,
   );
   res.set('Cache-Control', caller === null ? 'public, max-age=60' : 'private, no-store');
-  res.set('Vary', 'Authorization');
+  res.set('Vary', 'Authorization, Cookie');
   res.json({ items, nextCursor });
 }
 
