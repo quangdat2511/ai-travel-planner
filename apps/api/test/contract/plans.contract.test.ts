@@ -151,6 +151,149 @@ describe('5.4-5.7 Two-step confirmation and privacy before Save', () => {
     expectProblem(conflict, 'invalid-plan-state');
   });
 
+  it('rejects malformed JSON on POST /plans and POST /save with 400 validation', async () => {
+    let proposeCalls = 0;
+    const { app } = makeTestApp({
+      planAgentFactory: (inner) => ({
+        async proposePlaces(input) {
+          proposeCalls += 1;
+          return inner.proposePlaces(input);
+        },
+        buildSchedule: (input) => inner.buildSchedule(input),
+      }),
+    });
+    const { an, group } = await world(app);
+    const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
+
+    const brokenStart = await request(app)
+      .post(`/v1/trips/${trip.id}/plans`)
+      .set('Authorization', `Bearer ${an.token}`)
+      .set('Content-Type', 'application/json')
+      .send('{broken');
+    expectProblem(brokenStart, 'validation');
+    expect(errorFields(brokenStart)).toEqual(['body']);
+    expect(proposeCalls).toBe(0);
+    expect(expectPlanList(await listPlans(app, an.token, trip.id))).toEqual([]);
+
+    const proposed = expectPlan(await startPlan(app, an.token, trip.id, {}), 201);
+    const draft = expectPlan(await confirmPlaces(app, an.token, proposed.id, {}));
+
+    const brokenSave = await request(app)
+      .post(`/v1/plans/${draft.id}/save`)
+      .set('Authorization', `Bearer ${an.token}`)
+      .set('Content-Type', 'application/json')
+      .send('{broken');
+    expectProblem(brokenSave, 'validation');
+    expect(errorFields(brokenSave)).toEqual(['body']);
+    expect(expectPlan(await getPlan(app, an.token, draft.id)).status).toBe('draft');
+  });
+
+  it('resolves concurrent requests with the same Idempotency-Key without 500', async () => {
+    let releaseFirst!: () => void;
+    let releaseSecond!: () => void;
+    let calls = 0;
+    let bothInFlight!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      bothInFlight = resolve;
+    });
+
+    const { app } = makeTestApp({
+      planAgentFactory: (inner) => ({
+        async proposePlaces(input) {
+          calls += 1;
+          const callIndex = calls;
+          if (callIndex === 2) bothInFlight();
+          await new Promise<void>((resolve) => {
+            if (callIndex === 1) releaseFirst = resolve;
+            else releaseSecond = resolve;
+          });
+          return inner.proposePlaces(input);
+        },
+        buildSchedule: (input) => inner.buildSchedule(input),
+      }),
+    });
+    const { an, group } = await world(app);
+    const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
+
+    // Same body: first wins with 201, second replays with 200 and the same plan id.
+    const sameReq1 = Promise.resolve(
+      startPlan(app, an.token, trip.id, { prompt: 'Food' }, 'race-same'),
+    );
+    const sameReq2 = Promise.resolve(
+      startPlan(app, an.token, trip.id, { prompt: 'Food' }, 'race-same'),
+    );
+    await ready;
+    releaseFirst();
+    await Promise.race([sameReq1, sameReq2]);
+    releaseSecond();
+    const [sameRes1, sameRes2] = await Promise.all([sameReq1, sameReq2]);
+    expect([sameRes1.status, sameRes2.status].sort()).toEqual([200, 201]);
+    const sameFirst = expectPlan(sameRes1.status === 201 ? sameRes1 : sameRes2, 201);
+    const sameSecond = expectPlan(sameRes1.status === 200 ? sameRes1 : sameRes2, 200);
+    expect(sameSecond.id).toBe(sameFirst.id);
+    expect(expectPlanList(await listPlans(app, an.token, trip.id))).toHaveLength(1);
+
+    // Different body: first wins with 201, second gets 409 invalid-plan-state.
+    calls = 0;
+    let bothConflictInFlight!: () => void;
+    const conflictReady = new Promise<void>((resolve) => {
+      bothConflictInFlight = resolve;
+    });
+    let releaseConflict1!: () => void;
+    let releaseConflict2!: () => void;
+    const { app: conflictApp } = makeTestApp({
+      planAgentFactory: (inner) => ({
+        async proposePlaces(input) {
+          calls += 1;
+          const callIndex = calls;
+          if (callIndex === 2) bothConflictInFlight();
+          await new Promise<void>((resolve) => {
+            if (callIndex === 1) releaseConflict1 = resolve;
+            else releaseConflict2 = resolve;
+          });
+          return inner.proposePlaces(input);
+        },
+        buildSchedule: (input) => inner.buildSchedule(input),
+      }),
+    });
+    const conflictWorld = await world(conflictApp);
+    const conflictTrip = expectTrip(
+      await createTrip(conflictApp, conflictWorld.an.token, conflictWorld.group.id, TRIP_BODY),
+      201,
+    );
+    const diffReq1 = Promise.resolve(
+      startPlan(
+        conflictApp,
+        conflictWorld.an.token,
+        conflictTrip.id,
+        { prompt: 'Food' },
+        'race-diff',
+      ),
+    );
+    const diffReq2 = Promise.resolve(
+      startPlan(
+        conflictApp,
+        conflictWorld.an.token,
+        conflictTrip.id,
+        { prompt: 'Museums' },
+        'race-diff',
+      ),
+    );
+    await conflictReady;
+    releaseConflict1();
+    await Promise.race([diffReq1, diffReq2]);
+    releaseConflict2();
+    const [diffRes1, diffRes2] = await Promise.all([diffReq1, diffReq2]);
+    expect([diffRes1.status, diffRes2.status].sort()).toEqual([201, 409]);
+    const winner = expectPlan(diffRes1.status === 201 ? diffRes1 : diffRes2, 201);
+    expectProblem(diffRes1.status === 409 ? diffRes1 : diffRes2, 'invalid-plan-state');
+    expect(
+      expectPlanList(await listPlans(conflictApp, conflictWorld.an.token, conflictTrip.id)).map(
+        (p) => p.id,
+      ),
+    ).toEqual([winner.id]);
+  });
+
   it('keeps proposed and draft plans invisible to other group members until Save', async () => {
     const { app } = makeTestApp();
     const { an, binh, group } = await world(app);
