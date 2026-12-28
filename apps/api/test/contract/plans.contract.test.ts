@@ -536,18 +536,21 @@ describe('5.8-5.9 Manual edit, idempotent Save, and validator V1-V5 at Save', ()
     let probability = 15;
     let available = true;
     const windows: string[][] = [];
-    const loadPlanForecast = createForecastLoader((url) => {
-      const { searchParams } = new URL(url);
-      windows.push([searchParams.get('start_date') ?? '', searchParams.get('end_date') ?? '']);
-      return Promise.resolve({
-        ok: available,
-        status: available ? 200 : 503,
-        json: () =>
-          Promise.resolve({
-            hourly: { time: ['2026-12-12T10:00'], precipitation_probability: [probability] },
-          }),
-      });
-    });
+    const loadPlanForecast = createForecastLoader(
+      (url) => {
+        const { searchParams } = new URL(url);
+        windows.push([searchParams.get('start_date') ?? '', searchParams.get('end_date') ?? '']);
+        return Promise.resolve({
+          ok: available,
+          status: available ? 200 : 503,
+          json: () =>
+            Promise.resolve({
+              hourly: { time: ['2026-12-12T10:00'], precipitation_probability: [probability] },
+            }),
+        });
+      },
+      { retries: 0 },
+    );
     const { app, clock } = makeTestApp({ loadPlanForecast });
     clock.set('2026-12-11T18:00:00Z');
     const { an, binh, group } = await world(app);
@@ -565,22 +568,85 @@ describe('5.8-5.9 Manual edit, idempotent Save, and validator V1-V5 at Save', ()
     expectPlan(await editPlan(app, an.token, draft.id, { schedule }));
     expect(windows).toEqual([['2026-12-12', '2026-12-18']]);
 
+    // Advance past the cache TTL so Save fetches the latest forecast.
+    clock.advance(16 * 60 * 1_000);
     probability = 80;
     const refused = expectProblem(await savePlan(app, an.token, draft.id), 'plan-invalid');
     expect(refused.errors?.map(({ detail }) => detail.split(':')[0])).toEqual(['V5']);
     expectProblem(await getPlan(app, binh.token, draft.id), 'plan-not-found');
     expect(expectPlanList(await listPlans(app, binh.token, trip.id))).toEqual([]);
 
+    // When Open-Meteo fails after TTL, the stale cached forecast (80% rain) still protects Save
+    // instead of returning HTTP 500 internal.
+    clock.advance(16 * 60 * 1_000);
     available = false;
-    expectProblem(await savePlan(app, an.token, draft.id), 'internal');
+    const refusedStale = expectProblem(await savePlan(app, an.token, draft.id), 'plan-invalid');
+    expect(refusedStale.errors?.map(({ detail }) => detail.split(':')[0])).toEqual(['V5']);
     expect(expectPlanList(await listPlans(app, binh.token, trip.id))).toEqual([]);
 
+    clock.advance(16 * 60 * 1_000);
     available = true;
     probability = 60;
     const saved = expectPlan(await savePlan(app, an.token, draft.id));
     expect(saved.schedule).toEqual(schedule);
     expect(expectPlan(await getPlan(app, binh.token, draft.id))).toEqual(saved);
     expect(windows).toHaveLength(4);
+  });
+
+  it('proceeds without HTTP 500 and logs a warning when Open-Meteo times out or fails on Save and Edit Together', async () => {
+    const loadPlanForecast = createForecastLoader(
+      () =>
+        Promise.reject(
+          new DOMException('The operation was aborted due to timeout', 'TimeoutError'),
+        ),
+      { retries: 0 },
+    );
+    const { app, clock, stdout } = makeTestApp({ loadPlanForecast });
+    clock.set('2026-12-11T18:00:00Z');
+    const { an, binh, group } = await world(app);
+    const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
+    const proposed = expectPlan(await startPlan(app, an.token, trip.id, {}), 201);
+    const draft = expectPlan(await confirmPlaces(app, an.token, proposed.id, {}));
+    const outdoorSchedule = {
+      days: [
+        {
+          date: TRIP_BODY.startDate,
+          stops: [{ placeId: 'cong-vien-xanh', arrive: '10:00', leave: '11:00', items: [] }],
+        },
+      ],
+    };
+    expectPlan(await editPlan(app, an.token, draft.id, { schedule: outdoorSchedule }));
+
+    // Save succeeds without HTTP 500 even when Open-Meteo times out and no cache exists.
+    const saved = expectPlan(await savePlan(app, an.token, draft.id));
+    expect(saved.status).toBe('saved');
+    expect(saved.schedule).toEqual(outdoorSchedule);
+
+    // Edit Together (PUT /v1/plans/:planId on saved plan) also succeeds without HTTP 500.
+    const updatedSchedule = {
+      days: [
+        {
+          date: TRIP_BODY.startDate,
+          stops: [{ placeId: 'cong-vien-xanh', arrive: '11:00', leave: '12:00', items: [] }],
+        },
+      ],
+    };
+    const edited = expectPlan(
+      await editPlan(app, binh.token, saved.id, {
+        schedule: updatedSchedule,
+        revision: saved.revision,
+      }),
+    );
+    expect(edited.schedule).toEqual(updatedSchedule);
+    expect(edited.revision).toBe(saved.revision + 1);
+
+    const warnLogs = stdout
+      .map((line) => JSON.parse(line) as { level?: string; event?: string; planId?: string })
+      .filter((entry) => entry.event === 'plan.forecast_unavailable');
+    expect(warnLogs).toHaveLength(2);
+    expect(warnLogs.every((entry) => entry.level === 'warn' && entry.planId === saved.id)).toBe(
+      true,
+    );
   });
 
   it('enforces the daily per-account plan limit with 429 rate-limited', async () => {
