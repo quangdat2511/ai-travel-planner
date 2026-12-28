@@ -62,7 +62,7 @@ const EVAL_STOP_JSON_SCHEMA: Record<string, unknown> = {
       items: {
         type: 'object',
         properties: {
-          item: { type: 'string', description: 'Menu item ID, e.g. p001-1' },
+          item: { type: 'string', description: 'Menu item ID, copied from a tool result, e.g. p001-m1' },
           qty: { type: 'integer', minimum: 1 },
           for: { type: 'array', items: { type: 'string' }, minItems: 1 },
         },
