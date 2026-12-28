@@ -1,4 +1,6 @@
+import { readFile } from 'node:fs/promises';
 import { PGlite, type Transaction } from '@electric-sql/pglite';
+import { inject } from 'vitest';
 import type { Db, SqlClient } from '../../src/db/db.js';
 import { migrateUp, readMigrations } from '../../src/db/migrate.js';
 
@@ -20,9 +22,15 @@ function clientOf(pg: PGlite | Transaction): SqlClient {
   };
 }
 
+/** An empty database in memory: a copy of the one that pglite-template.ts builds for the run. */
+async function emptyDb(): Promise<PGlite> {
+  const template = await readFile(inject('pgliteTemplate'));
+  return PGlite.create({ loadDataDir: new Blob([template]) });
+}
+
 /** A database on PGlite. Without `dataDir` it lives in memory, else in that folder. */
 export async function pgliteDb(dataDir?: string): Promise<Db> {
-  const pg = dataDir === undefined ? await PGlite.create() : await PGlite.create(dataDir);
+  const pg = dataDir === undefined ? await emptyDb() : await PGlite.create(dataDir);
   return {
     ...clientOf(pg),
     transaction: (fn) => pg.transaction((tx) => fn(clientOf(tx))),
