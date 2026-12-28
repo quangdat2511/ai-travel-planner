@@ -830,4 +830,111 @@ describe('eval runner and tools', () => {
       ),
     ).toBe(false);
   });
+
+  describe('menu item ids', () => {
+    // The failure of CI run 52211703334 on d03: 12 tool calls, then ids made up by pattern.
+    const D03: EvalRequest = {
+      id: 'r-invented-items',
+      asOf: '2026-12-14',
+      dates: ['2026-12-15'],
+      hours: { from: '09:00', to: '20:00' },
+      startingPoint: 'p017',
+      budget: {
+        kind: 'group',
+        total: 900000,
+        members: [{ id: 'm1', cap: 200000 }, { id: 'm2', cap: 400000 }, { id: 'm3' }],
+      },
+      interests: { m1: ['art'], m2: ['food'], m3: ['shopping', 'entertainment'] },
+    };
+    const stopsWith = (first: string, second: string, third: string) => [
+      { date: '2026-12-15', place: 'p003', start: '09:30', end: '11:00', items: [{ item: first }] },
+      {
+        date: '2026-12-15',
+        place: 'p111',
+        start: '11:30',
+        end: '13:00',
+        items: [{ item: second }],
+      },
+      { date: '2026-12-15', place: 'p082', start: '13:30', end: '15:00', items: [{ item: third }] },
+    ];
+    const reply = (stops: unknown) => ({ content: JSON.stringify({ stops }) });
+    const thirteenCalls = {
+      toolCalls: Array.from({ length: 13 }, (_, index) => ({
+        id: `travel-${index + 1}`,
+        name: 'get_travel_time',
+        arguments: '{"from":"p017","to":"p003"}',
+      })),
+    };
+    const invented = stopsWith('p003-1', 'p111-1', 'p082-1');
+
+    async function run(steps: ConstructorParameters<typeof FakeModelClient>[0]) {
+      const dataset = await loadDataset(EVAL_DATA_DIR);
+      const catalog = catalogOf(dataset);
+      const fake = new FakeModelClient(steps);
+      const result = await runEvalRequest(D03, {
+        modelClient: fake,
+        dataset,
+        catalog,
+        weather: await loadEvalWeather(EVAL_DATA_DIR),
+      });
+      return { catalog, fake, result };
+    }
+
+    it('shows the model only item ids that exist in the dataset', async () => {
+      const { catalog, fake } = await run([reply([]), reply([]), reply([])]);
+      const firstCall = fake.calls[0];
+      const shown = JSON.stringify([firstCall?.messages, firstCall?.tools]);
+      const ids = shown.match(/\bp\d{3}-\w+/g) ?? [];
+
+      expect(ids.length).toBeGreaterThan(0);
+      expect(ids.filter((id) => catalog.menuItem(id) === undefined)).toEqual([]);
+    });
+
+    it('sends the real menu with the repair request, so the model can fix ids after 12 calls', async () => {
+      const { fake, result } = await run([
+        thirteenCalls,
+        reply(invented),
+        ({ messages }) => {
+          // This fake knows only the ids that the repair request gives.
+          const feedback = messages.at(-1)?.content ?? '';
+          const itemOf = (place: string) =>
+            new RegExp(`\\b${place}-m\\d+\\b`).exec(feedback)?.[0] ?? `${place}-1`;
+          return reply(stopsWith(itemOf('p003'), itemOf('p111'), itemOf('p082')));
+        },
+        reply(invented),
+      ]);
+
+      expect(result.violations).toEqual([]);
+      expect(result.plan.stops).toEqual(stopsWith('p003-m1', 'p111-m1', 'p082-m1'));
+      expect(result.plan.perPersonCost).toEqual({ m1: 140000, m2: 140000, m3: 140000 });
+      expect(result.plan.toolCalls).toBe(12);
+      expect(result.repairRounds).toBe(1);
+      expect(fake.calls).toHaveLength(3);
+    });
+
+    it.each([
+      ['ids that do not exist', invented],
+      // The failure of CI run 50979542272 on d08: a real id, at the wrong place.
+      ['ids of another place', stopsWith('p082-m1', 'p082-m1', 'p003-m1')],
+    ])('never returns %s, and never reports that plan as valid', async (_name, stops) => {
+      const { result } = await run([thirteenCalls, reply(stops), reply(stops), reply(stops)]);
+
+      expect(result.plan.stops.map((stop) => stop.place)).toEqual(['p003', 'p111', 'p082']);
+      expect(result.plan.stops.flatMap((stop) => stop.items)).toEqual([]);
+      expect(result.valid).toBe(false);
+      expect(result.repairRounds).toBe(2);
+      expect(result.plan.toolCalls).toBe(12);
+    });
+
+    it('prefers a complete draft to an earlier draft that lost an invented item', async () => {
+      const partly = stopsWith('p003-m1', 'p111-m1', 'p082-m1').map((stop, index) =>
+        index === 0 ? { ...stop, items: [...stop.items, { item: 'p003-1' }] } : stop,
+      );
+      const complete = stopsWith('p003-m2', 'p111-m3', 'p082-m1');
+      const { result } = await run([thirteenCalls, reply(partly), reply(complete)]);
+
+      expect(result.plan.stops).toEqual(complete);
+      expect(result.valid).toBe(true);
+    });
+  });
 });
