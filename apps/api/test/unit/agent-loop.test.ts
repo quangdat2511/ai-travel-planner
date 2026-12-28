@@ -11,11 +11,13 @@ import {
   type PlanAgentRunLog,
 } from '../../src/plans/agent.js';
 import { catalogOf, type PlanCatalog } from '../../src/plans/catalog.js';
+import { computeCost } from '../../src/plans/cost.js';
 import {
   FakeModelClient,
   type FakeModelStep,
   type ModelGenerateRequest,
 } from '../../src/plans/model-client.js';
+import type { Plan } from '../../src/plans/schedule.js';
 import type { SpendingLimits } from '../../src/plans/spending.js';
 import type { ToolDeps } from '../../src/plans/tools.js';
 import * as validator from '../../src/plans/validator.js';
@@ -880,5 +882,65 @@ describe('ModelPlanAgent step 1, step 2, invariants, and run log', () => {
       forecast: null,
     });
     expect(validation.violations).toEqual([]);
+  });
+});
+
+describe('ModelPlanAgent menu item ids (fake model, zero network)', () => {
+  const scheduleWith = (...itemIds: string[]) => ({
+    days: [TRIP.startDate, TRIP.endDate].map((date) => ({
+      date,
+      stops: [
+        {
+          placeId: 'p001',
+          arrive: '09:00',
+          leave: '10:00',
+          items: itemIds.map((itemId) => ({ memberId: 'u-an', itemId })),
+        },
+      ],
+    })),
+  });
+  const reply = (schedule: unknown) => ({ content: JSON.stringify({ schedule }) });
+  const itemIdsOf = (schedule: Plan) =>
+    schedule.days.flatMap((day) => day.stops.flatMap((stop) => stop.items.map((i) => i.itemId)));
+
+  it('leaves invented item ids out of the draft that it returns at the 12-call limit', async () => {
+    const calls = Array.from({ length: 13 }, (_, index) => ({
+      id: `weather-${index + 1}`,
+      name: 'get_weather',
+      arguments: '{"date":"2026-12-12"}',
+    }));
+    const { schedule, warnings } = await runGuardrailSchedule([
+      { toolCalls: calls },
+      reply(scheduleWith('p001-m1', 'p001-1')),
+    ]);
+
+    expect(itemIdsOf(schedule)).toEqual(['p001-m1', 'p001-m1']);
+    expect(computeCost(schedule, TEST_CATALOG, TEST_SPENDING).ok).toBe(true);
+    expect(warnings.some((warning) => warning.includes('2 menu item'))).toBe(true);
+  });
+
+  it('leaves out an item of another place after the last repair round', async () => {
+    const wrongPlace = reply(scheduleWith('p003-m1'));
+    const { schedule } = await runGuardrailSchedule([wrongPlace, wrongPlace, wrongPlace]);
+
+    expect(schedule.days.map((day) => day.stops[0]?.placeId)).toEqual(['p001', 'p001']);
+    expect(itemIdsOf(schedule)).toEqual([]);
+  });
+
+  it('returns the repaired draft whole and without the warning', async () => {
+    const repaired = scheduleWith('p001-m1');
+    let repairRequest: string | null | undefined;
+    const { schedule, warnings } = await runGuardrailSchedule([
+      reply(scheduleWith('p001-1')),
+      ({ messages }) => {
+        repairRequest = messages.at(-1)?.content;
+        return reply(repaired);
+      },
+    ]);
+
+    expect(repairRequest).toContain('p001-m1');
+
+    expect(schedule).toEqual(repaired);
+    expect(warnings).toEqual([]);
   });
 });

@@ -141,10 +141,72 @@ export function forecastWindow(now: Date): { firstDay: string; lastDay: string }
   return { firstDay, lastDay: dateOfDayNumber(dayNumberOf(firstDay) + 6) };
 }
 
-export function createForecastLoader(fetchFn: WeatherFetchLike = fetch) {
-  return (now: Date): Promise<Forecast> => {
+export interface ForecastLoaderOptions {
+  /** How long a cached 7-day forecast stays fresh before refetching (default: 15 minutes). */
+  ttlMs?: number;
+  /** Per-attempt HTTP timeout in milliseconds (default: 3_000). */
+  timeoutMs?: number;
+  /** Number of retry attempts after the initial attempt fails (default: 1). */
+  retries?: number;
+}
+
+export const DEFAULT_FORECAST_TTL_MS = 15 * 60 * 1_000;
+export const DEFAULT_FORECAST_TIMEOUT_MS = 3_000;
+export const DEFAULT_FORECAST_RETRIES = 1;
+
+export function createForecastLoader(
+  fetchFn: WeatherFetchLike = fetch,
+  options: ForecastLoaderOptions = {},
+) {
+  const ttlMs = options.ttlMs ?? DEFAULT_FORECAST_TTL_MS;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_FORECAST_TIMEOUT_MS;
+  const retries = Math.max(0, options.retries ?? DEFAULT_FORECAST_RETRIES);
+
+  let cached: { key: string; forecast: Forecast; fetchedAtMs: number } | null = null;
+  let inFlight: { key: string; promise: Promise<Forecast> } | null = null;
+
+  return async (now: Date): Promise<Forecast> => {
     const { firstDay, lastDay } = forecastWindow(now);
-    return fetchOpenMeteoForecast(firstDay, lastDay, fetchFn, AbortSignal.timeout(3_000));
+    const key = `${firstDay}:${lastDay}`;
+    const nowMs = now.getTime();
+
+    if (cached !== null && cached.key === key && nowMs - cached.fetchedAtMs < ttlMs) {
+      return cached.forecast;
+    }
+
+    if (inFlight !== null && inFlight.key === key) {
+      return inFlight.promise;
+    }
+
+    const fetchWithRetry = async (): Promise<Forecast> => {
+      let lastError: unknown;
+      for (let attempt = 0; attempt <= retries; attempt++) {
+        try {
+          const forecast = await fetchOpenMeteoForecast(
+            firstDay,
+            lastDay,
+            fetchFn,
+            AbortSignal.timeout(timeoutMs),
+          );
+          cached = { key, forecast, fetchedAtMs: nowMs };
+          return forecast;
+        } catch (error) {
+          lastError = error;
+        }
+      }
+      if (cached !== null && cached.key === key) {
+        return cached.forecast;
+      }
+      throw lastError;
+    };
+
+    const promise = fetchWithRetry().finally(() => {
+      if (inFlight?.promise === promise) {
+        inFlight = null;
+      }
+    });
+    inFlight = { key, promise };
+    return promise;
   };
 }
 

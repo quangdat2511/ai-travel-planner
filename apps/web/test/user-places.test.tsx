@@ -249,4 +249,31 @@ describe('Issue #85 web user places and reviews', () => {
     });
     expect(screen.getByText('Điểm trung bình: 5 / 5 (1 đánh giá)')).toBeInTheDocument();
   });
+
+  it('says that it loads the places before the first answer, not that the list is empty', async () => {
+    let answerPlaces: (response: Response) => void = () => undefined;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            answerPlaces = resolve;
+          }),
+      ),
+    );
+
+    render(
+      <AuthProvider loadSession={() => Promise.resolve(ACCOUNT)}>
+        <MyPlacesPage onGoToAuth={vi.fn()} onOpenPlace={vi.fn()} onExplore={vi.fn()} />
+      </AuthProvider>,
+    );
+
+    expect(await screen.findByText('Đang tải danh sách địa điểm...')).toBeInTheDocument();
+    expect(screen.queryByText('Bạn chưa check-in địa điểm nào.')).toBeNull();
+
+    answerPlaces(jsonResponse({ wantToGo: [], visited: [] }, 200));
+
+    expect(await screen.findByText('Bạn chưa check-in địa điểm nào.')).toBeInTheDocument();
+    expect(screen.queryByText('Đang tải danh sách địa điểm...')).toBeNull();
+  });
 });

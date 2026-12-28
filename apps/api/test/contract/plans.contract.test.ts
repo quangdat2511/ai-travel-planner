@@ -151,6 +151,149 @@ describe('5.4-5.7 Two-step confirmation and privacy before Save', () => {
     expectProblem(conflict, 'invalid-plan-state');
   });
 
+  it('rejects malformed JSON on POST /plans and POST /save with 400 validation', async () => {
+    let proposeCalls = 0;
+    const { app } = makeTestApp({
+      planAgentFactory: (inner) => ({
+        async proposePlaces(input) {
+          proposeCalls += 1;
+          return inner.proposePlaces(input);
+        },
+        buildSchedule: (input) => inner.buildSchedule(input),
+      }),
+    });
+    const { an, group } = await world(app);
+    const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
+
+    const brokenStart = await request(app)
+      .post(`/v1/trips/${trip.id}/plans`)
+      .set('Authorization', `Bearer ${an.token}`)
+      .set('Content-Type', 'application/json')
+      .send('{broken');
+    expectProblem(brokenStart, 'validation');
+    expect(errorFields(brokenStart)).toEqual(['body']);
+    expect(proposeCalls).toBe(0);
+    expect(expectPlanList(await listPlans(app, an.token, trip.id))).toEqual([]);
+
+    const proposed = expectPlan(await startPlan(app, an.token, trip.id, {}), 201);
+    const draft = expectPlan(await confirmPlaces(app, an.token, proposed.id, {}));
+
+    const brokenSave = await request(app)
+      .post(`/v1/plans/${draft.id}/save`)
+      .set('Authorization', `Bearer ${an.token}`)
+      .set('Content-Type', 'application/json')
+      .send('{broken');
+    expectProblem(brokenSave, 'validation');
+    expect(errorFields(brokenSave)).toEqual(['body']);
+    expect(expectPlan(await getPlan(app, an.token, draft.id)).status).toBe('draft');
+  });
+
+  it('resolves concurrent requests with the same Idempotency-Key without 500', async () => {
+    let releaseFirst!: () => void;
+    let releaseSecond!: () => void;
+    let calls = 0;
+    let bothInFlight!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      bothInFlight = resolve;
+    });
+
+    const { app } = makeTestApp({
+      planAgentFactory: (inner) => ({
+        async proposePlaces(input) {
+          calls += 1;
+          const callIndex = calls;
+          if (callIndex === 2) bothInFlight();
+          await new Promise<void>((resolve) => {
+            if (callIndex === 1) releaseFirst = resolve;
+            else releaseSecond = resolve;
+          });
+          return inner.proposePlaces(input);
+        },
+        buildSchedule: (input) => inner.buildSchedule(input),
+      }),
+    });
+    const { an, group } = await world(app);
+    const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
+
+    // Same body: first wins with 201, second replays with 200 and the same plan id.
+    const sameReq1 = Promise.resolve(
+      startPlan(app, an.token, trip.id, { prompt: 'Food' }, 'race-same'),
+    );
+    const sameReq2 = Promise.resolve(
+      startPlan(app, an.token, trip.id, { prompt: 'Food' }, 'race-same'),
+    );
+    await ready;
+    releaseFirst();
+    await Promise.race([sameReq1, sameReq2]);
+    releaseSecond();
+    const [sameRes1, sameRes2] = await Promise.all([sameReq1, sameReq2]);
+    expect([sameRes1.status, sameRes2.status].sort()).toEqual([200, 201]);
+    const sameFirst = expectPlan(sameRes1.status === 201 ? sameRes1 : sameRes2, 201);
+    const sameSecond = expectPlan(sameRes1.status === 200 ? sameRes1 : sameRes2, 200);
+    expect(sameSecond.id).toBe(sameFirst.id);
+    expect(expectPlanList(await listPlans(app, an.token, trip.id))).toHaveLength(1);
+
+    // Different body: first wins with 201, second gets 409 invalid-plan-state.
+    calls = 0;
+    let bothConflictInFlight!: () => void;
+    const conflictReady = new Promise<void>((resolve) => {
+      bothConflictInFlight = resolve;
+    });
+    let releaseConflict1!: () => void;
+    let releaseConflict2!: () => void;
+    const { app: conflictApp } = makeTestApp({
+      planAgentFactory: (inner) => ({
+        async proposePlaces(input) {
+          calls += 1;
+          const callIndex = calls;
+          if (callIndex === 2) bothConflictInFlight();
+          await new Promise<void>((resolve) => {
+            if (callIndex === 1) releaseConflict1 = resolve;
+            else releaseConflict2 = resolve;
+          });
+          return inner.proposePlaces(input);
+        },
+        buildSchedule: (input) => inner.buildSchedule(input),
+      }),
+    });
+    const conflictWorld = await world(conflictApp);
+    const conflictTrip = expectTrip(
+      await createTrip(conflictApp, conflictWorld.an.token, conflictWorld.group.id, TRIP_BODY),
+      201,
+    );
+    const diffReq1 = Promise.resolve(
+      startPlan(
+        conflictApp,
+        conflictWorld.an.token,
+        conflictTrip.id,
+        { prompt: 'Food' },
+        'race-diff',
+      ),
+    );
+    const diffReq2 = Promise.resolve(
+      startPlan(
+        conflictApp,
+        conflictWorld.an.token,
+        conflictTrip.id,
+        { prompt: 'Museums' },
+        'race-diff',
+      ),
+    );
+    await conflictReady;
+    releaseConflict1();
+    await Promise.race([diffReq1, diffReq2]);
+    releaseConflict2();
+    const [diffRes1, diffRes2] = await Promise.all([diffReq1, diffReq2]);
+    expect([diffRes1.status, diffRes2.status].sort()).toEqual([201, 409]);
+    const winner = expectPlan(diffRes1.status === 201 ? diffRes1 : diffRes2, 201);
+    expectProblem(diffRes1.status === 409 ? diffRes1 : diffRes2, 'invalid-plan-state');
+    expect(
+      expectPlanList(await listPlans(conflictApp, conflictWorld.an.token, conflictTrip.id)).map(
+        (p) => p.id,
+      ),
+    ).toEqual([winner.id]);
+  });
+
   it('keeps proposed and draft plans invisible to other group members until Save', async () => {
     const { app } = makeTestApp();
     const { an, binh, group } = await world(app);
@@ -536,18 +679,21 @@ describe('5.8-5.9 Manual edit, idempotent Save, and validator V1-V5 at Save', ()
     let probability = 15;
     let available = true;
     const windows: string[][] = [];
-    const loadPlanForecast = createForecastLoader((url) => {
-      const { searchParams } = new URL(url);
-      windows.push([searchParams.get('start_date') ?? '', searchParams.get('end_date') ?? '']);
-      return Promise.resolve({
-        ok: available,
-        status: available ? 200 : 503,
-        json: () =>
-          Promise.resolve({
-            hourly: { time: ['2026-12-12T10:00'], precipitation_probability: [probability] },
-          }),
-      });
-    });
+    const loadPlanForecast = createForecastLoader(
+      (url) => {
+        const { searchParams } = new URL(url);
+        windows.push([searchParams.get('start_date') ?? '', searchParams.get('end_date') ?? '']);
+        return Promise.resolve({
+          ok: available,
+          status: available ? 200 : 503,
+          json: () =>
+            Promise.resolve({
+              hourly: { time: ['2026-12-12T10:00'], precipitation_probability: [probability] },
+            }),
+        });
+      },
+      { retries: 0 },
+    );
     const { app, clock } = makeTestApp({ loadPlanForecast });
     clock.set('2026-12-11T18:00:00Z');
     const { an, binh, group } = await world(app);
@@ -565,22 +711,85 @@ describe('5.8-5.9 Manual edit, idempotent Save, and validator V1-V5 at Save', ()
     expectPlan(await editPlan(app, an.token, draft.id, { schedule }));
     expect(windows).toEqual([['2026-12-12', '2026-12-18']]);
 
+    // Advance past the cache TTL so Save fetches the latest forecast.
+    clock.advance(16 * 60 * 1_000);
     probability = 80;
     const refused = expectProblem(await savePlan(app, an.token, draft.id), 'plan-invalid');
     expect(refused.errors?.map(({ detail }) => detail.split(':')[0])).toEqual(['V5']);
     expectProblem(await getPlan(app, binh.token, draft.id), 'plan-not-found');
     expect(expectPlanList(await listPlans(app, binh.token, trip.id))).toEqual([]);
 
+    // When Open-Meteo fails after TTL, the stale cached forecast (80% rain) still protects Save
+    // instead of returning HTTP 500 internal.
+    clock.advance(16 * 60 * 1_000);
     available = false;
-    expectProblem(await savePlan(app, an.token, draft.id), 'internal');
+    const refusedStale = expectProblem(await savePlan(app, an.token, draft.id), 'plan-invalid');
+    expect(refusedStale.errors?.map(({ detail }) => detail.split(':')[0])).toEqual(['V5']);
     expect(expectPlanList(await listPlans(app, binh.token, trip.id))).toEqual([]);
 
+    clock.advance(16 * 60 * 1_000);
     available = true;
     probability = 60;
     const saved = expectPlan(await savePlan(app, an.token, draft.id));
     expect(saved.schedule).toEqual(schedule);
     expect(expectPlan(await getPlan(app, binh.token, draft.id))).toEqual(saved);
     expect(windows).toHaveLength(4);
+  });
+
+  it('proceeds without HTTP 500 and logs a warning when Open-Meteo times out or fails on Save and Edit Together', async () => {
+    const loadPlanForecast = createForecastLoader(
+      () =>
+        Promise.reject(
+          new DOMException('The operation was aborted due to timeout', 'TimeoutError'),
+        ),
+      { retries: 0 },
+    );
+    const { app, clock, stdout } = makeTestApp({ loadPlanForecast });
+    clock.set('2026-12-11T18:00:00Z');
+    const { an, binh, group } = await world(app);
+    const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
+    const proposed = expectPlan(await startPlan(app, an.token, trip.id, {}), 201);
+    const draft = expectPlan(await confirmPlaces(app, an.token, proposed.id, {}));
+    const outdoorSchedule = {
+      days: [
+        {
+          date: TRIP_BODY.startDate,
+          stops: [{ placeId: 'cong-vien-xanh', arrive: '10:00', leave: '11:00', items: [] }],
+        },
+      ],
+    };
+    expectPlan(await editPlan(app, an.token, draft.id, { schedule: outdoorSchedule }));
+
+    // Save succeeds without HTTP 500 even when Open-Meteo times out and no cache exists.
+    const saved = expectPlan(await savePlan(app, an.token, draft.id));
+    expect(saved.status).toBe('saved');
+    expect(saved.schedule).toEqual(outdoorSchedule);
+
+    // Edit Together (PUT /v1/plans/:planId on saved plan) also succeeds without HTTP 500.
+    const updatedSchedule = {
+      days: [
+        {
+          date: TRIP_BODY.startDate,
+          stops: [{ placeId: 'cong-vien-xanh', arrive: '11:00', leave: '12:00', items: [] }],
+        },
+      ],
+    };
+    const edited = expectPlan(
+      await editPlan(app, binh.token, saved.id, {
+        schedule: updatedSchedule,
+        revision: saved.revision,
+      }),
+    );
+    expect(edited.schedule).toEqual(updatedSchedule);
+    expect(edited.revision).toBe(saved.revision + 1);
+
+    const warnLogs = stdout
+      .map((line) => JSON.parse(line) as { level?: string; event?: string; planId?: string })
+      .filter((entry) => entry.event === 'plan.forecast_unavailable');
+    expect(warnLogs).toHaveLength(2);
+    expect(warnLogs.every((entry) => entry.level === 'warn' && entry.planId === saved.id)).toBe(
+      true,
+    );
   });
 
   it('enforces the daily per-account plan limit with 429 rate-limited', async () => {

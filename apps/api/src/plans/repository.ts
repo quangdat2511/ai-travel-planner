@@ -157,10 +157,38 @@ export class InMemoryTripRepository implements TripRepository {
   }
 }
 
+export class PlanIdempotencyConflictError extends Error {
+  constructor() {
+    super('A plan with this Idempotency-Key already exists.');
+    this.name = 'PlanIdempotencyConflictError';
+  }
+}
+
+export function isPlanIdempotencyConflictError(error: unknown): boolean {
+  if (error instanceof PlanIdempotencyConflictError) return true;
+  if (typeof error !== 'object' || error === null) return false;
+  const pgError = error as { code?: unknown; constraint?: unknown };
+  return (
+    pgError.code === '23505' &&
+    (pgError.constraint === undefined || pgError.constraint === 'plans_idempotency_idx')
+  );
+}
+
 export class InMemoryPlanRepository implements PlanRepository {
   private readonly plans = new Map<string, PlanRecord>();
 
   create(input: CreatePlanInput): Promise<PlanRecord> {
+    if (input.idempotencyKey !== null) {
+      for (const existing of this.plans.values()) {
+        if (
+          existing.tripId === input.tripId &&
+          existing.createdBy === input.createdBy &&
+          existing.idempotencyKey === input.idempotencyKey
+        ) {
+          return Promise.reject(new PlanIdempotencyConflictError());
+        }
+      }
+    }
     const record: PlanRecord = {
       id: input.id,
       tripId: input.tripId,
@@ -410,30 +438,38 @@ export class PostgresPlanRepository implements PlanRepository {
   constructor(private readonly db: Db) {}
 
   async create(input: CreatePlanInput): Promise<PlanRecord> {
-    const rows = await this.db.query<PlanRow>(
-      `INSERT INTO plans (
-         id, trip_id, group_id, created_by, status, prompt, idempotency_key, request_hash,
-         proposed_places, day_frame, warnings, created_at, updated_at, agent_usage, mode, updated_by
-       )
-       VALUES ($1, $2, $3, $4, $13, $5, $6, $7, $8::jsonb, $9, $10, $11, $11, $12::jsonb, $14, $4)
-       RETURNING ${PLAN_COLUMNS}`,
-      [
-        input.id,
-        input.tripId,
-        input.groupId,
-        input.createdBy,
-        input.prompt,
-        input.idempotencyKey,
-        input.requestHash,
-        JSON.stringify(input.proposedPlaces),
-        input.dayFrame,
-        input.warnings,
-        input.createdAt,
-        input.agentUsage === undefined ? null : JSON.stringify(input.agentUsage),
-        input.mode === 'manual' ? 'draft' : 'proposed',
-        input.mode ?? 'agent',
-      ],
-    );
+    let rows: PlanRow[];
+    try {
+      rows = await this.db.query<PlanRow>(
+        `INSERT INTO plans (
+           id, trip_id, group_id, created_by, status, prompt, idempotency_key, request_hash,
+           proposed_places, day_frame, warnings, created_at, updated_at, agent_usage, mode, updated_by
+         )
+         VALUES ($1, $2, $3, $4, $13, $5, $6, $7, $8::jsonb, $9, $10, $11, $11, $12::jsonb, $14, $4)
+         RETURNING ${PLAN_COLUMNS}`,
+        [
+          input.id,
+          input.tripId,
+          input.groupId,
+          input.createdBy,
+          input.prompt,
+          input.idempotencyKey,
+          input.requestHash,
+          JSON.stringify(input.proposedPlaces),
+          input.dayFrame,
+          input.warnings,
+          input.createdAt,
+          input.agentUsage === undefined ? null : JSON.stringify(input.agentUsage),
+          input.mode === 'manual' ? 'draft' : 'proposed',
+          input.mode ?? 'agent',
+        ],
+      );
+    } catch (error) {
+      if (input.idempotencyKey !== null && isPlanIdempotencyConflictError(error)) {
+        throw new PlanIdempotencyConflictError();
+      }
+      throw error;
+    }
     const row = rows[0];
     if (row === undefined) throw new Error('INSERT INTO plans returned no row');
     return toPlanRecord(row);
