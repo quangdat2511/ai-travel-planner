@@ -360,4 +360,48 @@ describe('the session on other endpoints', () => {
     const page = expectPage(res);
     expect(page.items[0]?.me).toEqual({ wantToGo: false, visited: false });
   });
+
+  it('marks session cookies Secure when behind an HTTPS reverse proxy', async () => {
+    const { app } = makeTestApp();
+    const setCookies = (res: request.Response): string[] => {
+      const header = res.headers['set-cookie'];
+      return Array.isArray(header) ? header : typeof header === 'string' ? [header] : [];
+    };
+
+    const httpSignUp = await request(app).post('/v1/auth/sign-up').send(AN);
+    expectSession(httpSignUp, 201);
+    const httpCookies = setCookies(httpSignUp);
+    expect(httpCookies).toHaveLength(2);
+    for (const cookie of httpCookies) {
+      expect(cookie).not.toMatch(/;\s*Secure\b/i);
+    }
+
+    const httpsSignIn = await request(app)
+      .post('/v1/auth/sign-in')
+      .set('X-Forwarded-Proto', 'https')
+      .send({ email: AN.email, password: AN.password });
+    const session = expectSession(httpsSignIn, 200);
+    const httpsCookies = setCookies(httpsSignIn);
+    expect(httpsCookies).toHaveLength(2);
+    expect(httpsCookies).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/^atp_session=.*;.*HttpOnly.*;.*Secure\b/i),
+        expect.stringMatching(/^atp_logged_in=1;.*Secure\b/i),
+      ]),
+    );
+
+    const httpsSignOut = await request(app)
+      .post('/v1/auth/sign-out')
+      .set('X-Forwarded-Proto', 'https')
+      .set('Authorization', `Bearer ${session.token}`);
+    expect(httpsSignOut.status).toBe(204);
+    const clearedCookies = setCookies(httpsSignOut);
+    expect(clearedCookies).toHaveLength(2);
+    expect(clearedCookies).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/^atp_session=;.*HttpOnly.*;.*Secure\b/i),
+        expect.stringMatching(/^atp_logged_in=;.*Secure\b/i),
+      ]),
+    );
+  });
 });
