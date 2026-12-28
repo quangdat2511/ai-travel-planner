@@ -21,7 +21,7 @@ import {
 } from './model-client.js';
 import { parsePlan, type Plan, type PlanStop } from './schedule.js';
 import type { SpendingLimits } from './spending.js';
-import { dayNumberOf, weekdayOfDayNumber } from './time.js';
+import { dateOfDayNumber, dayNumberOf, weekdayOfDayNumber } from './time.js';
 import {
   executePlanTool,
   PLAN_TOOL_DEFINITIONS,
@@ -1049,11 +1049,9 @@ function enumerateTripDates(startDate: string, endDate: string): string[] {
   const startDay = dayNumberOf(startDate);
   const endDay = dayNumberOf(endDate);
   const dates: string[] = [];
-  const startMs = Date.parse(`${startDate}T00:00:00+07:00`);
   const count = Math.max(1, endDay - startDay + 1);
   for (let i = 0; i < count; i += 1) {
-    const d = new Date(startMs + i * 86_400_000);
-    dates.push(d.toISOString().slice(0, 10));
+    dates.push(dateOfDayNumber(startDay + i));
   }
   return dates;
 }

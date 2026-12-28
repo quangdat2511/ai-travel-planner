@@ -639,6 +639,7 @@ describe('ModelPlanAgent step 1, step 2, invariants, and run log', () => {
     });
 
     expect(out.schedule.days).toHaveLength(2);
+    expect(out.schedule.days.map((d) => d.date)).toEqual(['2026-12-19', '2026-12-20']);
     const validation = validatePlan(out.schedule, {
       catalog: TEST_CATALOG,
       spending: TEST_SPENDING,
