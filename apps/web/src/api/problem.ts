@@ -22,6 +22,8 @@ export const PROBLEM_TYPES = {
   planInvalid: `${PROBLEM_TYPE_BASE}plan-invalid`,
   editConflict: `${PROBLEM_TYPE_BASE}edit-conflict`,
   checkInRequired: `${PROBLEM_TYPE_BASE}check-in-required`,
+  rateLimited: `${PROBLEM_TYPE_BASE}rate-limited`,
+  modelUnavailable: `${PROBLEM_TYPE_BASE}model-unavailable`,
 } as const;
 
 export type KnownProblemKind = keyof typeof PROBLEM_TYPES;
@@ -206,6 +208,15 @@ const PROBLEM_MESSAGES: Readonly<Record<KnownProblemKind, { title: string; detai
   checkInRequired: {
     title: 'Cần check-in trước khi đánh giá',
     detail: 'Bạn phải check-in tại địa điểm này trước khi gửi đánh giá.',
+  },
+  rateLimited: {
+    title: 'Đã đạt giới hạn lập kế hoạch hôm nay',
+    detail: 'Bạn đã tạo tối đa số kế hoạch cho phép trong ngày. Vui lòng thử lại vào ngày mai.',
+  },
+  modelUnavailable: {
+    title: 'Mô hình AI tạm thời gián đoạn',
+    detail:
+      'Dịch vụ AI hiện chưa phản hồi sau nhiều lần thử lại. Vui lòng thử lại sau hoặc dùng chế độ lập lịch thủ công.',
   },
 };
 

@@ -945,4 +945,76 @@ describe('Issue #16 PlansPage', () => {
     expect(items[0]).not.toHaveClass('over-cap-item');
     expect(items[1]).not.toHaveClass('over-cap-item');
   });
+
+  it('refreshes the schedule after conflict when two writes happen in the same second', async () => {
+    const saved: Plan = {
+      ...PLAN_DRAFT,
+      status: 'saved',
+      revision: 5,
+      warnings: [],
+      updatedAt: '2026-12-08T10:06:00+07:00',
+    };
+    const byBinhSameSecond: Plan = {
+      ...saved,
+      revision: 6,
+      updatedBy: 'u-binh',
+      schedule: {
+        days: [
+          {
+            date: '2026-12-12',
+            stops: [{ placeId: 'pl-3', arrive: '14:00', leave: '15:00', items: [] }],
+          },
+        ],
+      },
+      updatedAt: saved.updatedAt,
+    };
+
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      const method = init?.method ?? 'GET';
+      if (url === '/v1/groups')
+        return Promise.resolve(jsonResponse({ items: [GROUP_SAIGON] }, 200));
+      if (url === '/v1/groups/g-1/trips') {
+        return Promise.resolve(jsonResponse({ items: [TRIP_1] }, 200));
+      }
+      if (url === '/v1/trips/t-1/plans')
+        return Promise.resolve(jsonResponse({ items: [saved] }, 200));
+      if (url === '/v1/plans/p-1/reports') {
+        return Promise.resolve(jsonResponse({ items: [] }, 200));
+      }
+      if (url.startsWith('/v1/places/')) {
+        const placeId = decodeURIComponent(url.slice('/v1/places/'.length));
+        return Promise.resolve(jsonResponse(makePlaceDetail(placeId, `Địa điểm ${placeId}`), 200));
+      }
+      if (url === '/v1/plans/p-1' && method === 'PUT') {
+        return Promise.resolve(
+          jsonResponse(
+            {
+              type: PROBLEM_TYPES.editConflict,
+              title: 'Edit conflict',
+              status: 409,
+              detail: 'The schedule changed after revision 5.',
+              currentPlan: byBinhSameSecond,
+            },
+            409,
+          ),
+        );
+      }
+      return Promise.resolve(jsonResponse({ detail: `Unexpected ${method} ${url}` }, 500));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderPlansPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Sửa lịch trình cùng nhóm' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi cho nhóm' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem bản mới của nhóm' }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Bản #6, sửa lần cuối bởi Bình/)).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/đã sửa lịch trình này trước bạn/)).not.toBeInTheDocument();
+    expect(screen.getByText(/14:00/)).toBeInTheDocument();
+    expect(screen.queryByText(/#2 · /)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sửa lịch trình cùng nhóm' })).toBeInTheDocument();
+  });
 });
