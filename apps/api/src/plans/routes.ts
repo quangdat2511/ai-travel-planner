@@ -597,7 +597,7 @@ function sendEditConflict(
 async function validateForGroup(
   deps: PlanRouteDeps,
   res: Response,
-  found: { group: Group },
+  found: { plan: PlanRecord; group: Group },
   schedule: Plan,
   callerId: string,
   onValidated?: (now: Date, startedAt: Date, violations: readonly Violation[]) => void,
@@ -613,7 +613,22 @@ async function validateForGroup(
         deps.catalog.place(placeId)?.setting === 'outdoor',
     ),
   );
-  const forecast = needsForecast ? await deps.loadForecast(now) : null;
+  const forecast = needsForecast
+    ? await deps.loadForecast(now).catch((error: unknown) => {
+        deps.telemetry?.log(
+          'warn',
+          'plan.forecast_unavailable',
+          'Weather forecast could not be loaded for plan validation; proceeding without rain check.',
+          {
+            planId: found.plan.id,
+            attrs: {
+              error: error instanceof Error ? error.message : String(error),
+            },
+          },
+        );
+        return null;
+      })
+    : null;
   const group = needsForecast ? await deps.groups.find(found.group.id) : found.group;
   if (group?.members.some((member) => member.userId === callerId) !== true) {
     sendProblem(res, 'plan-not-found', NO_PLAN);
