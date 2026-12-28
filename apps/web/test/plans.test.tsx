@@ -785,4 +785,44 @@ describe('Issue #16 PlansPage', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Cập nhật bản nháp' })).toBeDisabled();
   });
+
+  it('hides score badge when proposed place has no score instead of showing —/10', async () => {
+    const planWithMixedScores: Plan = {
+      ...PLAN_PROPOSED,
+      proposedPlaces: [
+        { placeId: 'pl-1', reason: 'Có điểm từ model', score: 8.5 },
+        { placeId: 'pl-2', reason: 'Không có điểm từ fallback' },
+      ],
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url =
+          typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url === '/v1/groups')
+          return Promise.resolve(jsonResponse({ items: [GROUP_SAIGON] }, 200));
+        if (url === '/v1/groups/g-1/trips')
+          return Promise.resolve(jsonResponse({ items: [TRIP_1] }, 200));
+        if (url === '/v1/trips/t-1/plans')
+          return Promise.resolve(jsonResponse({ items: [planWithMixedScores] }, 200));
+        if (url.startsWith('/v1/places/')) {
+          const placeId = decodeURIComponent(url.slice('/v1/places/'.length));
+          return Promise.resolve(
+            jsonResponse(makePlaceDetail(placeId, `Địa điểm ${placeId}`), 200),
+          );
+        }
+        return Promise.resolve(jsonResponse({}, 500));
+      }),
+    );
+
+    renderPlansPage();
+
+    await waitFor(() => {
+      expect(screen.getByText('Điểm: 8.5/10')).toBeInTheDocument();
+    });
+    expect(screen.getByText('Không có điểm từ fallback')).toBeInTheDocument();
+    expect(screen.queryByText(/—\/10/)).not.toBeInTheDocument();
+    expect(screen.getAllByText(/^Điểm:/)).toHaveLength(1);
+  });
 });
