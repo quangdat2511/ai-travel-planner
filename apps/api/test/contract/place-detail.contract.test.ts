@@ -25,7 +25,7 @@ describe('GET /v1/places/{placeId}', () => {
 
     expect(res.status).toBe(200);
     expect(res.headers['cache-control']).toBe('public, max-age=60');
-    expect(res.headers.vary).toBe('Authorization');
+    expect(res.headers.vary).toBe('Authorization, Cookie');
     expect(res.body).toMatchObject({
       id: 'bao-tang-mau',
       status: 'checked',
@@ -43,7 +43,7 @@ describe('GET /v1/places/{placeId}', () => {
 
     expect(res.status).toBe(200);
     expect(res.headers['cache-control']).toBe('private, no-store');
-    expect(res.headers.vary).toBe('Authorization');
+    expect(res.headers.vary).toBe('Authorization, Cookie');
     expect(res.body).toHaveProperty('me');
   });
 
