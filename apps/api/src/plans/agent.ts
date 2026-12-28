@@ -55,6 +55,7 @@ export function newAgentUsage(): AgentUsage {
 export interface ProposedPlace {
   placeId: string;
   reason: string;
+  score?: number;
 }
 
 export interface TripWindow {
@@ -819,7 +820,11 @@ export class ModelPlanAgent implements PlanAgent {
       if (seen.has(item.placeId)) continue;
       if (catalog.place(item.placeId) === undefined) continue;
       seen.add(item.placeId);
-      validPlaces.push({ placeId: item.placeId, reason: item.reason });
+      validPlaces.push({
+        placeId: item.placeId,
+        reason: item.reason,
+        ...(item.score === undefined ? {} : { score: item.score }),
+      });
       if (validPlaces.length >= 12) break;
     }
 

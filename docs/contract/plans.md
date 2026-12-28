@@ -109,7 +109,9 @@ For `plan-invalid`, each entry in `errors` has `parameter` (the path in the sche
   "revision": 2,
   "updatedBy": "u-1a2b3c4d",
   "prompt": "Street food and museums",
-  "proposedPlaces": [{ "placeId": "bao-tang-mau", "reason": "Matches history interest" }],
+  "proposedPlaces": [
+    { "placeId": "bao-tang-mau", "reason": "Matches history interest", "score": 8.5 }
+  ],
   "dayFrame": "Morning culture, afternoon cafe, evening food",
   "pinnedPlaceIds": ["bao-tang-mau"],
   "removedPlaceIds": ["cho-dem-vi-du"],
@@ -152,7 +154,9 @@ For `plan-invalid`, each entry in `errors` has `parameter` (the path in the sche
 - `status` is `"proposed"`, `"draft"`, or `"saved"`.
 - `mode` is `"agent"` or `"manual"` (section 5.4). Both modes use the same data, the same
   `compute_cost` and the same validator (V1–V5) at Save.
-- In agent mode, `proposedPlaces` has 8 to 12 entries. In manual mode, it is empty.
+- In agent mode, `proposedPlaces` has 8 to 12 entries. In manual mode, it is empty. Each entry has
+  `placeId`, `reason`, and an optional `score` (a number from `0` to `10` when returned by the
+  model).
 - `revision` is an integer. It is 1 when the plan is created. Each write of the plan adds 1:
   confirm-places, each edit, and Save. A replayed Save writes nothing and adds nothing.
 - `updatedBy` is the id of the member whose write made the current revision. It is `createdBy`

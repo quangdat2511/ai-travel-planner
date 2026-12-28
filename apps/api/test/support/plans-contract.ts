@@ -28,6 +28,7 @@ const proposedPlaceShape = z
   .object({
     placeId: z.string().regex(/^[a-z0-9-]{1,64}$/),
     reason: z.string().min(1),
+    score: z.number().min(0).max(10).optional(),
   })
   .strict();
 

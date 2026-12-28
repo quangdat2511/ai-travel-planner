@@ -78,7 +78,9 @@ export function ProposedPlacesView({
           const isPinned = pinnedSet.has(item.placeId);
           const isRemoved = removedSet.has(item.placeId);
           const scoreLabel =
-            typeof item.score === 'number' ? `${item.score.toFixed(1)}/10` : '—/10';
+            typeof item.score === 'number' && Number.isFinite(item.score)
+              ? `${item.score.toFixed(1)}/10`
+              : null;
 
           return (
             <article
@@ -94,9 +96,11 @@ export function ProposedPlacesView({
                     </p>
                   )}
                 </div>
-                <span className="badge score-badge" aria-label={`Điểm đề xuất ${scoreLabel}`}>
-                  Điểm: {scoreLabel}
-                </span>
+                {scoreLabel !== null && (
+                  <span className="badge score-badge" aria-label={`Điểm đề xuất ${scoreLabel}`}>
+                    Điểm: {scoreLabel}
+                  </span>
+                )}
               </div>
 
               <p className="proposed-reason">{item.reason}</p>
