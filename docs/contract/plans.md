@@ -318,7 +318,10 @@ plan with the group.
   saved. If `schedule` is provided, it must pass `parsePlan` schema validation and becomes the saved
   schedule. No unknown fields.
 - V5 uses available hourly rain probabilities for today and the next six days in
-  Asia/Ho_Chi_Minh, fetched at Save. An hour without a forecast has no rain probability to check.
+  Asia/Ho_Chi_Minh, fetched for Save (and saved-plan edits in section 5.8) with a short in-memory
+  cache. If the forecast source times out or fails and no cached forecast is available, the server
+  logs a warning and proceeds without forecast data rather than returning `500 internal`. An hour
+  without a forecast has no rain probability to check.
 - Checks:
   1. `401 unauthenticated`
   2. `404 plan-not-found` (if missing, caller not in group, or `status !== "saved"` and
