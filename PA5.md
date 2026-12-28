@@ -142,4 +142,7 @@ the eval gate went red on 15 Dec 2026, because the runner kept tool calls that i
 
 ## Walkthrough recording
 
-The recording is made after the tag `pa5`, as the brief asks. Its link goes here.
+<https://www.youtube.com/watch?v=Sv72y5sYNJU> (unlisted, 3 minutes 21 seconds)
+
+We made the recording on 24 Dec 2026 at 15:20 (UTC+7), after the tag `pa5`. The page footer in it
+shows `f066344`, the commit of the tag.

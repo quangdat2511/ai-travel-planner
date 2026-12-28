@@ -4,9 +4,23 @@ A web app that builds a day-by-day schedule and spending plan for a weekend in H
 It plans for one person, or for a group with a spending cap per member. It is the class project of
 CSC13114, class 23KTPM1. The product brief comes from the product owners of the class.
 
-This repository is at checkpoint PA#2: the rules, the checks and the quality gate. The API has one
-endpoint contract, [`GET /v1/places`](docs/contract/get-places.md). The agent arrives in PA#3. The
-evidence for PA#2 is in [PA2.md](PA2.md).
+This repository is at checkpoint PA#5, the final build. The public app is at
+<https://ai-travel-planner-l9kk.onrender.com>, and it has all ten parts of section 4 of the brief.
+The tag `pa5` marks the commit that the team handed in.
+
+- [PA5.md](PA5.md): the deploy, the way back to the previous release, the SLO and its alert, and the
+  walkthrough recording.
+- [SELF_ASSESSMENT_REPORT.md](SELF_ASSESSMENT_REPORT.md): the marks that the team claims, with the
+  evidence for each criterion.
+- [docs/manual-vs-agent.md](docs/manual-vs-agent.md): the time to make a plan by hand and with the
+  agent.
+- [docs/postmortem/](docs/postmortem/2026-12-15-eval-unanswered-tool-calls.md): the post-mortem of
+  the eval gate that went red on 15 Dec 2026.
+- [docs/contract/](docs/contract/): the specification of every endpoint.
+- [AI-LOG.md](AI-LOG.md): what the team used AI tools for, and what it changed or rejected.
+
+The evidence for the earlier checkpoints is in [PA2.md](PA2.md), [PA3.md](PA3.md) and
+[PA4.md](PA4.md).
 
 Team: Ngo Tran Quang Dat (23127341), Ho Van Khai (23127059), Nguyen Gia Huy (23127378).
 
