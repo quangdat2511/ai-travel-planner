@@ -276,7 +276,12 @@ describe('Issue #16 PlansPage', () => {
       expect(screen.getByLabelText('Tự lập lịch trình (thủ công)')).toBeEnabled();
     });
     fireEvent.click(screen.getByLabelText('Tự lập lịch trình (thủ công)'));
-    fireEvent.click(screen.getByRole('button', { name: 'Tạo bản nháp tự lập' }));
+    // The page disables this button until the plans of the trip are loaded.
+    const createDraft = screen.getByRole('button', { name: 'Tạo bản nháp tự lập' });
+    await waitFor(() => {
+      expect(createDraft).toBeEnabled();
+    });
+    fireEvent.click(createDraft);
 
     await waitFor(() => {
       expect(screen.getByText(/Lịch trình tự lập/)).toBeInTheDocument();
@@ -376,7 +381,8 @@ describe('Issue #16 PlansPage', () => {
     expect(screen.queryByLabelText(/Giờ đến/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Sửa lịch trình cùng nhóm' }));
-    fireEvent.change(screen.getByLabelText('Giờ đi Địa điểm pl-3 #2'), {
+    // The label shows the place id until the details of the place are loaded.
+    fireEvent.change(await screen.findByLabelText('Giờ đi Địa điểm pl-3 #2'), {
       target: { value: '13:00' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi cho nhóm' }));
