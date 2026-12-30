@@ -382,3 +382,19 @@ cost of each model call of the plan. The price depends on the provider that Open
   `OpsPage.tsx` (Ho Van Khai, #84, PR #105). Rejected because `/v1/ops/*` is specified as read-only
   observability (`docs/contract/ops.md`); moderation stays on `/v1/posts/:postId/approve` and
   `/reject` with admin-only `Chờ duyệt` and `Đã từ chối` tabs directly on `/posts`.
+
+# AI-LOG: PA#6
+
+## Tools
+
+- Ngo Tran Quang Dat: Claude Code, with the model Claude Opus 5.6, in the Claude desktop app. It wrote
+  the end-to-end tests of F1 to F11 (`e2e/`).
+
+## Changed
+
+- The end-to-end tests (30 Dec 2026). The first test of a pin and a removal passed with the check of the
+  agent deleted, because the fake model always obeyed the user. We broke 24 checks of the code in a
+  copy of the repository to find such tests. The fake model now has a behavior that ignores the user,
+  and the test goes red when the check is deleted.
+- The first test of the money compared 0 with 0, because the fake model picked free tickets only. It
+  now picks an item with a price.
