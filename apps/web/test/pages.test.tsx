@@ -258,6 +258,29 @@ describe('Issue #15 web pages', () => {
     expect(screen.getByText('https://baotangchungtichchientranh.vn')).toBeInTheDocument();
   });
 
+  it.each([
+    { illustration: false, alt: 'Bảo tàng Chứng tích Chiến tranh' },
+    { illustration: true, alt: 'Ảnh minh họa: Bảo tàng' },
+  ])('credits the photo, and labels an illustration ($illustration)', async (sample) => {
+    const photo = {
+      url: 'https://thumb.wikimedia.org/a.jpg',
+      credit: 'Prenn, CC BY-SA 3.0',
+      pageUrl: 'https://commons.wikimedia.org/wiki/File:A.jpg',
+      illustration: sample.illustration,
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(jsonResponse({ ...SAMPLE_PLACE, photo, menu: [] }, 200)),
+    );
+    render(<PlaceDetailPage placeId="p001" onBack={vi.fn()} />);
+
+    expect(await screen.findByRole('img', { name: sample.alt })).toHaveAttribute('src', photo.url);
+    expect(screen.getByRole('link', { name: photo.credit })).toHaveAttribute('href', photo.pageUrl);
+    expect(screen.queryAllByText(/không phải địa điểm này/)).toHaveLength(
+      sample.illustration ? 1 : 0,
+    );
+  });
+
   it('manages groups, creates invite link, and only renders cap editor for current user', async () => {
     const account = {
       id: 'u-an',

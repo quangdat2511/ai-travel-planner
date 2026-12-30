@@ -72,6 +72,10 @@ export interface PlaceSource {
 export interface PlacePhoto {
   url: string;
   credit: string;
+  /** The page of the photo, with the full licence. */
+  pageUrl: string;
+  /** The photo shows another place of the same type. */
+  illustration: boolean;
 }
 
 export interface PlaceSummary {
