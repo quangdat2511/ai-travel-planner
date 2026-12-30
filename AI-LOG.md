@@ -398,6 +398,9 @@ cost of each model call of the plan. The price depends on the provider that Open
   and the test goes red when the check is deleted.
 - The first test of the money compared 0 with 0, because the fake model picked free tickets only. It
   now picks an item with a price.
+- The end-to-end tests again (30 Dec 2026). The member asked if the tests cover every feature. Two tests
+  of PR #146 had a name that said more than the test checked: no line read the description of a place,
+  and no line saw the SLO alert resolve. Both tests now check it, and four new tests fill other gaps.
 - PR #138 (28 Dec 2026, Nguyen Gia Huy, #117). The assistant built editing together (PR #96) on a page
   that keyed the schedule editor by `updatedAt`. That time has no milliseconds. After two writes in one
   second, React kept the old editor, and the user saw the old version. He found it before

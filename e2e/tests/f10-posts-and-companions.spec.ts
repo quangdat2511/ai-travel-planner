@@ -74,6 +74,32 @@ test('P3: an ad is public only after an admin approves it, and never reaches the
   expect(sent.join('\n')).not.toContain('Giảm nửa giá');
 });
 
+test('P3: a rejected ad never becomes public, and the business reads the reason', async ({
+  signUp,
+  signInAs,
+}) => {
+  const an = await signUp('An');
+  const business = await signInAs('business');
+  const admin = await signInAs('admin');
+  const content = `Quảng cáo sai sự thật ${an.id}`;
+  await done(business.call('POST', '/v1/posts', { kind: 'ad', content }));
+
+  await admin.page.goto('/posts');
+  await admin.page.getByRole('tab', { name: 'Chờ duyệt' }).click();
+  const waiting = admin.page.getByRole('article').filter({ hasText: content });
+  await waiting.getByPlaceholder('Lý do từ chối (không bắt buộc)').fill('Giá không đúng');
+  await waiting.getByRole('button', { name: 'Từ chối' }).click();
+  await expect(admin.page.getByRole('status')).toContainText('Đã từ chối bài quảng cáo');
+
+  const feed = await done(an.call<{ items: { content: string }[] }>('GET', '/v1/posts?limit=50'));
+  expect(feed.items.map((item) => item.content)).not.toContain(content);
+  await business.page.goto('/posts');
+  await business.page.getByRole('tab', { name: 'Bài của tôi' }).click();
+  await expect(business.page.getByRole('article').filter({ hasText: content })).toContainText(
+    'Lý do từ chối: Giá không đúng',
+  );
+});
+
 test('companions: only people who opted in, an AI score, block and report', async ({
   server,
   signUp,

@@ -1,6 +1,7 @@
-import { expect, makeGroup, problemOf, test } from '../support/test.js';
+import { expect, makeGroup, problemOf, savedPlan, test } from '../support/test.js';
 
 // F3. Groups and caps. Rule P1.
+// The last test checks that the data of a group is hidden from a user of another group.
 
 test('a second account joins by the invite link, and each member sets an own cap', async ({
   signUp,
@@ -53,4 +54,31 @@ test('P1: the API refuses a change of the cap of another member', async ({ signU
     `/v1/groups/${group.id}`,
   );
   expect(stored.body.members.find((m) => m.userId === binh.id)?.spendingCapVnd).toBe(500_000);
+});
+
+test('a group, its trips and its saved plan do not exist for a user of another group', async ({
+  server,
+  signUp,
+  visitor,
+}) => {
+  const an = await signUp('An');
+  const outsider = await signUp('Người ngoài');
+  await makeGroup(outsider, []);
+  const group = await makeGroup(an, []);
+  const plan = await savedPlan(an, group, server.dryDate, [an.id]);
+  for (const [path, problem] of [
+    [`/v1/groups/${group.id}`, 'group-not-found'],
+    [`/v1/groups/${group.id}/trips`, 'group-not-found'],
+    [`/v1/trips/${plan.tripId}/plans`, 'trip-not-found'],
+    [`/v1/plans/${plan.id}`, 'plan-not-found'],
+  ] as const) {
+    const byOutsider = await outsider.call('GET', path);
+    expect([path, byOutsider.status, problemOf(byOutsider)]).toEqual([path, 404, problem]);
+    const noSession = await visitor.call('GET', path);
+    expect([path, noSession.status]).toEqual([path, 401]);
+    expect((await an.call('GET', path)).status).toBe(200);
+  }
+  await outsider.page.goto('/groups');
+  await expect(outsider.page.getByText('Nhóm của Người ngoài').first()).toBeVisible();
+  await expect(outsider.page.getByText('Nhóm của An')).toHaveCount(0);
 });

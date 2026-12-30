@@ -61,6 +61,9 @@ test('the detail page shows the description, the map, the menu with prices and t
 
   await expect(page).toHaveURL(/\/places\/p013$/);
   await expect(page.getByRole('heading', { name: 'Dinh Độc Lập', level: 1 })).toBeVisible();
+  // The search page stays in the document behind the detail page.
+  const detail = page.getByRole('region', { name: 'Dinh Độc Lập' });
+  await expect(detail.getByText(/^Di tích lịch sử quốc gia đặc biệt/)).toBeVisible();
   const menu = page.getByRole('region', { name: 'Thực đơn & Giá vé' });
   await expect(menu.getByRole('row')).toHaveCount(5); // the header and four tickets
   await expect(menu).toContainText(/80\.000\s₫/);
