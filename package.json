@@ -18,6 +18,7 @@
     "typecheck": "npm run typecheck -w @atp/api && npm run typecheck -w @atp/web && tsc --noEmit -p e2e",
     "test": "npm run test -w @atp/api && npm run test -w @atp/web",
     "test:contract": "npm run test:contract -w @atp/api",
+    "test:edits": "node --test scripts/test-edits.test.mjs && node scripts/test-edits.mjs",
     "test:e2e": "npm run build -w @atp/web && playwright test -c e2e",
     "check": "npm run lint && npm run format:check && npm run typecheck && npm run test && npm run test:contract",
     "build": "npm run build -w @atp/web && npm run build -w @atp/api",
