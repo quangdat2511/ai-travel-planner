@@ -29,6 +29,7 @@ Run them from the repository root. CI runs exactly these commands.
 | `npm run typecheck`     | `tsc --noEmit`                                  |
 | `npm run test`          | unit tests                                      |
 | `npm run test:contract` | contract tests for `docs/contract/*.md`         |
+| `npm run test:e2e`      | browser tests of F1 to F11 (`e2e/`), fake model |
 | `npm run check`         | all five, in CI order. Run it before you finish |
 
 ## Conventions

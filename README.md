@@ -209,22 +209,29 @@ The Docker image also includes `opencode` (`opencode-ai`), so setting `OPENROUTE
 Each check is one command. CI runs the same commands, one job each, in
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
-| Check         | Command                 | Tool                                   |
-| ------------- | ----------------------- | -------------------------------------- |
-| Lint          | `npm run lint`          | ESLint with typescript-eslint, strict  |
-| Format check  | `npm run format:check`  | Prettier. `npm run format` fixes files |
-| Type check    | `npm run typecheck`     | TypeScript `tsc --noEmit`              |
-| Unit tests    | `npm run test`          | Vitest                                 |
-| Contract test | `npm run test:contract` | Vitest and supertest, against the API  |
-| Secrets       | CI job `secrets`        | gitleaks, over every commit in history |
-| Eval gate     | CI job `eval`           | `eval:agent` (live model) + `eval.mjs` |
+| Check         | Command                 | Tool                                     |
+| ------------- | ----------------------- | ---------------------------------------- |
+| Lint          | `npm run lint`          | ESLint with typescript-eslint, strict    |
+| Format check  | `npm run format:check`  | Prettier. `npm run format` fixes files   |
+| Type check    | `npm run typecheck`     | TypeScript `tsc --noEmit`                |
+| Unit tests    | `npm run test`          | Vitest                                   |
+| Contract test | `npm run test:contract` | Vitest and supertest, against the API    |
+| End to end    | `npm run test:e2e`      | Playwright, in the Chrome of the machine |
+| Secrets       | CI job `secrets`        | gitleaks, over every commit in history   |
+| Eval gate     | CI job `eval`           | `eval:agent` (live model) + `eval.mjs`   |
+
+The end-to-end tests are in `e2e/`, one file for each feature F1 to F11 of the PA#6 rubric. They open
+the web build in a browser, and call the real API with the real SQL, dataset and agent. Postgres runs
+inside the test server (PGlite). A fake model answers over HTTP, and the forecast is fixed, so the
+tests need no key and no network. To run one feature, use for example `npm run test:e2e -- f05`. If a
+test fails, its trace is in `e2e/test-results/`.
 
 The `eval` job was off from 28 to 30 Dec 2026, because the earlier model made it pass and fail at
 random, and OpenRouter refused the key for a time. The section "Model and spending cap" names the
 model that the job uses now.
 
-main is protected. A change reaches main only through a pull request, and all seven jobs above are
-required checks in ruleset `CI-rule`. The rule applies to admins too. Force-push and branch deletion
+main is protected. A change reaches main only through a pull request, and all jobs above except
+`e2e` are required checks in ruleset `CI-rule`. The rule applies to admins too. Force-push and branch deletion
 are off.
 
 ## Configuration and secrets
