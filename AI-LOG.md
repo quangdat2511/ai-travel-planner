@@ -388,7 +388,7 @@ cost of each model call of the plan. The price depends on the provider that Open
 ## Tools
 
 - Ngo Tran Quang Dat: Claude Code, with the model Claude Opus 5.6, in the Claude desktop app. It wrote
-  the end-to-end tests of F1 to F11 (`e2e/`).
+  the end-to-end tests of F1 to F11 (`e2e/`) and the photos of the places (F1).
 
 ## Changed
 
@@ -398,3 +398,10 @@ cost of each model call of the plan. The price depends on the provider that Open
   and the test goes red when the check is deleted.
 - The first test of the money compared 0 with 0, because the fake model picked free tickets only. It
   now picks an item with a price.
+
+## Rejected
+
+- The other photos of the published list, `travel-eval/data/places.json` (30 Dec 2026). The list has a
+  photo for all 150 places. For 57 places, each photo has an unclear license, or a permission that is not
+  ours. The repository and the deploy are public, so these places show a photo of the same type, with a
+  note that it is an illustration. A unit test compares each photo with the list and its license.
