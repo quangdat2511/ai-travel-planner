@@ -273,7 +273,9 @@ schedule at once, and the server never drops one edit without a warning.
 }
 ```
 
-- `schedule`: required, must pass `parsePlan` schema validation. No unknown fields.
+- `schedule`: required, must pass `parsePlan` schema validation and every `day.date` in
+  `schedule.days` must fall within the trip's `[startDate, endDate]` range (inclusive). No unknown
+  fields. Any out-of-range day date fails with `400 validation` on `schedule.days[i].date`.
 - `revision`: the `revision` of the plan that the caller started to edit from. An integer, 1 or
   more. It is optional for a draft and required for a saved plan.
 - Checks: `401 unauthenticated` -> `404 plan-not-found` -> `409 invalid-plan-state` (if
@@ -331,9 +333,10 @@ plan with the group.
      - if `schedule` is omitted or equals the saved `schedule`, returns `200` with the saved Plan
        (idempotent replay; only one plan is shared);
      - if `schedule` differs from the saved `schedule`, returns `409 invalid-plan-state`.
-  5. `400 validation` if the body or `schedule` fails schema validation. If the body has no
-     `schedule` and the draft has none yet (a manual draft before its first edit), the error is on
-     `schedule`.
+  5. `400 validation` if the body or `schedule` fails schema validation, or if any `day.date` in
+     `schedule.days` falls outside the trip's `[startDate, endDate]` range (reported on
+     `schedule.days[i].date`). If the body has no `schedule` and the draft has none yet (a manual
+     draft before its first edit), the error is on `schedule`.
   6. `422 plan-invalid` if `validatePlan` (V1–V5) returns any violation, using the group's current
      budget and member spending caps from the database. `errors` lists each violation with its rule
      (`V1`–`V5`) in `detail`.

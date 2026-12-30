@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { TraceStep } from '../ops/trace.js';
-import type { PlaceRecord } from '../places/place.js';
+import { placeStatus, type PlaceRecord } from '../places/place.js';
 import type { PlaceRepository } from '../places/repository.js';
 import { foldText } from '../places/text.js';
 import type { PlanCatalog } from './catalog.js';
@@ -814,7 +814,8 @@ export class ModelPlanAgent implements PlanAgent {
     const validPlaces: ProposedPlace[] = [];
     for (const item of parsed.data.places) {
       if (seen.has(item.placeId)) continue;
-      if (catalog.place(item.placeId) === undefined) continue;
+      const place = catalog.place(item.placeId);
+      if (place === undefined || placeStatus(place) !== 'checked') continue;
       seen.add(item.placeId);
       validPlaces.push({
         placeId: item.placeId,
@@ -969,7 +970,7 @@ export class FakePlanAgent implements PlanAgent {
 
   async proposePlaces(input: ProposePlacesInput): Promise<ProposePlacesOutput> {
     const all = await this.places.list();
-    const candidates = all.filter((p) => p.openingHours !== null && p.menuItemCount > 0);
+    const candidates = all.filter((p) => placeStatus(p) === 'checked');
     const interestSet = new Set(input.memberInterests);
     const promptRules = extractPromptKeywordRules(input.prompt);
     const scored = [...candidates].sort((a, b) => {
