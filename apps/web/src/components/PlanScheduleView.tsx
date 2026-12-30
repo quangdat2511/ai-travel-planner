@@ -35,6 +35,14 @@ export interface PlanScheduleViewProps {
   onRetryMine: () => void;
 }
 
+function isStopTimeInvalid(arrive: string, leave: string): boolean {
+  return arrive === '' || leave === '' || arrive === leave;
+}
+
+function isOvernightStop(arrive: string, leave: string): boolean {
+  return arrive !== '' && leave !== '' && leave < arrive;
+}
+
 function parseRuleAndStopLabel(
   parameter: string,
   detail: string,
@@ -90,7 +98,7 @@ export function PlanScheduleView({
   const totalStops = draftSchedule.days.reduce((sum, day) => sum + day.stops.length, 0);
   const isDirty = plan.schedule === null ? totalStops > 0 : draftSchedule !== plan.schedule;
   const hasAnyInvalidTime = draftSchedule.days.some((day) =>
-    day.stops.some((stop) => stop.arrive === '' || stop.leave === '' || stop.arrive >= stop.leave),
+    day.stops.some((stop) => isStopTimeInvalid(stop.arrive, stop.leave)),
   );
   const errorRef = useRef<HTMLDivElement>(null);
   const conflictRef = useRef<HTMLDivElement>(null);
@@ -111,6 +119,21 @@ export function PlanScheduleView({
       lowestCapVnd = Math.min(lowestCapVnd ?? member.spendingCapVnd, member.spendingCapVnd);
     }
   }
+  const savedOverCapMembers =
+    isSaved && !isDirty && plan.cost !== null
+      ? plan.cost.perMember.flatMap((entry) => {
+          const cap = memberCapById.get(entry.memberId) ?? null;
+          if (cap === null || entry.totalVnd <= cap) return [];
+          return [
+            {
+              memberId: entry.memberId,
+              name: memberNameById.get(entry.memberId) ?? entry.memberId,
+              totalVnd: entry.totalVnd,
+              capVnd: cap,
+            },
+          ];
+        })
+      : [];
 
   function updateStopTime(
     dayIndex: number,
@@ -254,7 +277,7 @@ export function PlanScheduleView({
                   : day.stops
                       .map(
                         (stop) =>
-                          `${placeMap.get(stop.placeId)?.name ?? stop.placeId} ${stop.arrive}–${stop.leave}`,
+                          `${placeMap.get(stop.placeId)?.name ?? stop.placeId} ${stop.arrive}–${stop.leave}${isOvernightStop(stop.arrive, stop.leave) ? ' (+1 ngày)' : ''}`,
                       )
                       .join(', ')}
               </li>
@@ -283,6 +306,26 @@ export function PlanScheduleView({
           <ul>
             {plan.warnings.map((warning, idx) => (
               <li key={idx}>{warning}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {savedOverCapMembers.length > 0 && (
+        <div role="alert" className="warning-banner-red">
+          <p className="warning-banner-title">
+            Cảnh báo vượt mức trần chi tiêu mới trên lịch trình đã lưu
+          </p>
+          <p>
+            Lịch trình vẫn giữ trạng thái <strong>Đã Save</strong>, nhưng chi phí của thành viên sau
+            hiện cao hơn mức trần cá nhân mới:
+          </p>
+          <ul>
+            {savedOverCapMembers.map((member) => (
+              <li key={member.memberId}>
+                <strong>{member.name}</strong>: {formatVnd(member.totalVnd)} (mức trần mới:{' '}
+                {formatVnd(member.capVnd)})
+              </li>
             ))}
           </ul>
         </div>
@@ -353,7 +396,10 @@ export function PlanScheduleView({
                 const name = memberNameById.get(entry.memberId) ?? entry.memberId;
                 const cap = memberCapById.get(entry.memberId) ?? null;
                 const overCap =
-                  editing && !isDirty && lowestCapVnd !== null && entry.totalVnd > lowestCapVnd;
+                  !isDirty &&
+                  (editing
+                    ? lowestCapVnd !== null && entry.totalVnd > lowestCapVnd
+                    : cap !== null && entry.totalVnd > cap);
                 return (
                   <li key={entry.memberId} className={overCap ? 'over-cap-item' : ''}>
                     <span>{name}</span>: <strong>{formatVnd(entry.totalVnd)}</strong>
@@ -436,6 +482,9 @@ export function PlanScheduleView({
                         {!editing ? (
                           <p className="stop-time-readonly">
                             Giờ: <strong>{stop.arrive}</strong> – <strong>{stop.leave}</strong>
+                            {isOvernightStop(stop.arrive, stop.leave) && (
+                              <span className="muted-note"> (+1 ngày)</span>
+                            )}
                           </p>
                         ) : (
                           <>
@@ -443,7 +492,6 @@ export function PlanScheduleView({
                               <span>Giờ đến</span>
                               <input
                                 type="time"
-                                max={stop.leave || undefined}
                                 aria-label={`Giờ đến ${place?.name ?? stop.placeId} #${String(stopIndex + 1)}`}
                                 value={stop.arrive}
                                 onChange={(e) => {
@@ -455,7 +503,6 @@ export function PlanScheduleView({
                               <span>Giờ đi</span>
                               <input
                                 type="time"
-                                min={stop.arrive || undefined}
                                 aria-label={`Giờ đi ${place?.name ?? stop.placeId} #${String(stopIndex + 1)}`}
                                 value={stop.leave}
                                 onChange={(e) => {
@@ -463,15 +510,17 @@ export function PlanScheduleView({
                                 }}
                               />
                             </label>
+                            {isOvernightStop(stop.arrive, stop.leave) && (
+                              <span className="muted-note">(+1 ngày)</span>
+                            )}
                           </>
                         )}
                       </div>
-                      {editing &&
-                        (stop.arrive === '' || stop.leave === '' || stop.arrive >= stop.leave) && (
-                          <p className="field-error" role="alert">
-                            Giờ đến phải nhỏ hơn giờ đi.
-                          </p>
-                        )}
+                      {editing && isStopTimeInvalid(stop.arrive, stop.leave) && (
+                        <p className="field-error" role="alert">
+                          Giờ đến và giờ đi phải khác nhau và không được để trống.
+                        </p>
+                      )}
 
                       <div className="stop-items-section">
                         <p className="stop-items-title">Món đã chọn:</p>
@@ -690,14 +739,15 @@ function AddStopForm({ days, disabled, onAdd }: AddStopFormProps) {
     }
   }
 
+  const timeInvalid = isStopTimeInvalid(arrive, leave);
+  const overnight = isOvernightStop(arrive, leave);
+
   async function handleAdd() {
-    if (placeId === '' || arrive === '' || leave === '' || arrive >= leave) return;
+    if (placeId === '' || timeInvalid) return;
     // Without the details, the stop is still added. Only its menu is missing until a reload.
     const place = await getPlaceDetail(placeId).catch(() => null);
     onAdd(dayIndex, { placeId, arrive, leave, items: [] }, place);
   }
-
-  const timeInvalid = arrive === '' || leave === '' || arrive >= leave;
 
   return (
     <fieldset className="add-stop-form plain-fieldset" disabled={disabled || searching}>
@@ -797,7 +847,10 @@ function AddStopForm({ days, disabled, onAdd }: AddStopFormProps) {
                 Thêm vào lịch trình
               </button>
             </div>
-            {timeInvalid && <p className="muted-note">Giờ đi phải sau giờ đến.</p>}
+            {timeInvalid && (
+              <p className="muted-note">Giờ đến và giờ đi phải khác nhau và không được để trống.</p>
+            )}
+            {overnight && <p className="muted-note">Điểm dừng qua đêm (+1 ngày).</p>}
           </div>
         </div>
       )}

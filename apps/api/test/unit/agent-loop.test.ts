@@ -10,12 +10,14 @@ import {
   ModelPlanAgent,
   type PlanAgentRunLog,
 } from '../../src/plans/agent.js';
-import { catalogOf } from '../../src/plans/catalog.js';
+import { catalogOf, type PlanCatalog } from '../../src/plans/catalog.js';
+import { computeCost } from '../../src/plans/cost.js';
 import {
   FakeModelClient,
   type FakeModelStep,
   type ModelGenerateRequest,
 } from '../../src/plans/model-client.js';
+import type { Plan } from '../../src/plans/schedule.js';
 import type { SpendingLimits } from '../../src/plans/spending.js';
 import type { ToolDeps } from '../../src/plans/tools.js';
 import * as validator from '../../src/plans/validator.js';
@@ -781,5 +783,164 @@ describe('ModelPlanAgent step 1, step 2, invariants, and run log', () => {
     expect(out.places[2]?.score).toBe(10);
     expect(out.places[3]?.score).toBeUndefined();
     expect(Object.hasOwn(out.places[3] ?? {}, 'score')).toBe(false);
+  });
+
+  it('FakePlanAgent.buildSchedule places overnight nightlife venues without V2 violations or 0-stop fallback', async () => {
+    const { validatePlan } = await import('../../src/plans/validator.js');
+    const { FakePlanAgent } = await import('../../src/plans/agent.js');
+    const agent = new FakePlanAgent(new InMemoryPlaceRepository(dataset.places));
+
+    // Real overnight places from data/places.json:
+    // p144 (19:00-02:00), p145 (17:30-01:30), p098 (14:00-02:00), p099 (14:00-02:00)
+    const overnightIds = ['p144', 'p145', 'p098', 'p099'].filter(
+      (id) => TEST_CATALOG.place(id) !== undefined,
+    );
+    expect(overnightIds.length).toBeGreaterThanOrEqual(2);
+
+    const out = await agent.buildSchedule({
+      trip: {
+        id: 't-night',
+        groupId: 'g-1',
+        title: 'Nightlife Saigon',
+        startDate: '2026-12-19',
+        endDate: '2026-12-20',
+      },
+      userId: 'u-an',
+      prompt: 'Nightlife and street food',
+      keptPlaceIds: overnightIds,
+      pinnedPlaceIds: [],
+      removedPlaceIds: [],
+      spending: TEST_SPENDING,
+      catalog: TEST_CATALOG,
+      forecast: null,
+    });
+
+    const totalStops = out.schedule.days.reduce((sum, d) => sum + d.stops.length, 0);
+    expect(totalStops).toBeGreaterThanOrEqual(2);
+    const placedIds = out.schedule.days.flatMap((d) => d.stops.map((s) => s.placeId));
+    expect(placedIds).toContain('p144');
+
+    const validation = validatePlan(out.schedule, {
+      catalog: TEST_CATALOG,
+      spending: TEST_SPENDING,
+      forecast: null,
+    });
+    expect(validation.violations).toEqual([]);
+  });
+
+  it('FakePlanAgent.buildSchedule derives a valid overnight stop when no preset slot fits', async () => {
+    const { validatePlan } = await import('../../src/plans/validator.js');
+    const { FakePlanAgent } = await import('../../src/plans/agent.js');
+
+    const lateNightPlace = {
+      ...PLACE_A,
+      id: 'p-late',
+      name: 'Late Night Bar',
+      openingHours: {
+        mon: [{ open: '23:30', close: '00:15' }],
+        tue: [{ open: '23:30', close: '00:15' }],
+        wed: [{ open: '23:30', close: '00:15' }],
+        thu: [{ open: '23:30', close: '00:15' }],
+        fri: [{ open: '23:30', close: '00:15' }],
+        sat: [{ open: '23:30', close: '00:15' }],
+        sun: [{ open: '23:30', close: '00:15' }],
+      },
+    };
+    const customCatalog: PlanCatalog = {
+      place: (id) => (id === 'p-late' ? lateNightPlace : TEST_CATALOG.place(id)),
+      menuItem: (itemId) => TEST_CATALOG.menuItem(itemId),
+      travelTime: () => ({ minutes: 10, distanceM: 2000 }),
+    };
+
+    const agent = new FakePlanAgent(new InMemoryPlaceRepository([lateNightPlace]));
+    const out = await agent.buildSchedule({
+      trip: {
+        id: 't-late',
+        groupId: 'g-1',
+        title: 'Late Night',
+        startDate: '2026-12-19',
+        endDate: '2026-12-19',
+      },
+      userId: 'u-an',
+      prompt: 'Late night bar',
+      keptPlaceIds: ['p-late'],
+      pinnedPlaceIds: [],
+      removedPlaceIds: [],
+      spending: TEST_SPENDING,
+      catalog: customCatalog,
+      forecast: null,
+    });
+
+    const stops = out.schedule.days.flatMap((d) => d.stops);
+    expect(stops).toHaveLength(1);
+    expect(stops[0]?.arrive).toBe('23:30');
+    expect(stops[0]?.leave).toBe('00:15');
+
+    const validation = validatePlan(out.schedule, {
+      catalog: customCatalog,
+      spending: TEST_SPENDING,
+      forecast: null,
+    });
+    expect(validation.violations).toEqual([]);
+  });
+});
+
+describe('ModelPlanAgent menu item ids (fake model, zero network)', () => {
+  const scheduleWith = (...itemIds: string[]) => ({
+    days: [TRIP.startDate, TRIP.endDate].map((date) => ({
+      date,
+      stops: [
+        {
+          placeId: 'p001',
+          arrive: '09:00',
+          leave: '10:00',
+          items: itemIds.map((itemId) => ({ memberId: 'u-an', itemId })),
+        },
+      ],
+    })),
+  });
+  const reply = (schedule: unknown) => ({ content: JSON.stringify({ schedule }) });
+  const itemIdsOf = (schedule: Plan) =>
+    schedule.days.flatMap((day) => day.stops.flatMap((stop) => stop.items.map((i) => i.itemId)));
+
+  it('leaves invented item ids out of the draft that it returns at the 12-call limit', async () => {
+    const calls = Array.from({ length: 13 }, (_, index) => ({
+      id: `weather-${index + 1}`,
+      name: 'get_weather',
+      arguments: '{"date":"2026-12-12"}',
+    }));
+    const { schedule, warnings } = await runGuardrailSchedule([
+      { toolCalls: calls },
+      reply(scheduleWith('p001-m1', 'p001-1')),
+    ]);
+
+    expect(itemIdsOf(schedule)).toEqual(['p001-m1', 'p001-m1']);
+    expect(computeCost(schedule, TEST_CATALOG, TEST_SPENDING).ok).toBe(true);
+    expect(warnings.some((warning) => warning.includes('2 menu item'))).toBe(true);
+  });
+
+  it('leaves out an item of another place after the last repair round', async () => {
+    const wrongPlace = reply(scheduleWith('p003-m1'));
+    const { schedule } = await runGuardrailSchedule([wrongPlace, wrongPlace, wrongPlace]);
+
+    expect(schedule.days.map((day) => day.stops[0]?.placeId)).toEqual(['p001', 'p001']);
+    expect(itemIdsOf(schedule)).toEqual([]);
+  });
+
+  it('returns the repaired draft whole and without the warning', async () => {
+    const repaired = scheduleWith('p001-m1');
+    let repairRequest: string | null | undefined;
+    const { schedule, warnings } = await runGuardrailSchedule([
+      reply(scheduleWith('p001-1')),
+      ({ messages }) => {
+        repairRequest = messages.at(-1)?.content;
+        return reply(repaired);
+      },
+    ]);
+
+    expect(repairRequest).toContain('p001-m1');
+
+    expect(schedule).toEqual(repaired);
+    expect(warnings).toEqual([]);
   });
 });

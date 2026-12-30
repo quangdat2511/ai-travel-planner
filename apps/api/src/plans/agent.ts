@@ -1,11 +1,9 @@
 import { z } from 'zod';
 import type { TraceStep } from '../ops/trace.js';
-import type { Weekday } from '../places/catalog.js';
 import type { PlaceRecord } from '../places/place.js';
 import type { PlaceRepository } from '../places/repository.js';
 import { foldText } from '../places/text.js';
 import type { PlanCatalog } from './catalog.js';
-import { computeCost } from './cost.js';
 import type { Forecast } from './forecast.js';
 import {
   addTokenUsage,
@@ -21,7 +19,15 @@ import {
 } from './model-client.js';
 import { parsePlan, type Plan, type PlanStop } from './schedule.js';
 import type { SpendingLimits } from './spending.js';
-import { dateOfDayNumber, dayNumberOf, weekdayOfDayNumber } from './time.js';
+import {
+  clockToMinute,
+  dateOfDayNumber,
+  dayNumberOf,
+  MINUTES_PER_DAY,
+  stopEndMinute,
+  stopStartMinute,
+  weekdayOfDayNumber,
+} from './time.js';
 import {
   executePlanTool,
   PLAN_TOOL_DEFINITIONS,
@@ -29,7 +35,7 @@ import {
   type ToolDeps,
   type ToolLogEntry,
 } from './tools.js';
-import { validatePlan } from './validator.js';
+import { isInsideOpeningHours, validatePlan } from './validator.js';
 
 export const MAX_REPAIR_ROUNDS = 2;
 export const MAX_TOOL_CALLS = 12;
@@ -209,6 +215,33 @@ function checkPinRemoveInvariants(
     }
   }
   return errors;
+}
+
+/**
+ * Takes out each item that is not on the menu of its stop's place. Such an item has no price, so
+ * the draft would have no cost, and Save would refuse it. The stop stays.
+ */
+function dropItemsOffMenu(plan: Plan, catalog: PlanCatalog): { plan: Plan; dropped: number } {
+  let dropped = 0;
+  const days = plan.days.map((day) => ({
+    ...day,
+    stops: day.stops.map((stop) => {
+      const items = stop.items.filter(
+        (item) => catalog.menuItem(item.itemId)?.placeId === stop.placeId,
+      );
+      dropped += stop.items.length - items.length;
+      return { ...stop, items };
+    }),
+  }));
+  return { plan: { days }, dropped };
+}
+
+interface BestSchedule {
+  plan: Plan;
+  droppedItems: number;
+  /** Violations of `plan`, plus the items that the draft lost. Fewer is better. */
+  issueCount: number;
+  satisfiesPinRemove: boolean;
 }
 
 /**
@@ -514,9 +547,7 @@ export class ModelPlanAgent implements PlanAgent {
 
     const blockedViolations: string[] = [];
     const warnings: string[] = [];
-    let bestSchedule: Plan | null = null;
-    let bestViolationCount = Number.POSITIVE_INFINITY;
-    let bestSatisfiesPinRemove = false;
+    let best: BestSchedule | null = null;
     let repairRounds = 0;
     const repairsRemaining = MAX_REPAIR_ROUNDS - agentUsage.repairRounds;
 
@@ -533,7 +564,7 @@ export class ModelPlanAgent implements PlanAgent {
         warnings.push(limitWarning(turn.reason));
         if (
           turn.reason === 'tool_calls' &&
-          (bestSchedule === null || !bestSatisfiesPinRemove || bestViolationCount > 0) &&
+          (best === null || !best.satisfiesPinRemove || best.issueCount > 0) &&
           this.now().getTime() < state.deadlineMs
         ) {
           try {
@@ -547,24 +578,7 @@ export class ModelPlanAgent implements PlanAgent {
             ]);
             const extracted = extractScheduleCandidate(finalResp.content);
             if (extracted.ok) {
-              const pinRemoveErrors = checkPinRemoveInvariants(
-                extracted.plan,
-                input.pinnedPlaceIds,
-                input.removedPlaceIds,
-              );
-              const validation = this.validateWithStep(state, extracted.plan, input);
-              computeCost(extracted.plan, input.catalog, input.spending);
-              const satisfiesPinRemove = pinRemoveErrors.length === 0;
-              const isBetter =
-                bestSchedule === null ||
-                (satisfiesPinRemove && !bestSatisfiesPinRemove) ||
-                (satisfiesPinRemove === bestSatisfiesPinRemove &&
-                  validation.violations.length < bestViolationCount);
-              if (isBetter) {
-                bestSchedule = extracted.plan;
-                bestViolationCount = validation.violations.length;
-                bestSatisfiesPinRemove = satisfiesPinRemove;
-              }
+              best = this.reviewSchedule(state, extracted.plan, input, best).best;
             }
           } catch (error) {
             this.recordFinalizationTimeout(error, state, warnings);
@@ -588,32 +602,9 @@ export class ModelPlanAgent implements PlanAgent {
         continue;
       }
 
-      const plan = extracted.plan;
-      const pinRemoveErrors = checkPinRemoveInvariants(
-        plan,
-        input.pinnedPlaceIds,
-        input.removedPlaceIds,
-      );
-      const validation = this.validateWithStep(state, plan, input);
-      // Compute cost in code to ensure it is always derived from dataset menu, never model output.
-      computeCost(plan, input.catalog, input.spending);
-
-      const allIssues = [
-        ...pinRemoveErrors,
-        ...validation.violations.map((v) => `${v.rule} (${v.path}): ${v.message}`),
-      ];
-      const satisfiesPinRemove = pinRemoveErrors.length === 0;
-      const isBetter =
-        bestSchedule === null ||
-        (satisfiesPinRemove && !bestSatisfiesPinRemove) ||
-        (satisfiesPinRemove === bestSatisfiesPinRemove &&
-          validation.violations.length < bestViolationCount);
-
-      if (isBetter) {
-        bestSchedule = plan;
-        bestViolationCount = validation.violations.length;
-        bestSatisfiesPinRemove = satisfiesPinRemove;
-      }
+      const review = this.reviewSchedule(state, extracted.plan, input, best);
+      best = review.best;
+      const allIssues = review.issues;
 
       if (allIssues.length === 0) {
         break;
@@ -629,13 +620,18 @@ export class ModelPlanAgent implements PlanAgent {
 
       state.messages.push({
         role: 'user',
-        content: `Schedule has issues that must be fixed:\n- ${allIssues.join('\n- ')}\nRepair and return valid JSON.`,
+        content: `Schedule has issues that must be fixed:\n- ${[...allIssues, ...review.menus].join('\n- ')}\nRepair and return valid JSON.`,
       });
     }
 
     let finalSchedule: Plan;
-    if (bestSchedule !== null && bestSatisfiesPinRemove) {
-      finalSchedule = bestSchedule;
+    if (best?.satisfiesPinRemove === true) {
+      finalSchedule = best.plan;
+      if (best.droppedItems > 0) {
+        warnings.push(
+          `Left out ${best.droppedItems} menu item(s) that are not on the menu of their place.`,
+        );
+      }
     } else {
       const fb = await this.fallback.buildSchedule(input);
       finalSchedule = fb.schedule;
@@ -870,6 +866,60 @@ export class ModelPlanAgent implements PlanAgent {
     return validation;
   }
 
+  /** Checks one draft of the model, and keeps it if it is better than the best one so far. */
+  private reviewSchedule(
+    state: LoopState,
+    draft: Plan,
+    input: BuildScheduleInput,
+    best: BestSchedule | null,
+  ): { best: BestSchedule; issues: string[]; menus: string[] } {
+    const pinRemoveErrors = checkPinRemoveInvariants(
+      draft,
+      input.pinnedPlaceIds,
+      input.removedPlaceIds,
+    );
+    const { violations } = this.validateWithStep(state, draft, input);
+    const { plan, dropped } = dropItemsOffMenu(draft, input.catalog);
+    const remaining =
+      dropped === 0
+        ? violations
+        : validatePlan(plan, {
+            catalog: input.catalog,
+            spending: input.spending,
+            forecast: input.forecast,
+          }).violations;
+
+    const candidate: BestSchedule = {
+      plan,
+      droppedItems: dropped,
+      issueCount: remaining.length + dropped,
+      satisfiesPinRemove: pinRemoveErrors.length === 0,
+    };
+    const isBetter =
+      best === null ||
+      (candidate.satisfiesPinRemove && !best.satisfiesPinRemove) ||
+      (candidate.satisfiesPinRemove === best.satisfiesPinRemove &&
+        candidate.issueCount < best.issueCount);
+
+    // The model cannot call get_menu when the 12 tool calls are used up, so the repair request
+    // gives the real menu of each place that had a wrong item.
+    const placeIds = new Set(
+      violations.flatMap((v) =>
+        v.code === 'unknown-item' || v.code === 'item-wrong-place' ? [v.placeId] : [],
+      ),
+    );
+    return {
+      best: isBetter ? candidate : best,
+      issues: [...pinRemoveErrors, ...violations.map((v) => `${v.rule} (${v.path}): ${v.message}`)],
+      menus: [...placeIds].map((placeId) => {
+        const items = this.toolDeps
+          .menuOf(placeId)
+          .map((m) => `${m.itemId} (${m.name}, ${m.priceVnd} VND)`);
+        return `Item ids of ${placeId}: ${items.join('; ')}`;
+      }),
+    };
+  }
+
   private emitRunLog(log: PlanAgentRunLog): void {
     this.onRunLog?.(log);
   }
@@ -959,18 +1009,15 @@ export class FakePlanAgent implements PlanAgent {
 
     // Pass 1: Ensure every day gets at least 1 valid stop (prioritizing pinned places).
     for (const date of dates) {
-      const weekday = weekdayOfDayNumber(dayNumberOf(date));
       const candidate = orderedIds.find((id) => {
         if (placedIds.has(id)) return false;
-        return (
-          pickNextSlotForPlace(input.catalog, input.catalog.place(id), weekday, 0, null) !== null
-        );
+        return pickNextSlotForPlace(input.catalog, input.catalog.place(id), date, 0, null) !== null;
       });
       if (candidate !== undefined) {
         const slot = pickNextSlotForPlace(
           input.catalog,
           input.catalog.place(candidate),
-          weekday,
+          date,
           0,
           null,
         );
@@ -996,13 +1043,12 @@ export class FakePlanAgent implements PlanAgent {
         const stops = dayStops.get(date);
         if (stops === undefined) continue;
         if (!isPinned && stops.length >= 2) continue;
-        const weekday = weekdayOfDayNumber(dayNumberOf(date));
         const startIndex = daySlotCursor.get(date) ?? 0;
         const prevStop = stops.at(-1) ?? null;
         const slot = pickNextSlotForPlace(
           input.catalog,
           input.catalog.place(placeId),
-          weekday,
+          date,
           startIndex,
           prevStop,
         );
@@ -1016,8 +1062,7 @@ export class FakePlanAgent implements PlanAgent {
       }
       if (!placed && isPinned) {
         const firstDate = dates[0] ?? input.trip.startDate;
-        const weekday = weekdayOfDayNumber(dayNumberOf(firstDate));
-        const fallbackSlot = pickSlotForPlace(input.catalog.place(placeId), weekday, 0);
+        const fallbackSlot = pickSlotForPlace(input.catalog.place(placeId), firstDate, 0);
         dayStops.get(firstDate)?.push({
           placeId,
           arrive: fallbackSlot.arrive,
@@ -1025,6 +1070,34 @@ export class FakePlanAgent implements PlanAgent {
           items: [],
         });
         placedIds.add(placeId);
+      }
+    }
+
+    // Fallback: never return a 0-stop schedule when there is at least one kept place.
+    const hasAnyStop = dates.some((date) => (dayStops.get(date)?.length ?? 0) > 0);
+    if (!hasAnyStop && orderedIds.length > 0) {
+      let chosenDate = dates[0] ?? input.trip.startDate;
+      let chosenPlaceId = orderedIds[0];
+      outer: for (const placeId of orderedIds) {
+        const place = input.catalog.place(placeId);
+        if (place?.openingHours == null) continue;
+        for (const date of dates) {
+          const weekday = weekdayOfDayNumber(dayNumberOf(date));
+          if (place.openingHours[weekday].length > 0) {
+            chosenDate = date;
+            chosenPlaceId = placeId;
+            break outer;
+          }
+        }
+      }
+      if (chosenPlaceId !== undefined) {
+        const fallbackSlot = pickSlotForPlace(input.catalog.place(chosenPlaceId), chosenDate, 0);
+        dayStops.get(chosenDate)?.push({
+          placeId: chosenPlaceId,
+          arrive: fallbackSlot.arrive,
+          leave: fallbackSlot.leave,
+          items: [],
+        });
       }
     }
 
@@ -1043,11 +1116,17 @@ const SLOT_HOURS: readonly { arrive: string; leave: string }[] = [
   { arrive: '14:00', leave: '15:00' },
   { arrive: '15:30', leave: '16:30' },
   { arrive: '18:00', leave: '19:00' },
+  { arrive: '19:30', leave: '20:30' },
+  { arrive: '21:00', leave: '22:00' },
+  { arrive: '22:30', leave: '23:30' },
+  { arrive: '23:30', leave: '00:30' },
 ];
 
-function toMinutes(hhmm: string): number {
-  const [h, m] = hhmm.split(':').map(Number);
-  return (h ?? 0) * 60 + (m ?? 0);
+function formatMinuteOfDay(minute: number): string {
+  const wrapped = ((minute % MINUTES_PER_DAY) + MINUTES_PER_DAY) % MINUTES_PER_DAY;
+  const h = Math.floor(wrapped / 60);
+  const m = wrapped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
 function enumerateTripDates(startDate: string, endDate: string): string[] {
@@ -1064,23 +1143,24 @@ function enumerateTripDates(startDate: string, endDate: string): string[] {
 function pickNextSlotForPlace(
   catalog: PlanCatalog,
   place: PlaceRecord | undefined,
-  weekday: Weekday,
+  date: string,
   startIndex: number,
   prevStop: PlanStop | null,
 ): { arrive: string; leave: string; nextIndex: number } | null {
   if (place?.openingHours == null) return null;
-  const intervals = place.openingHours[weekday];
-  if (intervals.length === 0) return null;
   const minArriveMin =
     prevStop === null
-      ? 0
-      : toMinutes(prevStop.leave) + (catalog.travelTime(prevStop.placeId, place.id)?.minutes ?? 30);
+      ? -Infinity
+      : stopEndMinute(date, prevStop.arrive, prevStop.leave) +
+        (catalog.travelTime(prevStop.placeId, place.id)?.minutes ?? 30);
 
   for (let i = startIndex; i < SLOT_HOURS.length; i += 1) {
     const slot = SLOT_HOURS[i];
     if (slot === undefined) continue;
-    if (toMinutes(slot.arrive) < minArriveMin) continue;
-    if (intervals.some((iv) => slot.arrive >= iv.open && slot.leave <= iv.close)) {
+    const start = stopStartMinute(date, slot.arrive);
+    const end = stopEndMinute(date, slot.arrive, slot.leave);
+    if (start < minArriveMin) continue;
+    if (isInsideOpeningHours(place.openingHours, start, end)) {
       return { arrive: slot.arrive, leave: slot.leave, nextIndex: i + 1 };
     }
   }
@@ -1089,16 +1169,30 @@ function pickNextSlotForPlace(
 
 function pickSlotForPlace(
   place: PlaceRecord | undefined,
-  weekday: Weekday,
+  date: string,
   index: number,
 ): { arrive: string; leave: string } {
   const defaultSlot = SLOT_HOURS[index % SLOT_HOURS.length] ?? { arrive: '09:00', leave: '10:00' };
   if (place?.openingHours == null) return defaultSlot;
-  const intervals = place.openingHours[weekday];
-  if (intervals.length === 0) return defaultSlot;
   for (const slot of SLOT_HOURS.slice(index)) {
-    if (intervals.some((iv) => slot.arrive >= iv.open && slot.leave <= iv.close)) {
+    const start = stopStartMinute(date, slot.arrive);
+    const end = stopEndMinute(date, slot.arrive, slot.leave);
+    if (isInsideOpeningHours(place.openingHours, start, end)) {
       return slot;
+    }
+  }
+  const weekday = weekdayOfDayNumber(dayNumberOf(date));
+  const firstInterval = place.openingHours[weekday][0];
+  if (firstInterval !== undefined) {
+    const openMin = clockToMinute(firstInterval.open);
+    const rawCloseMin = clockToMinute(firstInterval.close);
+    const closeMin = rawCloseMin <= openMin ? rawCloseMin + MINUTES_PER_DAY : rawCloseMin;
+    const duration = Math.min(60, closeMin - openMin);
+    if (duration > 0) {
+      return {
+        arrive: formatMinuteOfDay(openMin),
+        leave: formatMinuteOfDay(openMin + duration),
+      };
     }
   }
   return defaultSlot;

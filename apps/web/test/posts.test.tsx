@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setAuthToken } from '../src/api/client.js';
 import { AuthProvider } from '../src/auth/AuthProvider.js';
+import { useAuth } from '../src/auth/useAuth.js';
 import { PostsPage } from '../src/pages/PostsPage.js';
 
 function jsonResponse(body: unknown, status: number): Response {
@@ -75,6 +76,20 @@ const PENDING_AD = {
   rejectionReason: null,
   createdAt: '2026-12-23T19:05:00+07:00',
 };
+
+function SignOutButton() {
+  const { signOut } = useAuth();
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        void signOut();
+      }}
+    >
+      Đăng xuất
+    </button>
+  );
+}
 
 describe('Issue #84 web posts, business ads, likes and comments', () => {
   afterEach(() => {
@@ -243,5 +258,67 @@ describe('Issue #84 web posts, business ads, likes and comments', () => {
       expect(screen.queryByText('Giảm 20% cuối tuần này!')).toBeNull();
     });
     await screen.findByText(/Đã duyệt bài quảng cáo/);
+  });
+
+  it.each([
+    { tabName: 'Bài của tôi', query: '?mine=true' },
+    { tabName: 'Chờ duyệt', query: '?status=pending' },
+    { tabName: 'Đã từ chối', query: '?status=rejected' },
+  ])('goes back to all posts when an admin signs out on "$tabName"', async ({ tabName, query }) => {
+    setAuthToken('tok-admin');
+    let signedIn = true;
+    const listCalls: string[] = [];
+    let answerPublicFeed: (response: Response) => void = () => undefined;
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url =
+        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const method = init?.method ?? 'GET';
+      if (url.endsWith('/v1/auth/sign-out')) {
+        signedIn = false;
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      if (method === 'GET' && url.includes('/v1/posts')) {
+        listCalls.push(url);
+        if (url.endsWith(query)) {
+          return Promise.resolve(
+            signedIn
+              ? jsonResponse({ items: [PENDING_AD] }, 200)
+              : jsonResponse({ type: 'unauthenticated', title: 'Unauthenticated' }, 401),
+          );
+        }
+        if (signedIn) return Promise.resolve(jsonResponse({ items: [] }, 200));
+        return new Promise<Response>((resolve) => {
+          answerPublicFeed = resolve;
+        });
+      }
+      return Promise.reject(new Error(`Unexpected ${method} ${url}`));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <AuthProvider loadSession={() => Promise.resolve(ADMIN)}>
+        <PostsPage />
+        <SignOutButton />
+      </AuthProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole('tab', { name: tabName }));
+    await screen.findByText('Giảm 20% cuối tuần này!');
+    const callsBeforeSignOut = listCalls.length;
+
+    fireEvent.click(screen.getByRole('button', { name: 'Đăng xuất' }));
+
+    // The private list leaves the screen before the public list arrives.
+    await waitFor(() => {
+      expect(screen.queryByText('Giảm 20% cuối tuần này!')).toBeNull();
+    });
+    expect(screen.getByRole('tab', { name: 'Tất cả' })).toHaveAttribute('aria-selected', 'true');
+    await waitFor(() => {
+      expect(listCalls.length).toBeGreaterThan(callsBeforeSignOut);
+    });
+    answerPublicFeed(jsonResponse({ items: [SAMPLE_MOMENT] }, 200));
+    expect(await screen.findByText('Cà phê sáng ở Quận 1')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(listCalls.slice(callsBeforeSignOut).filter((url) => url.endsWith(query))).toEqual([]);
   });
 });

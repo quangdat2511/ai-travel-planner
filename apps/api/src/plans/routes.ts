@@ -24,7 +24,15 @@ import { computeCost } from './cost.js';
 import { forecastWindow, type Forecast } from './forecast.js';
 import type { DailyPlanLimiter } from './rate-limit.js';
 import type { Telemetry } from '../ops/telemetry.js';
-import type { PlanMode, PlanRecord, PlanRepository, Trip, TripRepository } from './repository.js';
+import {
+  isPlanIdempotencyConflictError,
+  type CreatePlanInput,
+  type PlanMode,
+  type PlanRecord,
+  type PlanRepository,
+  type Trip,
+  type TripRepository,
+} from './repository.js';
 import { MAX_DAYS, parsePlan, type Plan } from './schedule.js';
 import { memberIdsOf, type SpendingLimits } from './spending.js';
 import { dateOfDayNumber, dayNumberOf } from './time.js';
@@ -207,15 +215,7 @@ async function startPlan(deps: PlanRouteDeps, req: Request, res: Response): Prom
       idempotencyKey,
     );
     if (existing !== null) {
-      if (existing.requestHash !== requestHash) {
-        sendProblem(
-          res,
-          'invalid-plan-state',
-          'Idempotency-Key was already used with a different request.',
-        );
-        return;
-      }
-      res.status(200).json(planView(existing));
+      respondIdempotentPlan(res, existing, requestHash);
       return;
     }
   }
@@ -263,25 +263,30 @@ async function startPlan(deps: PlanRouteDeps, req: Request, res: Response): Prom
     agentUsage,
   });
 
-  const plan = await deps.plans.create({
-    id: planId,
-    tripId: found.trip.id,
-    groupId: found.group.id,
-    createdBy: caller.session.userId,
-    prompt,
-    idempotencyKey,
-    requestHash,
-    proposedPlaces: proposal.places,
-    dayFrame: proposal.dayFrame,
-    warnings: proposal.warnings,
-    agentUsage,
-    createdAt: openedAt,
-  });
-  deps.telemetry?.log('info', 'plan.proposed', 'The agent proposed places.', {
-    planId,
-    attrs: { places: proposal.places.length, warnings: proposal.warnings.length },
-  });
-  res.status(201).json(planView(plan));
+  await createPlanWithIdempotency(
+    deps,
+    res,
+    {
+      id: planId,
+      tripId: found.trip.id,
+      groupId: found.group.id,
+      createdBy: caller.session.userId,
+      prompt,
+      idempotencyKey,
+      requestHash,
+      proposedPlaces: proposal.places,
+      dayFrame: proposal.dayFrame,
+      warnings: proposal.warnings,
+      agentUsage,
+      createdAt: openedAt,
+    },
+    () => {
+      deps.telemetry?.log('info', 'plan.proposed', 'The agent proposed places.', {
+        planId,
+        attrs: { places: proposal.places.length, warnings: proposal.warnings.length },
+      });
+    },
+  );
 }
 
 /** Manual mode (docs/contract/plans.md, section 5.4): no model, no daily limit, an empty draft. */
@@ -302,7 +307,7 @@ async function startManualPlan(
     planId,
     attrs: { mode: 'manual', tripId: input.tripId, groupId: input.groupId },
   });
-  const plan = await deps.plans.create({
+  await createPlanWithIdempotency(deps, res, {
     ...input,
     id: planId,
     mode: 'manual',
@@ -311,7 +316,44 @@ async function startManualPlan(
     warnings: [],
     createdAt: deps.now(),
   });
-  res.status(201).json(planView(plan));
+}
+
+function respondIdempotentPlan(res: Response, existing: PlanRecord, requestHash: string): void {
+  if (existing.requestHash !== requestHash) {
+    sendProblem(
+      res,
+      'invalid-plan-state',
+      'Idempotency-Key was already used with a different request.',
+    );
+    return;
+  }
+  res.status(200).json(planView(existing));
+}
+
+async function createPlanWithIdempotency(
+  deps: PlanRouteDeps,
+  res: Response,
+  input: CreatePlanInput,
+  onCreated?: (plan: PlanRecord) => void,
+): Promise<void> {
+  try {
+    const plan = await deps.plans.create(input);
+    onCreated?.(plan);
+    res.status(201).json(planView(plan));
+  } catch (error) {
+    if (input.idempotencyKey !== null && isPlanIdempotencyConflictError(error)) {
+      const existing = await deps.plans.findByIdempotencyKey(
+        input.tripId,
+        input.createdBy,
+        input.idempotencyKey,
+      );
+      if (existing !== null) {
+        respondIdempotentPlan(res, existing, input.requestHash ?? '');
+        return;
+      }
+    }
+    throw error;
+  }
 }
 
 async function getPlan(deps: PlanRouteDeps, req: Request, res: Response): Promise<void> {
@@ -597,7 +639,7 @@ function sendEditConflict(
 async function validateForGroup(
   deps: PlanRouteDeps,
   res: Response,
-  found: { group: Group },
+  found: { plan: PlanRecord; group: Group },
   schedule: Plan,
   callerId: string,
   onValidated?: (now: Date, startedAt: Date, violations: readonly Violation[]) => void,
@@ -613,7 +655,22 @@ async function validateForGroup(
         deps.catalog.place(placeId)?.setting === 'outdoor',
     ),
   );
-  const forecast = needsForecast ? await deps.loadForecast(now) : null;
+  const forecast = needsForecast
+    ? await deps.loadForecast(now).catch((error: unknown) => {
+        deps.telemetry?.log(
+          'warn',
+          'plan.forecast_unavailable',
+          'Weather forecast could not be loaded for plan validation; proceeding without rain check.',
+          {
+            planId: found.plan.id,
+            attrs: {
+              error: error instanceof Error ? error.message : String(error),
+            },
+          },
+        );
+        return null;
+      })
+    : null;
   const group = needsForecast ? await deps.groups.find(found.group.id) : found.group;
   if (group?.members.some((member) => member.userId === callerId) !== true) {
     sendProblem(res, 'plan-not-found', NO_PLAN);
@@ -827,7 +884,7 @@ async function visiblePlan(
 }
 
 function readOptionalObjectBody(req: Request, res: Response): Record<string, unknown> | null {
-  if (req.body === undefined && (req as { bodyError?: unknown }).bodyError === undefined) {
+  if (req.body === undefined && res.locals.bodyError === undefined) {
     return {};
   }
   return readObjectBody(req, res);
