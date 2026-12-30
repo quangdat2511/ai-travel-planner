@@ -398,6 +398,10 @@ cost of each model call of the plan. The price depends on the provider that Open
   and the test goes red when the check is deleted.
 - The first test of the money compared 0 with 0, because the fake model picked free tickets only. It
   now picks an item with a price.
+- PR #138 (28 Dec 2026, Nguyen Gia Huy, #117). The assistant built editing together (PR #96) on a page
+  that keyed the schedule editor by `updatedAt`. That time has no milliseconds. After two writes in one
+  second, React kept the old editor, and the user saw the old version. He found it before
+  the oral. The key is now the `revision`, which each write increases (`67e54e4`).
 
 ## Rejected
 
