@@ -219,11 +219,11 @@ Each check is one command. CI runs the same commands, one job each, in
 | Secrets       | CI job `secrets`        | gitleaks, over every commit in history |
 | Eval gate     | CI job `eval`           | `eval:agent` (live model) + `eval.mjs` |
 
-The `eval` job is off since 28 Dec 2026, because the live model made it pass and fail at random. It is a
-comment in `ci.yml`, and it is not a required check. Run `eval:agent` by hand before you merge a
-change to the agent.
+The `eval` job was off from 28 to 30 Dec 2026, because the earlier model made it pass and fail at
+random, and OpenRouter refused the key for a time. The section "Model and spending cap" names the
+model that the job uses now.
 
-main is protected. A change reaches main only through a pull request, and the first six jobs above are
+main is protected. A change reaches main only through a pull request, and all seven jobs above are
 required checks in ruleset `CI-rule`. The rule applies to admins too. Force-push and branch deletion
 are off.
 
@@ -252,9 +252,13 @@ Render for the deploy). It never reaches the browser. The variables on Render ar
 The client works with any provider that has an OpenAI-compatible `chat/completions` endpoint.
 
 - Cost per plan: the first plan after the change of 23 Dec 2026 cost US\$0.0028 (`/ops`, plan
-  `d5ef8c01`). The price depends on the provider that OpenRouter picks. Until 28 Dec 2026, the CI `eval` job used `upstage/solar-mini-4-5` on OpenRouter (US\$0.01 per 1M
-  input tokens and US\$0.04 per 1M output tokens, roughly US\$0.004 for a full 15-request CI run). A
-  spending cap is configured on the OpenRouter API key.
+  `d5ef8c01`). The price depends on the provider that OpenRouter picks.
+  A spending cap is configured on the OpenRouter API key.
+- Model of the CI `eval` job: `deepseek/deepseek-v4.1-flash-1214:floor` with low reasoning since 28 Dec
+  2026, and `upstage/solar-mini-4-5` before that. `:floor` picks the cheapest provider. One run has 22
+  requests and used about 262,000 input tokens and 23,000 output tokens (mean of three runs on 28 Dec
+  2026). At the lowest price of 30 Dec 2026 (US\$0.015 and US\$0.06 per 1M tokens), that is about
+  US\$0.005.
 - Provider: do not set `OPENROUTER_PROVIDER` on the deploy. The client allows no other provider
   when it is set. On 22 and 23 Dec 2026 the deploy had `relace/fp4`, OpenRouter no longer listed it,
   and every agent request failed with HTTP 404 (`PA5.md`, "The alert fired on the deploy").
