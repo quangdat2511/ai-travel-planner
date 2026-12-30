@@ -1,6 +1,7 @@
 import { expect, makeGroup, problemOf, savedPlan, test } from '../support/test.js';
 
 // F3. Groups and caps. Rule P1.
+// The last test checks that the data of a group is hidden from a user of another group.
 
 test('a second account joins by the invite link, and each member sets an own cap', async ({
   signUp,
