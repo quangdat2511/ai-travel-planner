@@ -1085,4 +1085,246 @@ describe('Issue #16 PlansPage', () => {
     expect(screen.queryByText(/#2 · /)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sửa lịch trình cùng nhóm' })).toBeInTheDocument();
   });
+
+  it('supports drag-and-drop reordering within a day and across days in manual mode', async () => {
+    const manualMultiDay: Plan = {
+      ...PLAN_DRAFT,
+      id: 'p-dnd',
+      mode: 'manual',
+      status: 'draft',
+      warnings: [],
+      schedule: {
+        days: [
+          {
+            date: '2026-12-12',
+            stops: [
+              { placeId: 'pl-1', arrive: '09:00', leave: '10:30', items: [] },
+              { placeId: 'pl-3', arrive: '11:00', leave: '12:30', items: [] },
+            ],
+          },
+          {
+            date: '2026-12-13',
+            stops: [],
+          },
+        ],
+      },
+    };
+    const savedBodies: unknown[] = [];
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      const method = init?.method ?? 'GET';
+      if (url === '/v1/groups')
+        return Promise.resolve(jsonResponse({ items: [GROUP_SAIGON] }, 200));
+      if (url === '/v1/groups/g-1/trips') {
+        return Promise.resolve(jsonResponse({ items: [TRIP_1] }, 200));
+      }
+      if (url === '/v1/trips/t-1/plans') {
+        return Promise.resolve(jsonResponse({ items: [manualMultiDay] }, 200));
+      }
+      if (url === '/v1/plans/p-dnd/reports') {
+        return Promise.resolve(jsonResponse({ items: [] }, 200));
+      }
+      if (url.startsWith('/v1/places/')) {
+        const placeId = decodeURIComponent(url.slice('/v1/places/'.length));
+        return Promise.resolve(jsonResponse(makePlaceDetail(placeId, `Địa điểm ${placeId}`), 200));
+      }
+      if (url === '/v1/plans/p-dnd/save' && method === 'POST') {
+        const body = JSON.parse(typeof init?.body === 'string' ? init.body : 'null') as {
+          schedule: Plan['schedule'];
+        };
+        savedBodies.push(body);
+        return Promise.resolve(
+          jsonResponse(
+            {
+              ...manualMultiDay,
+              status: 'saved',
+              schedule: body.schedule,
+              savedAt: '2026-12-08T10:15:00+07:00',
+            },
+            200,
+          ),
+        );
+      }
+      return Promise.resolve(jsonResponse({ detail: `Unexpected ${method} ${url}` }, 500));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderPlansPage();
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: '#1 · Địa điểm pl-1' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: '#2 · Địa điểm pl-3' })).toBeInTheDocument();
+    });
+
+    // Drag stop #2 (pl-3) onto stop #1 (pl-1) in Day 1: order swaps and time slots swap.
+    const firstCard = screen
+      .getByRole('heading', { name: '#1 · Địa điểm pl-1' })
+      .closest('article');
+    const secondCard = screen
+      .getByRole('heading', { name: '#2 · Địa điểm pl-3' })
+      .closest('article');
+    if (firstCard === null || secondCard === null) throw new Error('Expected two stop cards');
+    expect(firstCard).toHaveAttribute('draggable', 'true');
+    expect(secondCard).toHaveAttribute('draggable', 'true');
+
+    fireEvent.dragStart(secondCard);
+    fireEvent.dragOver(firstCard);
+    fireEvent.drop(firstCard);
+    fireEvent.dragEnd(secondCard);
+
+    expect(screen.getByRole('heading', { name: '#1 · Địa điểm pl-3' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '#2 · Địa điểm pl-1' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Giờ đến Địa điểm pl-3 #1')).toHaveValue('09:00');
+    expect(screen.getByLabelText('Giờ đi Địa điểm pl-3 #1')).toHaveValue('10:30');
+    expect(screen.getByLabelText('Giờ đến Địa điểm pl-1 #2')).toHaveValue('11:00');
+    expect(screen.getByLabelText('Giờ đi Địa điểm pl-1 #2')).toHaveValue('12:30');
+
+    // Drag stop #2 (pl-1) from Day 1 onto empty Day 2 container.
+    const movedCard = screen
+      .getByRole('heading', { name: '#2 · Địa điểm pl-1' })
+      .closest('article');
+    const dayTwo = screen
+      .getByRole('heading', { name: /Ngày 2 · 2026-12-13/ })
+      .closest('.schedule-day');
+    if (movedCard === null || dayTwo === null) throw new Error('Expected card and Day 2 container');
+
+    fireEvent.dragStart(movedCard);
+    fireEvent.dragOver(dayTwo);
+    fireEvent.drop(dayTwo);
+    fireEvent.dragEnd(movedCard);
+
+    expect(screen.getByRole('heading', { name: '#1 · Địa điểm pl-3' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '#1 · Địa điểm pl-1' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Chuyển ngày cho Địa điểm pl-1 #1')).toHaveValue('1');
+
+    // Save and confirm the reordered schedule is sent to the server.
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      expect(screen.getByText('Đã Save · Công khai nhóm')).toBeInTheDocument();
+    });
+    expect(savedBodies).toEqual([
+      {
+        schedule: {
+          days: [
+            {
+              date: '2026-12-12',
+              stops: [{ placeId: 'pl-3', arrive: '09:00', leave: '10:30', items: [] }],
+            },
+            {
+              date: '2026-12-13',
+              stops: [{ placeId: 'pl-1', arrive: '11:00', leave: '12:30', items: [] }],
+            },
+          ],
+        },
+      },
+    ]);
+  });
+
+  it('supports keyboard buttons (up/down and day switch) and suggests non-overlapping times', async () => {
+    const multiDayDraft: Plan = {
+      ...PLAN_DRAFT,
+      id: 'p-kbd',
+      status: 'draft',
+      warnings: [],
+      schedule: {
+        days: [
+          {
+            date: '2026-12-12',
+            stops: [
+              { placeId: 'pl-1', arrive: '09:00', leave: '10:30', items: [] },
+              { placeId: 'pl-3', arrive: '11:00', leave: '12:30', items: [] },
+            ],
+          },
+          {
+            date: '2026-12-13',
+            stops: [{ placeId: 'pl-4', arrive: '10:00', leave: '11:30', items: [] }],
+          },
+        ],
+      },
+    };
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = requestUrl(input);
+      if (url === '/v1/groups')
+        return Promise.resolve(jsonResponse({ items: [GROUP_SAIGON] }, 200));
+      if (url === '/v1/groups/g-1/trips') {
+        return Promise.resolve(jsonResponse({ items: [TRIP_1] }, 200));
+      }
+      if (url === '/v1/trips/t-1/plans') {
+        return Promise.resolve(jsonResponse({ items: [multiDayDraft] }, 200));
+      }
+      if (url === '/v1/plans/p-kbd/reports') {
+        return Promise.resolve(jsonResponse({ items: [] }, 200));
+      }
+      if (url.startsWith('/v1/places/')) {
+        const placeId = decodeURIComponent(url.slice('/v1/places/'.length));
+        return Promise.resolve(jsonResponse(makePlaceDetail(placeId, `Địa điểm ${placeId}`), 200));
+      }
+      return Promise.resolve(jsonResponse({}, 500));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderPlansPage();
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: '#1 · Địa điểm pl-1' })).toBeInTheDocument();
+    });
+
+    // First stop cannot move up; second stop cannot move down.
+    expect(screen.getByRole('button', { name: 'Di chuyển Địa điểm pl-1 lên' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Di chuyển Địa điểm pl-3 xuống' })).toBeDisabled();
+
+    // Move pl-1 down using keyboard button -> swaps with pl-3 and swaps time slots.
+    fireEvent.click(screen.getByRole('button', { name: 'Di chuyển Địa điểm pl-1 xuống' }));
+    expect(screen.getByRole('heading', { name: '#1 · Địa điểm pl-3' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '#2 · Địa điểm pl-1' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Giờ đến Địa điểm pl-1 #2')).toHaveValue('11:00');
+    expect(screen.getByLabelText('Giờ đi Địa điểm pl-1 #2')).toHaveValue('12:30');
+
+    // Move pl-1 (11:00-12:30, 90m) to Day 2 where pl-4 ends at 11:30 -> suggests 12:00-13:30.
+    fireEvent.change(screen.getByLabelText('Chuyển ngày cho Địa điểm pl-1 #2'), {
+      target: { value: '1' },
+    });
+    expect(screen.getByRole('heading', { name: '#2 · Địa điểm pl-1' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Giờ đến Địa điểm pl-1 #2')).toHaveValue('12:00');
+    expect(screen.getByLabelText('Giờ đi Địa điểm pl-1 #2')).toHaveValue('13:30');
+  });
+
+  it('enables drag-and-drop only while editing a saved plan together', async () => {
+    const saved: Plan = { ...PLAN_DRAFT, status: 'saved', revision: 2, warnings: [] };
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = requestUrl(input);
+      if (url === '/v1/groups')
+        return Promise.resolve(jsonResponse({ items: [GROUP_SAIGON] }, 200));
+      if (url === '/v1/groups/g-1/trips') {
+        return Promise.resolve(jsonResponse({ items: [TRIP_1] }, 200));
+      }
+      if (url === '/v1/trips/t-1/plans') {
+        return Promise.resolve(jsonResponse({ items: [saved] }, 200));
+      }
+      if (url === '/v1/plans/p-1/reports') {
+        return Promise.resolve(jsonResponse({ items: [] }, 200));
+      }
+      if (url.startsWith('/v1/places/')) {
+        const placeId = decodeURIComponent(url.slice('/v1/places/'.length));
+        return Promise.resolve(jsonResponse(makePlaceDetail(placeId, `Địa điểm ${placeId}`), 200));
+      }
+      return Promise.resolve(jsonResponse({}, 500));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderPlansPage();
+    const editButton = await screen.findByRole('button', { name: 'Sửa lịch trình cùng nhóm' });
+    const cardBefore = screen.getByRole('heading', { name: /#1 · / }).closest('article');
+    expect(cardBefore).toHaveAttribute('draggable', 'false');
+    expect(screen.queryByRole('button', { name: /Di chuyển .* xuống/ })).not.toBeInTheDocument();
+
+    fireEvent.click(editButton);
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: '#1 · Địa điểm pl-1' })).toBeInTheDocument();
+    });
+    const cardWhileEditing = screen
+      .getByRole('heading', { name: '#1 · Địa điểm pl-1' })
+      .closest('article');
+    expect(cardWhileEditing).toHaveAttribute('draggable', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Di chuyển Địa điểm pl-1 xuống' }));
+    expect(screen.getByRole('heading', { name: '#1 · Địa điểm pl-3' })).toBeInTheDocument();
+  });
 });
