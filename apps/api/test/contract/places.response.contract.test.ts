@@ -47,6 +47,8 @@ describe('the page and the Place (3, 4.6)', () => {
         photo: {
           url: 'https://upload.wikimedia.org/wikipedia/commons/0/00/Test.jpg',
           credit: 'Photo: Test Author, CC BY-SA 4.0, via Wikimedia Commons',
+          pageUrl: 'https://commons.wikimedia.org/wiki/File:Test.jpg',
+          illustration: false,
         },
         sources: [{ url: 'https://example.org/bao-tang-mau', covers: ['hours', 'prices', 'menu'] }],
         checkedOn: '2026-11-19',
