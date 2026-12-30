@@ -393,7 +393,7 @@ cost of each model call of the plan. The price depends on the provider that Open
 ## Changed
 
 - The end-to-end tests (30 Dec 2026). The first test of a pin and a removal passed with the check of the
-  agent deleted, because the fake model always obeyed the user. We broke 24 checks of the code in a
+  agent deleted, because the fake model always obeyed the user. We broke 25 checks of the code in a
   copy of the repository to find such tests. The fake model now has a behavior that ignores the user,
   and the test goes red when the check is deleted.
 - The first test of the money compared 0 with 0, because the fake model picked free tickets only. It
