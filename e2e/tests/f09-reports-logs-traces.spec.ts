@@ -4,6 +4,7 @@ import {
   expect,
   makeGroup,
   problemOf,
+  savedPlan,
   signIn,
   startPlan,
   test,
@@ -66,6 +67,28 @@ test('a reported stop links to the log and the trace of the run that built it', 
   );
 });
 
+test('a member can report each of the four problems', async ({ server, signUp, signInAs }) => {
+  const an = await signUp('An');
+  const group = await makeGroup(an, []);
+  const plan = await savedPlan(an, group, server.dryDate, [an.id]);
+  const reasons = ['Đóng cửa', 'Sai giá', 'Quá xa', 'Không phù hợp'];
+  await an.page.goto('/plans');
+  const stop = an.page.getByRole('article').first();
+  for (const reason of reasons) {
+    await stop.getByRole('button', { name: 'Báo lỗi điểm dừng' }).click();
+    await stop.getByLabel('Lý do').selectOption({ label: reason });
+    await stop.getByLabel(/^Ghi chú/).fill(`${reason} ${plan.id}`);
+    await stop.getByRole('button', { name: 'Gửi báo lỗi' }).click();
+    await expect(an.page.getByText(`${reason} ${plan.id}`)).toBeVisible();
+  }
+  const { page } = await signInAs('admin');
+  await page.goto('/ops?tab=reports');
+  for (const reason of reasons) {
+    const row = page.getByRole('row').filter({ hasText: `${reason} ${plan.id}` });
+    await expect(row.getByRole('cell', { name: reason, exact: true })).toBeVisible();
+  }
+});
+
 test('the ops pages and their API are for the admin only', async ({ signUp, visitor }) => {
   const an = await signUp('An');
   await an.page.goto('/ops');
@@ -80,6 +103,7 @@ test('the ops pages and their API are for the admin only', async ({ signUp, visi
 
 test('the dashboard counts the runs, and the SLO alert fires and resolves', async ({ browser }) => {
   // The alert looks at every run of the last hour, so this test needs a server of its own.
+  test.slow();
   const server = await startServer();
   const { page, call } = await signIn(browser, server, 'admin');
   try {
@@ -112,7 +136,7 @@ test('the dashboard counts the runs, and the SLO alert fires and resolves', asyn
     const stat = (label: string) => page.locator('.ops-stat').filter({ hasText: label });
     await expect(stat('Lỗi và timeout của model')).toContainText('3 lỗi, 0 timeout');
 
-    // 27 good requests of 30 are 90% again.
+    // 17 good requests of 20 are 85%, so the alert stays open.
     await server.setModel('good');
     const answers = await Promise.all(
       Array.from({ length: 17 }, () => askAgent().then((answer) => answer.status)),
@@ -123,6 +147,17 @@ test('the dashboard counts the runs, and the SLO alert fires and resolves', asyn
     await expect(stat('Tool call đúng cấu trúc')).toContainText('34 / 34 call');
     await alerts();
     await expect(page.getByRole('row').filter({ hasText: 'đang mở' })).toHaveCount(1);
+
+    // 27 good requests of 30 are 90% again. One account can start 20 plans a day, so another one asks.
+    const other = await signIn(browser, server, 'business');
+    const otherGroup = await makeGroup(other, []);
+    await Promise.all(
+      Array.from({ length: 10 }, () => startPlan(other, otherGroup, server.dryDate, 'agent')),
+    );
+    await other.page.context().close();
+    await alerts();
+    await expect(page.getByRole('row').filter({ hasText: '0 of 3' })).toHaveCount(1);
+    await expect(page.getByRole('row').filter({ hasText: 'đang mở' })).toHaveCount(0);
   } finally {
     await page.context().close();
     await server.stop();
