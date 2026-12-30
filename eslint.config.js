@@ -21,6 +21,7 @@ export default defineConfig(
       '**/node_modules/**',
       '**/dist/**',
       '**/coverage/**',
+      'e2e/test-results/**',
       '.claude/worktrees/**',
       'travel-eval/**',
       'runs/**',
