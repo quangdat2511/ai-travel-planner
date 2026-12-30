@@ -147,4 +147,15 @@ test('H2: Save is refused with no session and for a user outside the group', asy
   const byOutsider = await outsider.call('POST', path, {});
   expect([byOutsider.status, problemOf(byOutsider)]).toEqual([404, 'plan-not-found']);
   expect((await newestPlan(an, group)).status).toBe('draft');
+
+  // After Save, the schedule is public in the group, and only there.
+  const saved = await done(an.call<Plan>('POST', path, {}));
+  for (const [method, target, body] of [
+    ['GET', `/v1/plans/${saved.id}`, undefined],
+    ['PUT', `/v1/plans/${saved.id}`, { schedule: saved.schedule, revision: saved.revision }],
+    ['POST', path, {}],
+  ] as const) {
+    const answer = await outsider.call(method, target, body);
+    expect([method, answer.status, problemOf(answer)]).toEqual([method, 404, 'plan-not-found']);
+  }
 });
