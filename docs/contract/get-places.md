@@ -223,7 +223,7 @@ Ownership rules:
 4. The `group` block holds counts only. It never holds the names, ids or email addresses of members.
 5. A signed-in response holds the caller's own data, so it carries `Cache-Control: private, no-store`.
    An anonymous response is the same for everyone, so it carries `Cache-Control: public, max-age=60`.
-   Every `200` response carries `Vary: Authorization`.
+   Every `200` response carries `Vary: Authorization, Cookie`.
 6. A business account sees the same list as a traveler. Promotional posts never change which places
    are listed, or their order.
 
@@ -351,7 +351,7 @@ GET /v1/places?q=vinh%20khanh&openAt=2026-11-29T01:30:00%2B07:00 HTTP/1.1
 HTTP/1.1 200 OK
 Content-Type: application/json; charset=utf-8
 Cache-Control: public, max-age=60
-Vary: Authorization
+Vary: Authorization, Cookie
 
 {
   "items": [
@@ -410,6 +410,7 @@ Returns one place by its `id`, together with its menu items.
 | 24 Nov 2026 | Version 1, for PA#2. The server read a fictional sample of places                                                                                                                                                                                                                                                                                                    |
 | 5 Dec 2026  | The server reads the shared dataset in `data/`. The type list has the 12 values of the dataset, not 9. The district list has its 20 values, not 22. `source` is now `sources` and `checkedOn`. New fields: `nameEn`, `typeName`, `districtName`, `location.precision`, `description`, `typicalDurationMin`, `openingHoursNote`, `interests`. `q` also reads `nameEn` |
 | 8 Dec 2026  | Add `GET /v1/places/{placeId}` returning a Place and its `menu` items for the detail page (#15)                                                                                                                                                                                                                                                                      |
+| 28 Dec 2026 | Require `Vary: Authorization, Cookie` on `200` responses so cookie-authenticated browser sessions never reuse an anonymous cached response (#135)                                                                                                                                                                                                                    |
 
 The rules above make the new lists and `sources` breaking changes, which need `/v2`. They stay in
 `/v1` because no client used `/v1` before 5 Dec 2026: no web app and no deployment existed. The

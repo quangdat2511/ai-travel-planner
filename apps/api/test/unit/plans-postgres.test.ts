@@ -4,6 +4,7 @@ import { migrateDown, migrateUp, readMigrations } from '../../src/db/migrate.js'
 import {
   InMemoryPlanRepository,
   InMemoryTripRepository,
+  PlanIdempotencyConflictError,
   PostgresPlanRepository,
   PostgresTripRepository,
   type PlanRepository,
@@ -86,6 +87,21 @@ describe('migration 0003_trips_and_plans and Postgres repositories', () => {
 
     expect(await plans.findByIdempotencyKey('t-1', 'u-linh', 'idem-1')).toEqual(proposed);
     expect(await plans.findByIdempotencyKey('t-1', 'u-an', 'idem-1')).toBeNull();
+    await expect(
+      plans.create({
+        id: 'p-1-dup',
+        tripId: 't-1',
+        groupId: 'g-weekend',
+        createdBy: 'u-linh',
+        prompt: 'Street food',
+        idempotencyKey: 'idem-1',
+        requestHash: 'hash-1',
+        proposedPlaces: [{ placeId: 'banh-mi-anh', reason: 'Popular' }],
+        dayFrame: 'Morning food',
+        warnings: [],
+        createdAt: t0,
+      }),
+    ).rejects.toThrow(PlanIdempotencyConflictError);
     expect(await plans.listVisibleForUser('t-1', 'u-linh')).toHaveLength(1);
     expect(await plans.listVisibleForUser('t-1', 'u-an')).toEqual([]);
 
@@ -356,6 +372,39 @@ describe('in-memory plan repository', () => {
 
   it('writes a plan only from its current revision (in memory)', async () => {
     await revisionCases(new InMemoryTripRepository(), new InMemoryPlanRepository());
+  });
+
+  it('rejects duplicate Idempotency-Key for the same trip and user (in memory)', async () => {
+    const repo = new InMemoryPlanRepository();
+    const t0 = new Date('2026-12-08T07:00:00Z');
+    await repo.create({
+      id: 'p-idem-1',
+      tripId: 't-1',
+      groupId: 'g-weekend',
+      createdBy: 'u-linh',
+      prompt: 'Street food',
+      idempotencyKey: 'idem-dup',
+      requestHash: 'hash-1',
+      proposedPlaces: [],
+      dayFrame: null,
+      warnings: [],
+      createdAt: t0,
+    });
+    await expect(
+      repo.create({
+        id: 'p-idem-2',
+        tripId: 't-1',
+        groupId: 'g-weekend',
+        createdBy: 'u-linh',
+        prompt: 'Street food',
+        idempotencyKey: 'idem-dup',
+        requestHash: 'hash-1',
+        proposedPlaces: [],
+        dayFrame: null,
+        warnings: [],
+        createdAt: t0,
+      }),
+    ).rejects.toThrow(PlanIdempotencyConflictError);
   });
 });
 

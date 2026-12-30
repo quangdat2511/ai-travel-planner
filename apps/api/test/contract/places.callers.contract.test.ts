@@ -11,7 +11,7 @@ describe('who may call it (4.1)', () => {
     const page = expectPage(res);
     expect(page.items.some((item) => 'me' in item)).toBe(false);
     expect(res.headers['cache-control']).toBe('public, max-age=60');
-    expect(varyHeaders(res)).toContain('authorization');
+    expect(varyHeaders(res)).toEqual(expect.arrayContaining(['authorization', 'cookie']));
   });
 
   it.each([
@@ -24,7 +24,7 @@ describe('who may call it (4.1)', () => {
     const page = expectPage(res);
     expect(page.items.every((item) => item.me !== undefined)).toBe(true);
     expect(res.headers['cache-control']).toBe('private, no-store');
-    expect(varyHeaders(res)).toContain('authorization');
+    expect(varyHeaders(res)).toEqual(expect.arrayContaining(['authorization', 'cookie']));
   });
 
   it('shows a business account the same list, in the same order, as a traveler', async () => {

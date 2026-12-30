@@ -100,6 +100,9 @@ export function createApp(deps: AppDeps): Express {
   const logger = deps.logger ?? telemetry;
   const app = express();
   app.disable('x-powered-by');
+  // Behind Render's single reverse proxy, trust one hop so X-Forwarded-Proto sets req.secure
+  // and session cookies receive the Secure attribute over HTTPS.
+  app.set('trust proxy', 1);
   // Each route reads its own query string with URLSearchParams, so that
   // `type[]=x` or `a[b]=c` never turns into an array or an object.
   app.set('query parser', false);
