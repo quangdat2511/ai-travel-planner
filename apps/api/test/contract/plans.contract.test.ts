@@ -675,6 +675,78 @@ describe('5.8-5.9 Manual edit, idempotent Save, and validator V1-V5 at Save', ()
     expect(errorFields(badBody)).toEqual(['extra']);
   });
 
+  it('rejects schedule day dates outside the trip range on edit and save (prevents V5 bypass)', async () => {
+    const rainForecast = buildForecast([{ date: '2026-12-12', hour: 10, probabilityPercent: 85 }]);
+    const { app, clock } = makeTestApp({ forecast: rainForecast });
+    clock.set('2026-12-12T08:00:00+07:00');
+    const { an, binh, group } = await world(app);
+    const trip = expectTrip(await createTrip(app, an.token, group.id, TRIP_BODY), 201);
+    const proposed = expectPlan(await startPlan(app, an.token, trip.id, {}), 201);
+    const draft = expectPlan(
+      await confirmPlaces(app, an.token, proposed.id, { pinnedPlaceIds: [], removedPlaceIds: [] }),
+    );
+
+    const futureDateSchedule = {
+      days: [
+        {
+          date: '2030-01-01',
+          stops: [{ placeId: 'cong-vien-xanh', arrive: '10:00', leave: '11:00', items: [] }],
+        },
+      ],
+    };
+    const pastDateSchedule = {
+      days: [
+        {
+          date: '2026-12-11',
+          stops: [{ placeId: 'banh-mi-anh', arrive: '08:00', leave: '09:00', items: [] }],
+        },
+      ],
+    };
+
+    // PUT on draft rejects dates after endDate and before startDate.
+    const editFuture = await editPlan(app, an.token, draft.id, { schedule: futureDateSchedule });
+    expectProblem(editFuture, 'validation');
+    expect(errorFields(editFuture)).toEqual(['schedule.days[0].date']);
+
+    const editPast = await editPlan(app, an.token, draft.id, { schedule: pastDateSchedule });
+    expectProblem(editPast, 'validation');
+    expect(errorFields(editPast)).toEqual(['schedule.days[0].date']);
+
+    // POST /save with replacement schedule cannot bypass V5 using a far-future date.
+    const saveFuture = await savePlan(app, an.token, draft.id, { schedule: futureDateSchedule });
+    expectProblem(saveFuture, 'validation');
+    expect(errorFields(saveFuture)).toEqual(['schedule.days[0].date']);
+    expect(expectPlan(await getPlan(app, an.token, draft.id)).status).toBe('draft');
+
+    // Valid indoor schedule within [startDate, endDate] saves cleanly.
+    const validSchedule = {
+      days: [
+        {
+          date: TRIP_BODY.startDate,
+          stops: [
+            {
+              placeId: 'banh-mi-anh',
+              arrive: '08:00',
+              leave: '09:00',
+              items: [{ memberId: an.account.id, itemId: 'banh-mi-anh-item' }],
+            },
+          ],
+        },
+      ],
+    };
+    const saved = expectPlan(await savePlan(app, an.token, draft.id, { schedule: validSchedule }));
+    expect(saved.status).toBe('saved');
+
+    // PUT on saved plan also rejects out-of-range dates and leaves the saved schedule unchanged.
+    const editSavedFuture = await editPlan(app, binh.token, saved.id, {
+      schedule: futureDateSchedule,
+      revision: saved.revision,
+    });
+    expectProblem(editSavedFuture, 'validation');
+    expect(errorFields(editSavedFuture)).toEqual(['schedule.days[0].date']);
+    expect(expectPlan(await getPlan(app, binh.token, saved.id)).schedule).toEqual(validSchedule);
+  });
+
   it('checks the latest seven-day forecast on Save and keeps the draft private if it rains', async () => {
     let probability = 15;
     let available = true;

@@ -521,6 +521,9 @@ async function editPlan(deps: PlanRouteDeps, req: Request, res: Response): Promi
   unknownFields(body, ['schedule', 'revision'], errors);
   const schedule = readScheduleField(body, true, errors);
   const revision = readRevision(body, errors);
+  if (schedule !== null) {
+    checkScheduleDatesInTrip(schedule, found.trip, errors);
+  }
   if (errors.length > 0 || schedule === null || revision === null) {
     sendInvalidBody(res, errors);
     return;
@@ -723,6 +726,13 @@ async function savePlan(deps: PlanRouteDeps, req: Request, res: Response): Promi
   }
   const replacement = hasSchedule ? parsedSchedule : undefined;
   if (respondToSavedPlan(res, found.plan, replacement)) return;
+
+  const dateErrors: ParameterError[] = [];
+  checkScheduleDatesInTrip(parsedSchedule, found.trip, dateErrors);
+  if (dateErrors.length > 0) {
+    sendInvalidBody(res, dateErrors);
+    return;
+  }
 
   const spending = await validateForGroup(
     deps,
@@ -1023,6 +1033,17 @@ function readScheduleField(
     return null;
   }
   return parsed.plan;
+}
+
+function checkScheduleDatesInTrip(schedule: Plan, trip: Trip, errors: ParameterError[]): void {
+  schedule.days.forEach((day, dayIndex) => {
+    if (day.date < trip.startDate || day.date > trip.endDate) {
+      errors.push({
+        parameter: `schedule.days[${dayIndex}].date`,
+        detail: `Date ${day.date} must be within the trip range (${trip.startDate} to ${trip.endDate}).`,
+      });
+    }
+  });
 }
 
 function spendingFromGroup(group: Group): SpendingLimits {
