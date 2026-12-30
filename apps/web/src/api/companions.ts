@@ -94,3 +94,15 @@ export function reportCompanion(
     },
   });
 }
+
+/** Admin only: the reports of all users, newest first. The API takes a limit from 1 to 200. */
+export async function listCompanionReports(
+  limit: number,
+  signal?: AbortSignal,
+): Promise<CompanionReport[]> {
+  const page = await apiRequest<{ items: CompanionReport[] }>(
+    `/v1/ops/companion-reports?limit=${String(limit)}`,
+    signal === undefined ? {} : { signal },
+  );
+  return page.items;
+}

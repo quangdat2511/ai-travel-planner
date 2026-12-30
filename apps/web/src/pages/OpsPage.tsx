@@ -1,5 +1,10 @@
 import { type SubmitEvent, useCallback, useEffect, useState } from 'react';
 import {
+  COMPANION_REPORT_REASON_LABELS,
+  type CompanionReport,
+  listCompanionReports,
+} from '../api/companions.js';
+import {
   getAlerts,
   getDashboard,
   getTrace,
@@ -14,7 +19,7 @@ import {
 import { listAllReports, REPORT_REASON_LABELS, type StopReport } from '../api/reports.js';
 import { useAuth } from '../auth/useAuth.js';
 
-type Tab = 'dashboard' | 'runs' | 'trace' | 'logs' | 'alerts' | 'reports';
+type Tab = 'dashboard' | 'runs' | 'trace' | 'logs' | 'alerts' | 'reports' | 'companion-reports';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'dashboard', label: 'Bảng số liệu' },
@@ -23,6 +28,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'logs', label: 'Log theo id' },
   { id: 'alerts', label: 'SLO và cảnh báo' },
   { id: 'reports', label: 'Báo lỗi điểm dừng' },
+  { id: 'companion-reports', label: 'Báo cáo bạn đồng hành' },
 ];
 
 const HOUR_CHOICES = [6, 24, 168, 720];
@@ -65,7 +71,8 @@ function initialQuery(): { tab: Tab; planId: string; logId: string } {
   const logId = params.get('id') ?? '';
   if (planId !== '') return { tab: 'trace', planId, logId: planId };
   if (logId !== '') return { tab: 'logs', planId: '', logId };
-  if (params.get('tab') === 'reports') return { tab: 'reports', planId: '', logId: '' };
+  const tab = params.get('tab');
+  if (tab === 'reports' || tab === 'companion-reports') return { tab, planId: '', logId: '' };
   return { tab: 'dashboard', planId: '', logId: '' };
 }
 
@@ -122,6 +129,7 @@ export function OpsPage() {
       {tab === 'logs' && <LogsTab logId={logId} onLogId={setLogId} onOpenTrace={openTrace} />}
       {tab === 'alerts' && <AlertsTab />}
       {tab === 'reports' && <ReportsTab onOpenTrace={openTrace} onOpenLogs={openLogs} />}
+      {tab === 'companion-reports' && <CompanionReportsTab />}
     </section>
   );
 }
@@ -661,6 +669,50 @@ function ReportsTab({
                     </button>
                   )}
                 </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+/** docs/contract/companions.md, section 6. The API gives user ids only, no name and no email. */
+function CompanionReportsTab() {
+  const { data, error, loading } = useLoad<CompanionReport[]>(
+    (signal) => listCompanionReports(200, signal),
+    'companion-reports',
+  );
+  if (loading) return <p>Đang tải báo cáo bạn đồng hành...</p>;
+  if (error !== null) return <p role="alert">{error}</p>;
+  if (data === null) return null;
+  if (data.length === 0) return <p>Chưa có báo cáo bạn đồng hành nào.</p>;
+  return (
+    <div className="ops-tab">
+      <div className="ops-table-wrap">
+        <table className="ops-table">
+          <thead>
+            <tr>
+              <th>Lúc báo</th>
+              <th>Người báo cáo</th>
+              <th>Người bị báo cáo</th>
+              <th>Lý do</th>
+              <th>Ghi chú</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.map((report) => (
+              <tr key={report.id}>
+                <td>{cityTime(report.createdAt)}</td>
+                <td>
+                  <code>{report.reporterId}</code>
+                </td>
+                <td>
+                  <code>{report.reportedId}</code>
+                </td>
+                <td>{COMPANION_REPORT_REASON_LABELS[report.reason]}</td>
+                <td>{report.note ?? ''}</td>
               </tr>
             ))}
           </tbody>
