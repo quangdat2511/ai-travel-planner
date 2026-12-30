@@ -943,4 +943,52 @@ describe('ModelPlanAgent menu item ids (fake model, zero network)', () => {
     expect(schedule).toEqual(repaired);
     expect(warnings).toEqual([]);
   });
+
+  it('drops incomplete places (missing opening hours or menu) from proposedPlaces (rule P4)', async () => {
+    const { toolDeps } = await makeWorld();
+    const checkedPlaces = openPlaces.slice(0, 8);
+    expect(checkedPlaces).toHaveLength(8);
+    const incompleteNoHours = { ...PLACE_A, id: 'p-no-hours', openingHours: null };
+    const incompleteNoMenu = { ...PLACE_B, id: 'p-no-menu', menuItemCount: 0 };
+    const customPlaces = [...checkedPlaces, incompleteNoHours, incompleteNoMenu];
+    const customCatalog: PlanCatalog = {
+      place: (placeId) => customPlaces.find((p) => p.id === placeId),
+      menuItem: (itemId) => TEST_CATALOG.menuItem(itemId),
+      travelTime: (from, to) => TEST_CATALOG.travelTime(from, to),
+    };
+
+    const model = new FakeModelClient([
+      {
+        content: JSON.stringify({
+          places: [
+            { placeId: incompleteNoHours.id, reason: 'Missing hours' },
+            { placeId: incompleteNoMenu.id, reason: 'Missing menu' },
+            ...checkedPlaces.map((place) => ({ placeId: place.id, reason: 'Checked place' })),
+          ],
+          dayFrame: 'Morning to evening',
+        }),
+      },
+    ]);
+    const agent = new ModelPlanAgent({
+      modelClient: model,
+      toolDeps: {
+        ...toolDeps,
+        places: new InMemoryPlaceRepository(customPlaces),
+      },
+    });
+
+    const output = await agent.proposePlaces({
+      planId: 'plan-p4-check',
+      trip: TRIP,
+      userId: 'u-an',
+      prompt: 'Cafe and food',
+      memberInterests: ['cafe'],
+      catalog: customCatalog,
+    });
+
+    const proposedIds = output.places.map((p) => p.placeId);
+    expect(proposedIds).not.toContain('p-no-hours');
+    expect(proposedIds).not.toContain('p-no-menu');
+    expect(proposedIds).toEqual(checkedPlaces.map((p) => p.id));
+  });
 });
