@@ -135,7 +135,12 @@ describe('buildDataset: places', () => {
       priceLevel: 2,
       ticketPriceVnd: 60000,
       typicalDurationMin: 120,
-      photo: null,
+      photo: {
+        url: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/4/47/War_Remnants_Museum%2C_HCMC%2C_front.JPG/960px-War_Remnants_Museum%2C_HCMC%2C_front.JPG',
+        credit: 'Prenn, CC BY-SA 3.0',
+        pageUrl: 'https://commons.wikimedia.org/wiki/File:War_Remnants_Museum,_HCMC,_front.JPG',
+        illustration: false,
+      },
       checkedOn: '2026-11-24',
     });
     expect(p001.sources.length).toBeGreaterThan(0);

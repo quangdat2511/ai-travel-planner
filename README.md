@@ -380,7 +380,10 @@ and prices come from, in `sources`. No data comes from Google Maps or Google Pla
   minutes by the product owners.
 - Weather for the `get_weather` tool: [Open-Meteo](https://open-meteo.com/), CC BY 4.0.
 - Photos: [Wikimedia Commons](https://commons.wikimedia.org/). Each photo keeps the author and the
-  license of its Commons page. The dataset of 24 Nov 2026 has no photo yet (`photo` is `null`).
+  license, and links to its page. The product owners list the photos in
+  `travel-eval/data/places.json`. `apps/api/src/data/place-photos.json` holds only photos with an open
+  license: 93 places have an own photo, a few of them from Flickr. The other 57 places show a photo of
+  a place of the same type, with a note that it is an illustration.
 
 The brief asks for the credits of OpenStreetMap, Wikimedia and Open-Meteo in the product. The
 product shows these credits next to the data.

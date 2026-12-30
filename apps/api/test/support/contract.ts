@@ -173,7 +173,12 @@ export const placeSchema = z.strictObject({
   interests: z.array(z.enum(INTERESTS)),
   status: z.enum(['checked', 'incomplete']),
   photo: z
-    .strictObject({ url: z.url({ protocol: /^https$/ }), credit: z.string().min(1) })
+    .strictObject({
+      url: z.url({ protocol: /^https$/ }),
+      credit: z.string().min(1),
+      pageUrl: z.url({ protocol: /^https$/ }),
+      illustration: z.boolean(),
+    })
     .nullable(),
   sources: z.array(z.strictObject({ url: z.url(), covers: z.array(z.enum(COVERS)).min(1) })).min(1),
   checkedOn: z.iso.date(),

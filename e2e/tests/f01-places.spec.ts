@@ -71,11 +71,33 @@ test('the detail page shows the description, the map, the menu with prices and t
   }
 });
 
-test('the detail page shows a photo', async ({ visitor: { page } }) => {
-  test.fail(true, 'Known gap of F1: the shared dataset has no photo (dataset.ts sets it to null).');
+test('the detail page shows a photo with its credit, and labels an illustration', async ({
+  visitor: { page },
+}) => {
+  // The photos are on Wikimedia Commons. The tests stay offline, so a picture of one pixel answers.
+  const pixel = 'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+  await page.route(/wikimedia\.org\/.*\.jpe?g$/i, (route) =>
+    route.fulfill({ contentType: 'image/gif', body: Buffer.from(pixel, 'base64') }),
+  );
+  const note = page.getByText('Ảnh minh họa một nơi cùng loại, không phải địa điểm này.');
+  const isLoaded = (image: HTMLImageElement) => image.complete && image.naturalWidth > 0;
+
   await page.goto('/places/p013');
-  await expect(page.getByRole('heading', { name: 'Dinh Độc Lập', level: 1 })).toBeVisible();
-  await expect(page.getByRole('img', { name: 'Dinh Độc Lập' })).toBeVisible({ timeout: 2_000 });
+  const photo = page.getByRole('img', { name: 'Dinh Độc Lập' });
+  await expect(photo).toBeVisible();
+  await expect.poll(() => photo.evaluate(isLoaded)).toBe(true);
+  await expect(page.getByRole('link', { name: /CC/ })).toHaveAttribute(
+    'href',
+    /^https:\/\/commons\.wikimedia\.org\/wiki\/File:/,
+  );
+  await expect(note).toHaveCount(0);
+
+  // Cơm tấm Ba Ghiền has no photo with an open licence.
+  await page.goto('/places/p094');
+  const illustration = page.getByRole('img', { name: /^Ảnh minh họa: / });
+  await expect(illustration).toBeVisible();
+  await expect.poll(() => illustration.evaluate(isLoaded)).toBe(true);
+  await expect(note).toBeVisible();
 });
 
 test('P4: a place with no opening hours never becomes a candidate of the agent', async ({

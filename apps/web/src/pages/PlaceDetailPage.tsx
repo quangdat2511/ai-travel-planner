@@ -288,8 +288,21 @@ export function PlaceDetailPage({ placeId, onBack, onGoToAuth }: PlaceDetailPage
             </div>
             {place.photo !== null && (
               <figure className="place-photo">
-                <img src={place.photo.url} alt={place.name} />
-                <figcaption className="muted-text">Nguồn ảnh: {place.photo.credit}</figcaption>
+                <img
+                  src={place.photo.url}
+                  alt={place.photo.illustration ? `Ảnh minh họa: ${place.typeName}` : place.name}
+                />
+                <figcaption className="muted-text">
+                  {place.photo.illustration && (
+                    <>
+                      <strong>Ảnh minh họa một nơi cùng loại, không phải địa điểm này.</strong>{' '}
+                    </>
+                  )}
+                  Nguồn ảnh:{' '}
+                  <a href={place.photo.pageUrl} target="_blank" rel="noreferrer">
+                    {place.photo.credit}
+                  </a>
+                </figcaption>
               </figure>
             )}
           </header>

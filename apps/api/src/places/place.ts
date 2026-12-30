@@ -60,7 +60,15 @@ export const placeRecordSchema = z.object({
     message: 'must not repeat an interest',
   }),
   menuItemCount: z.int().min(0),
-  photo: z.object({ url: z.url({ protocol: /^https$/ }), credit: z.string().min(1) }).nullable(),
+  photo: z
+    .object({
+      url: z.url({ protocol: /^https$/ }),
+      credit: z.string().min(1),
+      pageUrl: z.url({ protocol: /^https$/ }),
+      /** The photo shows another place of the same type (docs/contract/get-places.md). */
+      illustration: z.boolean(),
+    })
+    .nullable(),
   sources: z
     .array(
       z.object({

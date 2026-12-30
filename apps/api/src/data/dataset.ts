@@ -17,6 +17,7 @@ import {
   type WeeklyHours,
 } from '../places/place.js';
 import { foldText } from '../places/text.js';
+import { photoOf } from './photos.js';
 
 // The shared dataset of the product owners, in data/ (see data/README.md). The API and the
 // agent's tools (search_places, get_menu, get_travel_time, compute_cost) read it here, so the
@@ -245,7 +246,7 @@ function toPlace(row: RawPlace, menuItemCount: number): PlaceRecord {
     openingHoursNote: row.opening_hours_note,
     interests: row.interests,
     menuItemCount,
-    photo: null,
+    photo: photoOf(row.id, type),
     sources: row.sources,
     checkedOn: CHECKED_ON,
   });
