@@ -12,9 +12,9 @@ import {
 import { formatVnd } from '../api/places.js';
 import { useAuth } from '../auth/useAuth.js';
 import { ProblemBanner } from '../components/ProblemBanner.js';
+import { pickSelected, rememberSelected } from '../selection.js';
 
 export interface GroupsPageProps {
-  initialGroupId?: string | null;
   onGoToAuth: () => void;
   onPlanGroup?: (groupId: string) => void;
 }
@@ -27,7 +27,7 @@ function parseOptionalVnd(raw: string): number | null {
   return Math.trunc(parsed);
 }
 
-export function GroupsPage({ initialGroupId = null, onGoToAuth, onPlanGroup }: GroupsPageProps) {
+export function GroupsPage({ onGoToAuth, onPlanGroup }: GroupsPageProps) {
   const { status, session } = useAuth();
   const [groups, setGroups] = useState<Group[]>([]);
   const [selectedGroup, setSelectedGroup] = useState<Group | null>(null);
@@ -58,6 +58,7 @@ export function GroupsPage({ initialGroupId = null, onGoToAuth, onPlanGroup }: G
       setCopiedInvite(false);
       setCapSaved(false);
       if (group !== null) {
+        rememberSelected('group', group.id);
         setEditName(group.name);
         setEditBudget(group.budgetVnd === null ? '' : String(group.budgetVnd));
         const mine = group.members.find((member) => member.userId === session?.id);
@@ -78,11 +79,7 @@ export function GroupsPage({ initialGroupId = null, onGoToAuth, onPlanGroup }: G
       .then((items) => {
         if (controller.signal.aborted) return;
         setGroups(items);
-        const found =
-          initialGroupId === null
-            ? (items[0] ?? null)
-            : (items.find((g) => g.id === initialGroupId) ?? items[0] ?? null);
-        syncSelectedGroup(found);
+        syncSelectedGroup(pickSelected('group', items));
         setLoading(false);
       })
       .catch((err: unknown) => {
@@ -93,7 +90,7 @@ export function GroupsPage({ initialGroupId = null, onGoToAuth, onPlanGroup }: G
     return () => {
       controller.abort();
     };
-  }, [status, initialGroupId, syncSelectedGroup]);
+  }, [status, syncSelectedGroup]);
 
   async function handleCreateGroup(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();

@@ -13,6 +13,7 @@ import { PlaceDetailPage } from './pages/PlaceDetailPage.js';
 import { PlansPage } from './pages/PlansPage.js';
 import { PostsPage } from './pages/PostsPage.js';
 import { SearchPage } from './pages/SearchPage.js';
+import { rememberSelected } from './selection.js';
 
 function currentPathname(): string {
   return typeof window === 'undefined' ? '/' : window.location.pathname;
@@ -23,7 +24,6 @@ export function App() {
     const path = currentPathname();
     return { pathname: path, keepSearch: path === '/search' };
   });
-  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const searchScroll = useRef(0);
   const previousPath = useRef(pathname);
 
@@ -107,12 +107,10 @@ export function App() {
     if (pathname === '/groups') {
       return (
         <GroupsPage
-          initialGroupId={selectedGroupId}
           onGoToAuth={() => {
             navigate('/account');
           }}
-          onPlanGroup={(groupId) => {
-            setSelectedGroupId(groupId);
+          onPlanGroup={() => {
             navigate('/plans');
           }}
         />
@@ -122,7 +120,6 @@ export function App() {
     if (pathname === '/plans') {
       return (
         <PlansPage
-          initialGroupId={selectedGroupId}
           onGoToAuth={() => {
             navigate('/account');
           }}
@@ -139,7 +136,7 @@ export function App() {
         <JoinInvitePage
           token={token}
           onJoined={(groupId) => {
-            setSelectedGroupId(groupId);
+            rememberSelected('group', groupId);
             navigate('/groups');
           }}
         />

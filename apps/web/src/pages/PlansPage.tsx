@@ -21,9 +21,9 @@ import { useAuth } from '../auth/useAuth.js';
 import { PlanScheduleView } from '../components/PlanScheduleView.js';
 import { ProblemBanner } from '../components/ProblemBanner.js';
 import { ProposedPlacesView } from '../components/ProposedPlacesView.js';
+import { pickSelected, rememberSelected } from '../selection.js';
 
 export interface PlansPageProps {
-  initialGroupId?: string | null;
   onGoToAuth: () => void;
   onGoToGroups: () => void;
 }
@@ -82,7 +82,7 @@ function createIdempotencyKey(): string {
   return `req-${String(Date.now())}`;
 }
 
-export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: PlansPageProps) {
+export function PlansPage({ onGoToAuth, onGoToGroups }: PlansPageProps) {
   const { status, session } = useAuth();
   const [groups, setGroups] = useState<Group[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState<string>('');
@@ -124,8 +124,9 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
     const items = await listTrips(groupId, signal);
     if (signal?.aborted === true) return;
     setTrips(items);
-    if (items.length > 0 && items[0] !== undefined) {
-      setSelectedTripId(items[0].id);
+    const trip = pickSelected('trip', items);
+    if (trip !== null) {
+      setSelectedTripId(trip.id);
     } else {
       setSelectedTripId('__new__');
       setPlans([]);
@@ -140,10 +141,7 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
       .then((items) => {
         if (controller.signal.aborted) return;
         setGroups(items);
-        const preferred =
-          initialGroupId !== null && items.some((g) => g.id === initialGroupId)
-            ? initialGroupId
-            : (items[0]?.id ?? '');
+        const preferred = pickSelected('group', items)?.id ?? '';
         setSelectedGroupId(preferred);
         if (preferred !== '') {
           return loadTripsForGroup(preferred, controller.signal);
@@ -159,7 +157,7 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
     return () => {
       controller.abort();
     };
-  }, [status, initialGroupId, loadTripsForGroup]);
+  }, [status, loadTripsForGroup]);
 
   useEffect(() => {
     if (status !== 'authenticated' || !loadingPlans) {
@@ -246,6 +244,7 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
     setSelectedTripId('__new__');
     setLoadedTripId(null);
     if (nextGroupId === '') return;
+    rememberSelected('group', nextGroupId);
     setSwitchingGroup(true);
     try {
       await loadTripsForGroup(nextGroupId);
@@ -273,6 +272,7 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
         setTrips((prev) => [...prev, createdTrip]);
         setLoadedTripId(createdTrip.id);
         setSelectedTripId(createdTrip.id);
+        rememberSelected('trip', createdTrip.id);
         targetTripId = createdTrip.id;
       }
 
@@ -485,6 +485,7 @@ export function PlansPage({ initialGroupId = null, onGoToAuth, onGoToGroups }: P
                       onChange={(e) => {
                         const nextId = e.target.value;
                         setSelectedTripId(nextId);
+                        if (nextId !== '__new__') rememberSelected('trip', nextId);
                         setLoadedTripId(null);
                         setPlans([]);
                         setActivePlan(null);
