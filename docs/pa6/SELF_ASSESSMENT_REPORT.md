@@ -1,6 +1,6 @@
 # Self-assessment — PA#6 — 23127059-23127341-23127378
 
-Team total we claim: **98 / 100** (build 60 + workflow 38)
+Team total we claim: **100 / 100** (build 60 + workflow 40)
 
 Repository: <https://github.com/quangdat2511/ai-travel-planner>. App:
 <https://ai-travel-planner-l9kk.onrender.com>. All times are UTC+7.
@@ -55,11 +55,11 @@ Commits: `9b6cad1` (contract), `bbfeaef` (API), `dbf59e1` (web).
 
 ### W2. Checks that catch the assistant — 12
 
-| #    | What we show                                                    | Max | Points | Evidence                                                                                                                                                                                                                                                                                             |
-| ---- | --------------------------------------------------------------- | --- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| W2.1 | The test run of the commit we demo, green                       | 4   | 4      | The CI run of the demo commit on `main`: eight jobs, `e2e` and `eval` included. **TODO: the run id of the demo commit** (for `b9c1a8f` it is 52707900392)                                                                                                                                            |
-| W2.2 | One time a check went red because of the assistant, and the fix | 4   | 4      | PR #67, 15 Dec: the `eval` gate went red on `d4f7f94` (run 49488213686), and the ruleset blocked the merge. The agent loop kept tool calls that it did not run. Fix `3e058cb`, green in run 49489263114. The post-mortem in `docs/postmortem/` tells the whole story                                 |
-| W2.3 | How we stop the assistant editing the tests to make them pass   | 4   | 2      | The rule in `CLAUDE.md`, "Never edit a test, the eval data, the contract or a validator rule to make a check pass". Two checks stop an edit of the data: `dataset.test.ts` compares its SHA-256, and the `eval` job runs `eval.mjs --check-data`. No check stops an edit of a test, so we claim half |
+| #    | What we show                                                    | Max | Points | Evidence                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ---- | --------------------------------------------------------------- | --- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| W2.1 | The test run of the commit we demo, green                       | 4   | 4      | The CI run of the demo commit on `main`: `e2e` and `eval` included. **TODO: the run id of the demo commit** (for `b9c1a8f` it is 52707900392)                                                                                                                                                                                                                                                                                    |
+| W2.2 | One time a check went red because of the assistant, and the fix | 4   | 4      | PR #67, 15 Dec: the `eval` gate went red on `d4f7f94` (run 49488213686), and the ruleset blocked the merge. The agent loop kept tool calls that it did not run. Fix `3e058cb`, green in run 49489263114. The post-mortem in `docs/postmortem/` tells the whole story                                                                                                                                                             |
+| W2.3 | How we stop the assistant editing the tests to make them pass   | 4   | 4      | The rule in `CLAUDE.md`, "Never edit a test...", and since 30 Dec a check for it: the CI job `test-edits` (PR #148, `scripts/test-edits.mjs`). If a pull request changes an old test or switches it off, the commit must say why, or the job goes red. `npm run test:edits -- da765e5^1 da765e5^2` shows it red on PR #96. For the data, `dataset.test.ts` compares the SHA-256, and the `eval` job runs `eval.mjs --check-data` |
 
 ### W3. Our instructions to the assistant — 6
 
@@ -77,11 +77,11 @@ Commits: `9b6cad1` (contract), `bbfeaef` (API), `dbf59e1` (web).
 | W4.2 | One human gate, and who approved it             | 2   | 2      | Secrets and the merge rules. `.claude/settings.json` denies the assistant `gh secret`, a push to main and `.env`. Ngo Tran Quang Dat added the repository secret, the Render variables and the required checks by hand (`AI-LOG.md`, PA#4 and PA#5, Tools) |
 | W4.3 | One task we chose not to give the assistant     | 2   | 2      | The 20 timed runs of manual mode against the agent. A script made the first numbers (PR #107, median 0.20). We rejected them, because the question is how long a person needs. Nguyen Gia Huy did all runs by hand (`26869bc`, PR #109, median 0.53)       |
 
-| Part                   | Max     | Points |
-| ---------------------- | ------- | ------ |
-| Build total            | 60      | 60     |
-| Workflow total (W1–W4) | 40      | 38     |
-| **Team total**         | **100** | **98** |
+| Part                   | Max     | Points  |
+| ---------------------- | ------- | ------- |
+| Build total            | 60      | 60      |
+| Workflow total (W1–W4) | 40      | 40      |
+| **Team total**         | **100** | **100** |
 
 ## 4. What does not work yet
 
