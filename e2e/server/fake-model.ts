@@ -199,7 +199,9 @@ function build(messages: readonly Message[], behavior: Behavior): Answer {
     const items = [...(menus.menus.find((menu) => menu.placeId === place.id)?.items ?? [])].sort(
       (a, b) => a.priceVnd - b.priceVnd,
     );
-    const item = behavior === 'ignores-caps' ? items.at(-1) : items[0];
+    // The cheapest item with a price, so that a plan costs money.
+    const paid = items.find((entry) => entry.priceVnd > 0) ?? items[0];
+    const item = behavior === 'ignores-caps' ? items.at(-1) : paid;
     day.stops.push({
       placeId: place.id,
       arrive: clock(arrive),

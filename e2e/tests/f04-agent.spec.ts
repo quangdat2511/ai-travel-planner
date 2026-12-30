@@ -45,6 +45,7 @@ test('the agent builds a plan through the seven tools, and code works out the mo
       total += place.menu.find((entry) => entry.itemId === item.itemId)?.priceVnd ?? Number.NaN;
     }
   }
+  expect(total).toBeGreaterThan(0);
   expect(plan.cost?.totalVnd).toBe(total);
 });
 
