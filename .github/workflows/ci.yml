@@ -1,4 +1,4 @@
-# The quality gate. Every job name below is a required check on main.
+# The quality gate. Every job name below is a required check on main, except `e2e`.
 # Each check job runs `npm run <script>`, the same command as in the README.
 name: ci
 
@@ -32,6 +32,20 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run ${{ matrix.script }}
+
+  # The features F1 to F11 in a browser, with a fake model (e2e/). The runner image has Chrome.
+  e2e:
+    name: e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run test:e2e
 
   secrets:
     name: secrets
