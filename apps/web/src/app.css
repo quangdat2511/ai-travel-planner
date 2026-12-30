@@ -1209,8 +1209,25 @@ textarea::placeholder {
 .over-cap-item {
   color: var(--danger);
 }
+.schedule-day {
+  border-radius: 0.85rem;
+  transition:
+    background-color 140ms ease,
+    outline-color 140ms ease;
+}
+.schedule-day.is-drag-over {
+  background: var(--mint);
+  outline: 2px dashed var(--green);
+  outline-offset: 4px;
+}
 .schedule-day h3 {
   margin-bottom: 0.6rem;
+}
+.schedule-day-dropzone {
+  padding: 0.9rem 1rem;
+  border: 1.5px dashed var(--line);
+  border-radius: 0.75rem;
+  background: var(--surface);
 }
 .stop-list {
   margin-inline-start: 0.35rem;
@@ -1219,6 +1236,48 @@ textarea::placeholder {
 }
 .stop-card {
   position: relative;
+  transition:
+    opacity 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+.stop-card.is-draggable {
+  cursor: grab;
+}
+.stop-card.is-dragging {
+  opacity: 0.55;
+  cursor: grabbing;
+}
+.stop-card.is-drag-over {
+  border-color: var(--green);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--green) 25%, transparent);
+}
+.stop-card-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+.drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.15rem 0.25rem;
+  border-radius: 0.35rem;
+  color: var(--muted);
+  font-weight: 700;
+  letter-spacing: -0.08em;
+  user-select: none;
+  cursor: grab;
+}
+.stop-reorder-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+.stop-day-select {
+  padding: 0.25rem 0.45rem;
+  font-size: 0.82rem;
+  border-radius: 0.45rem;
 }
 .stop-card::before {
   content: '';
