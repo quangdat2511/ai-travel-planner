@@ -1,4 +1,4 @@
-# The quality gate. Every job name below is a required check on main, except `e2e`.
+# The quality gate. Every job name below is a required check on main, except `e2e` and `test-edits`.
 # Each check job runs `npm run <script>`, the same command as in the README.
 name: ci
 
@@ -32,6 +32,24 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run ${{ matrix.script }}
+
+  # A branch that changes or switches off an old test must give the reason (scripts/test-edits.mjs).
+  test-edits:
+    name: test-edits
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the check compares the branch with main
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - run: npm run test:edits -- "$BASE" "$HEAD"
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
 
   # The features F1 to F11 in a browser, with a fake model (e2e/). The runner image has Chrome.
   e2e:

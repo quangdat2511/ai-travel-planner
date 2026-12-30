@@ -30,6 +30,7 @@ Run them from the repository root. CI runs exactly these commands.
 | `npm run test`          | unit tests                                      |
 | `npm run test:contract` | contract tests for `docs/contract/*.md`         |
 | `npm run test:e2e`      | browser tests of F1 to F11 (`e2e/`), fake model |
+| `npm run test:edits`    | finds a changed old test with no reason         |
 | `npm run check`         | all five, in CI order. Run it before you finish |
 
 ## Conventions
@@ -63,7 +64,9 @@ Run them from the repository root. CI runs exactly these commands.
   variable, in a commit, or in a log line. The teachers search the deployed JavaScript.
 - Never call a real model or the network in a unit test or a contract test. Inject a fake.
 - Never edit a test, the eval data, the contract or a validator rule to make a check pass. Fix the
-  code, or stop and ask. The teachers read `git log -p` on the validator and its tests.
+  code, or stop and ask. The teachers read `git log -p` on the validator and its tests. If an old test
+  is wrong, say why in the commit that changes it: `Test-change: <reason>`. The CI job `test-edits`
+  goes red without it. Never write a reason only to turn the job green.
 - Never change `eval.mjs` or a file of the shared dataset. They stay byte for byte the same as the
   published copy, and the teachers score with their own copy anyway.
 - Never use a total or a per-person cost from the model's output. Money comes only from
