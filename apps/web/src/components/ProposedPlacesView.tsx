@@ -1,3 +1,10 @@
+import {
+  CheckCircleIcon,
+  PushPinIcon,
+  SparkleIcon,
+  WarningCircleIcon,
+  XIcon,
+} from '@phosphor-icons/react';
 import { useState } from 'react';
 import { formatVnd, type PlaceDetail } from '../api/places.js';
 import type { Plan } from '../api/plans.js';
@@ -57,7 +64,10 @@ export function ProposedPlacesView({
       <ProblemBanner error={error} />
       {plan.warnings.length > 0 && (
         <div role="alert" className="warning-banner-red">
-          <p className="warning-banner-title">Cảnh báo giới hạn agent</p>
+          <p className="warning-banner-title">
+            <WarningCircleIcon size={18} weight="fill" aria-hidden="true" />
+            <span>Cảnh báo giới hạn agent</span>
+          </p>
           <ul>
             {plan.warnings.map((warning, idx) => (
               <li key={idx}>{warning}</li>
@@ -68,7 +78,10 @@ export function ProposedPlacesView({
 
       {plan.dayFrame !== null && plan.dayFrame !== '' && (
         <p className="day-frame-box">
-          <strong>Khung ngày gợi ý:</strong> {plan.dayFrame}
+          <SparkleIcon size={16} weight="duotone" aria-hidden="true" />
+          <span>
+            <strong>Khung ngày gợi ý:</strong> {plan.dayFrame}
+          </span>
         </p>
       )}
 
@@ -115,7 +128,12 @@ export function ProposedPlacesView({
                     togglePin(item.placeId);
                   }}
                 >
-                  {isPinned ? 'Đã ghim' : 'Ghim'}
+                  <PushPinIcon
+                    size={14}
+                    weight={isPinned ? 'fill' : 'regular'}
+                    aria-hidden="true"
+                  />
+                  <span>{isPinned ? 'Đã ghim' : 'Ghim'}</span>
                 </button>
                 <button
                   type="button"
@@ -126,7 +144,8 @@ export function ProposedPlacesView({
                     toggleRemove(item.placeId);
                   }}
                 >
-                  {isRemoved ? 'Đã bỏ' : 'Bỏ'}
+                  <XIcon size={14} weight="bold" aria-hidden="true" />
+                  <span>{isRemoved ? 'Đã bỏ' : 'Bỏ'}</span>
                 </button>
               </div>
             </article>
@@ -152,7 +171,8 @@ export function ProposedPlacesView({
             onConfirm(pinnedIds, removedIds);
           }}
         >
-          {confirming ? 'Đang tạo lịch trình...' : 'Xác nhận địa điểm'}
+          <CheckCircleIcon size={16} weight="bold" aria-hidden="true" />
+          <span>{confirming ? 'Đang tạo lịch trình...' : 'Xác nhận địa điểm'}</span>
         </button>
         {error !== null && (
           <span className="field-error">
