@@ -263,12 +263,12 @@ export function CompanionsPage({ onGoToAuth }: CompanionsPageProps) {
         ) : companions.length === 0 ? (
           <p className="muted">Hiện chưa có bạn đồng hành nào phù hợp đã bật opt-in.</p>
         ) : (
-          <ul className="stack-md" style={{ listStyle: 'none', padding: 0 }}>
+          <ul className="stack-md plain-list">
             {companions.map((person) => {
               const isBusy = busyUserId === person.userId;
               const isReporting = reportingUserId === person.userId;
               return (
-                <li key={person.userId} className="card" style={{ padding: '1rem' }}>
+                <li key={person.userId} className="card companion-card">
                   <div className="section-header">
                     <div>
                       <strong>{person.displayName}</strong>
@@ -312,8 +312,7 @@ export function CompanionsPage({ onGoToAuth }: CompanionsPageProps) {
 
                   {isReporting && (
                     <form
-                      className="stack-form"
-                      style={{ marginTop: '0.75rem' }}
+                      className="stack-form companion-report-form"
                       onSubmit={(event) => {
                         void submitReport(event, person.userId);
                       }}
@@ -369,7 +368,7 @@ export function CompanionsPage({ onGoToAuth }: CompanionsPageProps) {
         ) : blocks.length === 0 ? (
           <p className="muted">Bạn chưa chặn ai.</p>
         ) : (
-          <ul className="stack-md" style={{ listStyle: 'none', padding: 0 }}>
+          <ul className="stack-md plain-list">
             {blocks.map((blocked) => (
               <li key={blocked.userId} className="section-header">
                 <span>{blocked.displayName}</span>

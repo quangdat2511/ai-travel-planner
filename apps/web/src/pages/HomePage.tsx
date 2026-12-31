@@ -1,3 +1,11 @@
+import {
+  ArrowRightIcon,
+  ArrowUpRightIcon,
+  CompassIcon,
+  MagnifyingGlassIcon,
+  SparkleIcon,
+  UsersThreeIcon,
+} from '@phosphor-icons/react';
 import type { MouseEvent } from 'react';
 import saigonPhoto from '../assets/saigon-blue-hour.webp';
 
@@ -8,12 +16,14 @@ export interface HomePageProps {
 const features = [
   {
     path: '/search',
+    icon: MagnifyingGlassIcon,
     title: 'Tìm địa điểm',
     description: 'Lọc địa điểm theo quận, giờ mở cửa và mức giá. Xem thực đơn trước khi đi.',
     action: 'Mở trang tìm kiếm',
   },
   {
     path: '/groups',
+    icon: UsersThreeIcon,
     title: 'Rủ bạn đi cùng',
     description:
       'Mời bạn bè bằng liên kết, đặt ngân sách nhóm và mức chi tiêu riêng của mỗi người.',
@@ -21,6 +31,7 @@ const features = [
   },
   {
     path: '/plans',
+    icon: SparkleIcon,
     title: 'Chốt lịch trình',
     description: 'Ghim hoặc bỏ địa điểm AI gợi ý, xem chi phí từng người rồi lưu để chia sẻ.',
     action: 'Đến trang lập kế hoạch',
@@ -38,6 +49,10 @@ export function HomePage({ onNavigate }: HomePageProps) {
     <div className="home-page">
       <section className="hero" aria-labelledby="home-heading">
         <div className="hero-content">
+          <span className="hero-eyebrow">
+            <CompassIcon size={15} weight="duotone" aria-hidden="true" />
+            <span>Trợ lý du lịch nhóm · TP.HCM</span>
+          </span>
           <h1 id="home-heading">
             Lập kế hoạch cuối tuần tại <span>TP. Hồ Chí Minh</span>
           </h1>
@@ -53,7 +68,8 @@ export function HomePage({ onNavigate }: HomePageProps) {
                 go(event, '/plans');
               }}
             >
-              Bắt đầu lập kế hoạch <span aria-hidden="true">↗</span>
+              <span>Bắt đầu lập kế hoạch</span>
+              <ArrowUpRightIcon size={17} weight="bold" aria-hidden="true" />
             </a>
             <a
               href="/search"
@@ -90,20 +106,27 @@ export function HomePage({ onNavigate }: HomePageProps) {
       <section className="home-features" aria-labelledby="features-heading">
         <h2 id="features-heading">Chuẩn bị cho chuyến đi</h2>
         <div className="feature-grid">
-          {features.map((feature) => (
-            <article key={feature.path} className="feature-card">
-              <h3>{feature.title}</h3>
-              <p>{feature.description}</p>
-              <a
-                href={feature.path}
-                onClick={(event) => {
-                  go(event, feature.path);
-                }}
-              >
-                {feature.action} <span aria-hidden="true">→</span>
-              </a>
-            </article>
-          ))}
+          {features.map((feature) => {
+            const FeatureIcon = feature.icon;
+            return (
+              <article key={feature.path} className="feature-card">
+                <span className="feature-icon" aria-hidden="true">
+                  <FeatureIcon size={22} weight="duotone" aria-hidden="true" />
+                </span>
+                <h3>{feature.title}</h3>
+                <p>{feature.description}</p>
+                <a
+                  href={feature.path}
+                  onClick={(event) => {
+                    go(event, feature.path);
+                  }}
+                >
+                  <span>{feature.action}</span>
+                  <ArrowRightIcon size={16} weight="bold" aria-hidden="true" />
+                </a>
+              </article>
+            );
+          })}
         </div>
       </section>
     </div>

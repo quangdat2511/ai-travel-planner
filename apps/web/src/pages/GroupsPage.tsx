@@ -1,3 +1,13 @@
+import {
+  CheckIcon,
+  CopyIcon,
+  LinkSimpleIcon,
+  PlusIcon,
+  ShieldCheckIcon,
+  SparkleIcon,
+  UsersThreeIcon,
+  WalletIcon,
+} from '@phosphor-icons/react';
 import { type SubmitEvent, useCallback, useEffect, useState } from 'react';
 import {
   createGroup,
@@ -12,6 +22,45 @@ import {
 import { formatVnd } from '../api/places.js';
 import { useAuth } from '../auth/useAuth.js';
 import { ProblemBanner } from '../components/ProblemBanner.js';
+
+const SELECTED_GROUP_STORAGE_KEY = 'atp:selected-group-id';
+
+function readPersistedGroupId(): string | null {
+  if (typeof window === 'undefined') return null;
+  const fromQuery = new URLSearchParams(window.location.search).get('group');
+  if (fromQuery !== null && fromQuery.trim() !== '') return fromQuery;
+  try {
+    const fromStorage = window.sessionStorage.getItem(SELECTED_GROUP_STORAGE_KEY);
+    return fromStorage !== null && fromStorage.trim() !== '' ? fromStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function persistGroupId(groupId: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (groupId === null) {
+      window.sessionStorage.removeItem(SELECTED_GROUP_STORAGE_KEY);
+    } else {
+      window.sessionStorage.setItem(SELECTED_GROUP_STORAGE_KEY, groupId);
+    }
+  } catch {
+    // Ignore storage errors in restricted environments.
+  }
+  if (window.location.pathname === '/groups') {
+    const params = new URLSearchParams(window.location.search);
+    if (groupId === null) {
+      params.delete('group');
+    } else {
+      params.set('group', groupId);
+    }
+    const query = params.toString();
+    const nextUrl =
+      query === '' ? window.location.pathname : `${window.location.pathname}?${query}`;
+    window.history.replaceState(null, '', nextUrl);
+  }
+}
 
 export interface GroupsPageProps {
   initialGroupId?: string | null;
@@ -54,6 +103,7 @@ export function GroupsPage({ initialGroupId = null, onGoToAuth, onPlanGroup }: G
   const syncSelectedGroup = useCallback(
     (group: Group | null) => {
       setSelectedGroup(group);
+      persistGroupId(group?.id ?? null);
       setInvite(null);
       setCopiedInvite(false);
       setCapSaved(false);
@@ -78,10 +128,11 @@ export function GroupsPage({ initialGroupId = null, onGoToAuth, onPlanGroup }: G
       .then((items) => {
         if (controller.signal.aborted) return;
         setGroups(items);
+        const preferredId = initialGroupId ?? readPersistedGroupId();
         const found =
-          initialGroupId === null
+          preferredId === null
             ? (items[0] ?? null)
-            : (items.find((g) => g.id === initialGroupId) ?? items[0] ?? null);
+            : (items.find((g) => g.id === preferredId) ?? items[0] ?? null);
         syncSelectedGroup(found);
         setLoading(false);
       })
@@ -213,6 +264,13 @@ export function GroupsPage({ initialGroupId = null, onGoToAuth, onPlanGroup }: G
   const inviteUrl =
     invite === null ? null : `${window.location.origin}/join/${encodeURIComponent(invite.token)}`;
   const isOwner = selectedGroup !== null && selectedGroup.ownerId === session.id;
+  const memberCaps =
+    selectedGroup?.members
+      .map((member) => member.spendingCapVnd)
+      .filter((value): value is number => value !== null) ?? [];
+  const totalMemberCapsVnd =
+    memberCaps.length > 0 ? memberCaps.reduce((sum, value) => sum + value, 0) : null;
+  const lowestMemberCapVnd = memberCaps.length > 0 ? Math.min(...memberCaps) : null;
 
   return (
     <section className="page-section" aria-labelledby="groups-heading">
@@ -226,7 +284,10 @@ export function GroupsPage({ initialGroupId = null, onGoToAuth, onPlanGroup }: G
       <div className="groups-layout">
         <div className="groups-sidebar">
           <details className="card group-create-panel" open={groups.length === 0}>
-            <summary>Tạo nhóm mới</summary>
+            <summary>
+              <PlusIcon size={16} weight="bold" aria-hidden="true" />
+              <span>Tạo nhóm mới</span>
+            </summary>
             <form className="stack-form" onSubmit={(event) => void handleCreateGroup(event)}>
               <div className="field">
                 <label htmlFor="new-group-name">Tên nhóm</label>
@@ -308,7 +369,12 @@ export function GroupsPage({ initialGroupId = null, onGoToAuth, onPlanGroup }: G
             <div className="detail-stack">
               <div className="card">
                 <header className="step-header">
-                  <h2>{selectedGroup.name}</h2>
+                  <div>
+                    <h2>{selectedGroup.name}</h2>
+                    <p className="muted-text">
+                      {selectedGroup.members.length} thành viên trong nhóm
+                    </p>
+                  </div>
                   {onPlanGroup !== undefined && (
                     <button
                       type="button"
@@ -318,18 +384,51 @@ export function GroupsPage({ initialGroupId = null, onGoToAuth, onPlanGroup }: G
                         onPlanGroup(selectedGroup.id);
                       }}
                     >
-                      Lập kế hoạch với nhóm
+                      <SparkleIcon size={16} weight="regular" aria-hidden="true" />
+                      <span>Lập kế hoạch với nhóm</span>
                     </button>
                   )}
                 </header>
-                <p className="group-budget">
-                  Ngân sách tổng:{' '}
-                  <strong>
-                    {selectedGroup.budgetVnd === null
-                      ? 'Chưa đặt'
-                      : formatVnd(selectedGroup.budgetVnd)}
-                  </strong>
-                </p>
+                <div className="bento-metrics" aria-label="Tổng quan ngân sách và mức trần nhóm">
+                  <div className="bento-metric-tile">
+                    <p className="bento-metric-budget">
+                      <WalletIcon size={15} weight="regular" aria-hidden="true" />
+                      Ngân sách tổng:{' '}
+                      <strong className="bento-metric-value">
+                        {selectedGroup.budgetVnd === null
+                          ? 'Chưa đặt'
+                          : formatVnd(selectedGroup.budgetVnd)}
+                      </strong>
+                    </p>
+                    <span className="bento-metric-hint">Mức chi dự kiến của cả nhóm</span>
+                  </div>
+                  <div className="bento-metric-tile">
+                    <span className="bento-metric-label">
+                      <UsersThreeIcon size={15} weight="regular" aria-hidden="true" />
+                      <span>Tổng mức trần thành viên</span>
+                    </span>
+                    <strong className="bento-metric-value">
+                      {totalMemberCapsVnd === null ? 'Chưa đặt' : formatVnd(totalMemberCapsVnd)}
+                    </strong>
+                    <span className="bento-metric-hint">
+                      {memberCaps.length}/{selectedGroup.members.length} thành viên đã đặt mức trần
+                    </span>
+                  </div>
+                  <div className="bento-metric-tile bento-metric-tile-accent">
+                    <span className="bento-metric-label">
+                      <ShieldCheckIcon size={15} weight="regular" aria-hidden="true" />
+                      <span>Trần chi tiêu / người (thấp nhất)</span>
+                    </span>
+                    <strong className="bento-metric-value">
+                      {lowestMemberCapVnd === null
+                        ? 'Chưa giới hạn'
+                        : formatVnd(lowestMemberCapVnd)}
+                    </strong>
+                    <span className="bento-metric-hint">
+                      Ngưỡng kiểm tra tự động V4 cho mỗi người
+                    </span>
+                  </div>
+                </div>
 
                 {isOwner && (
                   <form
@@ -391,7 +490,8 @@ export function GroupsPage({ initialGroupId = null, onGoToAuth, onPlanGroup }: G
                       void handleCreateInvite();
                     }}
                   >
-                    {creatingInvite ? 'Đang tạo link...' : 'Tạo link mời'}
+                    <LinkSimpleIcon size={16} weight="regular" aria-hidden="true" />
+                    <span>{creatingInvite ? 'Đang tạo link...' : 'Tạo link mời'}</span>
                   </button>
                 </div>
                 {inviteUrl !== null && (
@@ -406,7 +506,12 @@ export function GroupsPage({ initialGroupId = null, onGoToAuth, onPlanGroup }: G
                           void handleCopyInvite(inviteUrl);
                         }}
                       >
-                        {copiedInvite ? 'Đã sao chép' : 'Sao chép link mời'}
+                        {copiedInvite ? (
+                          <CheckIcon size={16} weight="bold" aria-hidden="true" />
+                        ) : (
+                          <CopyIcon size={16} weight="regular" aria-hidden="true" />
+                        )}
+                        <span>{copiedInvite ? 'Đã sao chép' : 'Sao chép link mời'}</span>
                       </button>
                     </div>
                   </div>
