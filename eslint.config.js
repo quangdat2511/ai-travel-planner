@@ -22,6 +22,7 @@ export default defineConfig(
       '**/dist/**',
       '**/coverage/**',
       'e2e/test-results/**',
+      '.agents/**',
       '.claude/worktrees/**',
       'travel-eval/**',
       'runs/**',

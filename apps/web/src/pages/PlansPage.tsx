@@ -1,3 +1,11 @@
+import {
+  ArrowLeftIcon,
+  CheckCircleIcon,
+  MapPinAreaIcon,
+  PlusCircleIcon,
+  SlidersHorizontalIcon,
+  SparkleIcon,
+} from '@phosphor-icons/react';
 import { type SubmitEvent, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { type Group, listGroups } from '../api/groups.js';
 import { formatVnd, getPlaceDetail, type PlaceDetail } from '../api/places.js';
@@ -414,46 +422,90 @@ export function PlansPage({ onGoToAuth, onGoToGroups }: PlansPageProps) {
       ) : (
         <>
           <ol className="planner-progress" aria-label="Các bước lập kế hoạch">
-            {steps.map((step, index) => (
-              <li key={step.label} aria-current={index === currentStep ? 'step' : undefined}>
-                <span>
-                  {index + 1}. {step.label}
-                </span>
-                <small>{step.detail}</small>
-              </li>
-            ))}
+            {steps.map((step, index) => {
+              const StepIcon =
+                index === 0 ? SparkleIcon : index === 1 ? MapPinAreaIcon : CheckCircleIcon;
+              const isCompleted = index < currentStep;
+              return (
+                <li
+                  key={step.label}
+                  className={isCompleted ? 'is-completed' : undefined}
+                  aria-current={index === currentStep ? 'step' : undefined}
+                >
+                  <span className="planner-step-title">
+                    <StepIcon
+                      size={16}
+                      weight={index === currentStep ? 'fill' : 'regular'}
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {index + 1}. {step.label}
+                    </span>
+                  </span>
+                  <small>{step.detail}</small>
+                </li>
+              );
+            })}
           </ol>
-          <section className="card" aria-labelledby="request-form-heading">
-            <h2 id="request-form-heading">Bước 1: Yêu cầu lập kế hoạch</h2>
+          <section
+            className={`card ${planMode === 'agent' ? 'ai-planner-card' : ''}`}
+            aria-labelledby="request-form-heading"
+          >
+            <div className="step-header">
+              <div>
+                <h2 id="request-form-heading">Bước 1: Yêu cầu lập kế hoạch</h2>
+                <p className="muted-note">
+                  Chọn nhóm, chuyến đi và khung giờ để bắt đầu lên lịch trình.
+                </p>
+              </div>
+              {planMode === 'agent' && (
+                <span className="badge badge-ai">
+                  <SparkleIcon size={14} weight="fill" aria-hidden="true" />
+                  <span>Trợ lý AI</span>
+                </span>
+              )}
+            </div>
             <form onSubmit={(e) => void handleStartPlanning(e)}>
               <fieldset className="planner-form plain-fieldset" disabled={busy || switchingGroup}>
                 <legend className="sr-only">Thông tin chuyến đi</legend>
                 <fieldset className="plan-mode-choice">
                   <legend>Cách lập lịch trình</legend>
-                  <label>
-                    <input
-                      type="radio"
-                      name="plan-mode"
-                      value="agent"
-                      checked={planMode === 'agent'}
-                      onChange={() => {
-                        setPlanMode('agent');
-                      }}
-                    />{' '}
-                    Agent gợi ý địa điểm và lập lịch
-                  </label>
-                  <label>
-                    <input
-                      type="radio"
-                      name="plan-mode"
-                      value="manual"
-                      checked={planMode === 'manual'}
-                      onChange={() => {
-                        setPlanMode('manual');
-                      }}
-                    />{' '}
-                    Tự lập lịch trình (thủ công)
-                  </label>
+                  <div className="plan-mode-options">
+                    <label
+                      className={`mode-option-card ${planMode === 'agent' ? 'is-selected' : ''}`}
+                    >
+                      <input
+                        type="radio"
+                        name="plan-mode"
+                        value="agent"
+                        checked={planMode === 'agent'}
+                        onChange={() => {
+                          setPlanMode('agent');
+                        }}
+                      />
+                      <span className="mode-option-label">
+                        <SparkleIcon size={16} weight="duotone" aria-hidden="true" />
+                        <span>Agent gợi ý địa điểm và lập lịch</span>
+                      </span>
+                    </label>
+                    <label
+                      className={`mode-option-card ${planMode === 'manual' ? 'is-selected' : ''}`}
+                    >
+                      <input
+                        type="radio"
+                        name="plan-mode"
+                        value="manual"
+                        checked={planMode === 'manual'}
+                        onChange={() => {
+                          setPlanMode('manual');
+                        }}
+                      />
+                      <span className="mode-option-label">
+                        <SlidersHorizontalIcon size={16} weight="duotone" aria-hidden="true" />
+                        <span>Tự lập lịch trình (thủ công)</span>
+                      </span>
+                    </label>
+                  </div>
                   <p className="muted-note">
                     Cả hai cách dùng cùng dữ liệu địa điểm, cùng cách tính chi phí và cùng bộ kiểm
                     tra V1–V5 khi Save.
@@ -478,7 +530,30 @@ export function PlansPage({ onGoToAuth, onGoToGroups }: PlansPageProps) {
                   </div>
 
                   <div className="field">
-                    <label htmlFor="plan-trip-select">Chuyến đi</label>
+                    <div className="field-label-row">
+                      <label htmlFor="plan-trip-select">Chuyến đi</label>
+                      {selectedTripId !== '__new__' && (
+                        <button
+                          type="button"
+                          className="btn-accent btn-sm"
+                          onClick={() => {
+                            setSelectedTripId('__new__');
+                            setLoadedTripId(null);
+                            setPlans([]);
+                            setActivePlan(null);
+                            setError(null);
+                            setConfirmationError(null);
+                            setValidationError(null);
+                            window.setTimeout(() => {
+                              document.getElementById('trip-title-input')?.focus();
+                            }, 0);
+                          }}
+                        >
+                          <PlusCircleIcon size={15} weight="bold" aria-hidden="true" />
+                          <span>Tạo chuyến đi mới</span>
+                        </button>
+                      )}
+                    </div>
                     <select
                       id="plan-trip-select"
                       value={selectedTripId}
@@ -522,42 +597,68 @@ export function PlansPage({ onGoToAuth, onGoToGroups }: PlansPageProps) {
                 )}
 
                 {selectedTripId === '__new__' && (
-                  <div className="form-grid-3">
-                    <div className="field">
-                      <label htmlFor="trip-title-input">Tên chuyến đi</label>
-                      <input
-                        id="trip-title-input"
-                        type="text"
-                        required
-                        value={tripTitle}
-                        onChange={(e) => {
-                          setTripTitle(e.target.value);
-                        }}
-                      />
+                  <div className="new-trip-panel">
+                    <div className="new-trip-panel-header">
+                      <div>
+                        <h3>Chuyến đi mới</h3>
+                        <p className="muted-note">
+                          Điền tên và ngày đi để tạo chuyến đi mới cho nhóm ngay khi lập kế hoạch.
+                        </p>
+                      </div>
+                      {trips.length > 0 && trips[0] !== undefined && (
+                        <button
+                          type="button"
+                          className="btn-quiet btn-sm"
+                          onClick={() => {
+                            const fallbackTrip = pickSelected('trip', trips);
+                            if (fallbackTrip === null) return;
+                            setSelectedTripId(fallbackTrip.id);
+                            setLoadedTripId(null);
+                            setError(null);
+                          }}
+                        >
+                          <ArrowLeftIcon size={15} weight="regular" aria-hidden="true" />
+                          <span>Quay lại chuyến đi có sẵn</span>
+                        </button>
+                      )}
                     </div>
-                    <div className="field">
-                      <label htmlFor="trip-start-date">Ngày bắt đầu</label>
-                      <input
-                        id="trip-start-date"
-                        type="date"
-                        required
-                        value={startDate}
-                        onChange={(e) => {
-                          setStartDate(e.target.value);
-                        }}
-                      />
-                    </div>
-                    <div className="field">
-                      <label htmlFor="trip-end-date">Ngày kết thúc</label>
-                      <input
-                        id="trip-end-date"
-                        type="date"
-                        required
-                        value={endDate}
-                        onChange={(e) => {
-                          setEndDate(e.target.value);
-                        }}
-                      />
+                    <div className="form-grid-3">
+                      <div className="field">
+                        <label htmlFor="trip-title-input">Tên chuyến đi</label>
+                        <input
+                          id="trip-title-input"
+                          type="text"
+                          required
+                          value={tripTitle}
+                          onChange={(e) => {
+                            setTripTitle(e.target.value);
+                          }}
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="trip-start-date">Ngày bắt đầu</label>
+                        <input
+                          id="trip-start-date"
+                          type="date"
+                          required
+                          value={startDate}
+                          onChange={(e) => {
+                            setStartDate(e.target.value);
+                          }}
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="trip-end-date">Ngày kết thúc</label>
+                        <input
+                          id="trip-end-date"
+                          type="date"
+                          required
+                          value={endDate}
+                          onChange={(e) => {
+                            setEndDate(e.target.value);
+                          }}
+                        />
+                      </div>
                     </div>
                   </div>
                 )}
@@ -646,17 +747,23 @@ export function PlansPage({ onGoToAuth, onGoToGroups }: PlansPageProps) {
 
                 <div className="form-actions">
                   <button type="submit" className="btn-primary" disabled={loadingPlans}>
-                    {planMode === 'manual'
-                      ? submittingRequest
-                        ? 'Đang tạo bản nháp...'
-                        : 'Tạo bản nháp tự lập'
-                      : submittingRequest
-                        ? 'Đang tìm đề xuất...'
-                        : 'Gợi ý 8–12 địa điểm'}
+                    {planMode === 'agent' && (
+                      <SparkleIcon size={16} weight="fill" aria-hidden="true" />
+                    )}
+                    <span>
+                      {planMode === 'manual'
+                        ? submittingRequest
+                          ? 'Đang tạo bản nháp...'
+                          : 'Tạo bản nháp tự lập'
+                        : submittingRequest
+                          ? 'Đang tìm đề xuất...'
+                          : 'Gợi ý 8–12 địa điểm'}
+                    </span>
                   </button>
                   {submittingRequest && planMode === 'agent' && (
-                    <span className="muted-note" role="status">
-                      Đang tìm địa điểm phù hợp. Vui lòng đợi.
+                    <span className="ai-thinking-pill" role="status">
+                      <span className="ai-pulse-dot" aria-hidden="true" />
+                      <span>Đang tìm địa điểm phù hợp. Vui lòng đợi.</span>
                     </span>
                   )}
                 </div>

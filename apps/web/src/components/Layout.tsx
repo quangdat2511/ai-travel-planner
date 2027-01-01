@@ -1,3 +1,15 @@
+import {
+  CompassIcon,
+  HandshakeIcon,
+  MagnifyingGlassIcon,
+  MapPinIcon,
+  NewspaperIcon,
+  PulseIcon,
+  SignOutIcon,
+  SparkleIcon,
+  UserCircleIcon,
+  UsersThreeIcon,
+} from '@phosphor-icons/react';
 import type { MouseEvent, ReactNode } from 'react';
 import { useAuth } from '../auth/useAuth.js';
 import { Footer } from './Footer.js';
@@ -32,8 +44,10 @@ export function Layout({ children, currentPath = '/', onNavigate }: LayoutProps)
               handleNavClick(event, '/');
             }}
           >
-            <span className="brand-mark" aria-hidden="true" />
-            AI Travel Planner
+            <span className="brand-mark" aria-hidden="true">
+              <CompassIcon size={20} weight="duotone" aria-hidden="true" />
+            </span>
+            <span className="brand-name">AI Travel Planner</span>
           </a>
           <nav className="nav-links" aria-label="Điều hướng chính">
             <a
@@ -47,7 +61,8 @@ export function Layout({ children, currentPath = '/', onNavigate }: LayoutProps)
                 handleNavClick(event, '/search');
               }}
             >
-              Tìm địa điểm
+              <MagnifyingGlassIcon size={16} weight="regular" aria-hidden="true" />
+              <span>Tìm địa điểm</span>
             </a>
             <a
               href="/my-places"
@@ -56,7 +71,8 @@ export function Layout({ children, currentPath = '/', onNavigate }: LayoutProps)
                 handleNavClick(event, '/my-places');
               }}
             >
-              Địa điểm của bạn
+              <MapPinIcon size={16} weight="regular" aria-hidden="true" />
+              <span>Địa điểm của bạn</span>
             </a>
             <a
               href="/groups"
@@ -65,7 +81,8 @@ export function Layout({ children, currentPath = '/', onNavigate }: LayoutProps)
                 handleNavClick(event, '/groups');
               }}
             >
-              Nhóm
+              <UsersThreeIcon size={16} weight="regular" aria-hidden="true" />
+              <span>Nhóm</span>
             </a>
             <a
               href="/plans"
@@ -74,7 +91,8 @@ export function Layout({ children, currentPath = '/', onNavigate }: LayoutProps)
                 handleNavClick(event, '/plans');
               }}
             >
-              Lập kế hoạch
+              <SparkleIcon size={16} weight="regular" aria-hidden="true" />
+              <span>Lập kế hoạch</span>
             </a>
             <a
               href="/companions"
@@ -83,7 +101,8 @@ export function Layout({ children, currentPath = '/', onNavigate }: LayoutProps)
                 handleNavClick(event, '/companions');
               }}
             >
-              Bạn đồng hành
+              <HandshakeIcon size={16} weight="regular" aria-hidden="true" />
+              <span>Bạn đồng hành</span>
             </a>
             <a
               href="/posts"
@@ -92,7 +111,8 @@ export function Layout({ children, currentPath = '/', onNavigate }: LayoutProps)
                 handleNavClick(event, '/posts');
               }}
             >
-              Bài đăng
+              <NewspaperIcon size={16} weight="regular" aria-hidden="true" />
+              <span>Bài đăng</span>
             </a>
             {session?.role === 'admin' && (
               <a
@@ -102,7 +122,8 @@ export function Layout({ children, currentPath = '/', onNavigate }: LayoutProps)
                   handleNavClick(event, '/ops');
                 }}
               >
-                Vận hành
+                <PulseIcon size={16} weight="regular" aria-hidden="true" />
+                <span>Vận hành</span>
               </a>
             )}
           </nav>
@@ -115,9 +136,12 @@ export function Layout({ children, currentPath = '/', onNavigate }: LayoutProps)
                 handleNavClick(event, '/account');
               }}
             >
-              {status === 'authenticated' && session !== null
-                ? `Hồ sơ (${session.displayName})`
-                : 'Đăng nhập'}
+              <UserCircleIcon size={17} weight="regular" aria-hidden="true" />
+              <span>
+                {status === 'authenticated' && session !== null
+                  ? `Hồ sơ (${session.displayName})`
+                  : 'Đăng nhập'}
+              </span>
             </a>
             {status === 'loading' && <span className="sr-only">Đang kiểm tra phiên...</span>}
             {status === 'anonymous' && <span className="sr-only">Chưa đăng nhập</span>}
@@ -131,7 +155,8 @@ export function Layout({ children, currentPath = '/', onNavigate }: LayoutProps)
                     void signOut();
                   }}
                 >
-                  Đăng xuất
+                  <SignOutIcon size={16} weight="regular" aria-hidden="true" />
+                  <span>Đăng xuất</span>
                 </button>
               </>
             )}

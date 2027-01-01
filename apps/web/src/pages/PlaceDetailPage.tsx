@@ -1,3 +1,4 @@
+import { StarIcon } from '@phosphor-icons/react';
 import { type SubmitEvent, useContext, useEffect, useState } from 'react';
 import {
   formatVnd,
@@ -68,8 +69,19 @@ function formatReviewDate(iso: string): string {
   });
 }
 
-function renderStars(rating: number): string {
-  return '★'.repeat(rating) + '☆'.repeat(5 - rating);
+function RatingStars({ rating }: { rating: number }) {
+  return (
+    <>
+      {[1, 2, 3, 4, 5].map((value) => (
+        <StarIcon
+          key={value}
+          size={15}
+          weight={value <= rating ? 'fill' : 'regular'}
+          aria-hidden="true"
+        />
+      ))}
+    </>
+  );
 }
 
 export function PlaceDetailPage({ placeId, onBack, onGoToAuth }: PlaceDetailPageProps) {
@@ -426,7 +438,11 @@ export function PlaceDetailPage({ placeId, onBack, onGoToAuth }: PlaceDetailPage
                           setRating(star);
                         }}
                       >
-                        ★
+                        <StarIcon
+                          size={18}
+                          weight={rating >= star ? 'fill' : 'regular'}
+                          aria-hidden="true"
+                        />
                       </button>
                     ))}
                   </div>
@@ -468,7 +484,7 @@ export function PlaceDetailPage({ placeId, onBack, onGoToAuth }: PlaceDetailPage
                         className="review-stars"
                         aria-label={`${String(rev.rating)} trên 5 sao`}
                       >
-                        {renderStars(rev.rating)}
+                        <RatingStars rating={rev.rating} />
                       </span>
                       <span className="muted-text">{formatReviewDate(rev.updatedAt)}</span>
                     </div>
