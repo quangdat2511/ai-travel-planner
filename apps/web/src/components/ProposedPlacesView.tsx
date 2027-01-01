@@ -18,6 +18,47 @@ export interface ProposedPlacesViewProps {
   onConfirm: (pinnedPlaceIds: string[], removedPlaceIds: string[]) => void;
 }
 
+function parseDayFrame(raw: string): {
+  intro: string | null;
+  steps: { time: string | null; text: string }[];
+  note: string | null;
+} {
+  const trimmed = raw.trim();
+  if (!trimmed.includes('→')) {
+    return { intro: null, steps: [], note: trimmed };
+  }
+
+  let note: string | null = null;
+  const partsRaw = trimmed.split(/\s*→\s*/);
+  const lastPart = partsRaw[partsRaw.length - 1] ?? '';
+  const trailingNoteMatch = /^(.+?\.)\s+(.+)$/.exec(lastPart);
+  if (trailingNoteMatch?.[1] !== undefined && trailingNoteMatch[2] !== undefined) {
+    partsRaw[partsRaw.length - 1] = trailingNoteMatch[1].replace(/\.$/, '').trim();
+    note = trailingNoteMatch[2].trim();
+  }
+
+  let intro: string | null = null;
+  const firstPart = partsRaw[0] ?? '';
+  const introSplit = /^([^:]{6,}):\s*(.+)$/.exec(firstPart);
+  if (introSplit?.[1] !== undefined && introSplit[2] !== undefined) {
+    intro = introSplit[1].trim();
+    partsRaw[0] = introSplit[2].trim();
+  }
+
+  const steps = partsRaw
+    .map((segment) => segment.trim())
+    .filter((segment) => segment !== '')
+    .map((segment) => {
+      const timeMatch = /^(\d{1,2}:\d{2}(?:\s*[–-]\s*\d{1,2}:\d{2})?)\s+(.+)$/.exec(segment);
+      if (timeMatch?.[1] !== undefined && timeMatch[2] !== undefined) {
+        return { time: timeMatch[1].replace(/\s*-\s*/g, '–'), text: timeMatch[2].trim() };
+      }
+      return { time: null, text: segment };
+    });
+
+  return { intro, steps, note };
+}
+
 export function ProposedPlacesView({
   plan,
   placeMap,
@@ -76,14 +117,35 @@ export function ProposedPlacesView({
         </div>
       )}
 
-      {plan.dayFrame !== null && plan.dayFrame !== '' && (
-        <p className="day-frame-box">
-          <SparkleIcon size={16} weight="duotone" aria-hidden="true" />
-          <span>
-            <strong>Khung ngày gợi ý:</strong> {plan.dayFrame}
-          </span>
-        </p>
-      )}
+      {plan.dayFrame !== null &&
+        plan.dayFrame !== '' &&
+        (() => {
+          const parsed = parseDayFrame(plan.dayFrame);
+          return (
+            <div className="day-frame-box" aria-label="Khung ngày gợi ý">
+              <div className="day-frame-header">
+                <span className="day-frame-icon" aria-hidden="true">
+                  <SparkleIcon size={16} weight="duotone" aria-hidden="true" />
+                </span>
+                <div>
+                  <strong className="day-frame-title">Khung ngày gợi ý</strong>
+                  {parsed.intro !== null && <p className="day-frame-intro">{parsed.intro}</p>}
+                </div>
+              </div>
+              {parsed.steps.length > 0 && (
+                <ol className="day-frame-timeline">
+                  {parsed.steps.map((step, index) => (
+                    <li key={index} className="day-frame-step">
+                      {step.time !== null && <span className="day-frame-time">{step.time}</span>}
+                      <span className="day-frame-text">{step.text}</span>
+                    </li>
+                  ))}
+                </ol>
+              )}
+              {parsed.note !== null && <p className="day-frame-note">{parsed.note}</p>}
+            </div>
+          );
+        })()}
 
       <div className="proposed-grid">
         {plan.proposedPlaces.map((item) => {

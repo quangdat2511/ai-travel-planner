@@ -673,15 +673,24 @@ h3 {
 .cap-input-row input,
 .invite-row input,
 .field-inline input,
-.add-item-row select {
+.add-item-row select,
+.ops-page :is(input, select, textarea) {
   min-width: 0;
   min-height: 2.7rem;
-  padding: 0.48rem 0.66rem;
+  padding: 0.48rem 0.72rem;
   border: 1px solid var(--control);
-  border-radius: 0.65rem;
-  background: #fff;
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
   color: var(--ink);
-  font-size: 0.95rem;
+  font-size: 0.94rem;
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+.field :is(input, select, textarea):focus,
+.ops-page :is(input, select, textarea):focus {
+  border-color: var(--green);
+  box-shadow: var(--shadow-focus);
 }
 .field :is(input, select, textarea) {
   width: 100%;
@@ -1061,8 +1070,20 @@ textarea::placeholder {
 }
 .detail-intro,
 .detail-map,
+.detail-reviews,
 .detail-sources {
   grid-column: 1 / -1;
+}
+.reviews-layout {
+  display: grid;
+  gap: 1.15rem;
+  align-items: start;
+}
+.reviews-layout.has-two-cols {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+}
+.reviews-layout .review-form {
+  margin-bottom: 0;
 }
 .detail-intro {
   display: grid;
@@ -1583,6 +1604,36 @@ textarea::placeholder {
 }
 
 /* The ops pages (/ops): dashboard tiles, tables and the trace timeline. */
+.ops-page {
+  display: grid;
+  gap: 1rem;
+}
+.ops-id-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+}
+.ops-id-form label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+.ops-id-form input {
+  width: min(100%, 24rem);
+}
+.ops-hours {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--ink);
+}
 .ops-tab {
   display: grid;
   gap: 1rem;
@@ -2215,11 +2266,122 @@ textarea::placeholder {
   font-size: 1rem;
 }
 .day-frame-box {
+  display: grid;
+  gap: 0.85rem;
+  padding: 1rem 1.15rem;
+  border: 1px solid var(--ai-border);
+  border-radius: var(--radius-md);
+  background: var(--ai-surface);
+}
+.day-frame-header {
   display: flex;
   align-items: flex-start;
-  gap: 0.5rem;
-  border: 1px solid var(--ai-border);
-  background: var(--ai-surface);
+  gap: 0.65rem;
+}
+.day-frame-icon {
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  background: var(--mint-strong);
+  color: var(--green-hover);
+}
+.day-frame-title {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 0.95rem;
+  color: var(--green-hover);
+}
+.day-frame-intro {
+  margin-top: 0.15rem;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+.day-frame-timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.45rem;
+}
+.day-frame-step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.6rem;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+.day-frame-time {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 0.14rem 0.45rem;
+  border-radius: var(--radius-sm);
+  background: var(--mint);
+  color: var(--green-hover);
+}
+.day-frame-text {
+  flex: 1 1 14rem;
+  color: var(--ink);
+}
+.day-frame-note {
+  margin: 0;
+  padding-top: 0.6rem;
+  border-top: 1px dashed var(--ai-border);
+  font-size: 0.86rem;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.validator-error-subtitle {
+  margin: 0.15rem 0 0.6rem;
+  font-size: 0.88rem;
+  color: var(--ink);
+}
+.validator-error-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.55rem;
+}
+.validator-error-item {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--ink);
+}
+.validator-error-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.9rem;
+}
+.validator-rule-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0.12rem 0.48rem;
+  border-radius: var(--radius-pill);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.validator-error-message {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--danger);
+  line-height: 1.48;
 }
 .ai-thinking-pill {
   display: inline-flex;
@@ -2270,6 +2432,9 @@ textarea::placeholder {
     grid-template-columns: 1fr;
   }
   .planner-progress {
+    grid-template-columns: 1fr;
+  }
+  .reviews-layout.has-two-cols {
     grid-template-columns: 1fr;
   }
 }

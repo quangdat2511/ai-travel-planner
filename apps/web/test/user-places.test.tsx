@@ -251,16 +251,14 @@ describe('Issue #85 web user places and reviews', () => {
   });
 
   it('says that it loads the places before the first answer, not that the list is empty', async () => {
-    let answerPlaces: (response: Response) => void = () => undefined;
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        () =>
-          new Promise<Response>((resolve) => {
-            answerPlaces = resolve;
-          }),
-      ),
+    const resolvers: ((response: Response) => void)[] = [];
+    const fetchMock = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolvers.push(resolve);
+        }),
     );
+    vi.stubGlobal('fetch', fetchMock);
 
     render(
       <AuthProvider loadSession={() => Promise.resolve(ACCOUNT)}>
@@ -270,8 +268,11 @@ describe('Issue #85 web user places and reviews', () => {
 
     expect(await screen.findByText('Đang tải danh sách địa điểm...')).toBeInTheDocument();
     expect(screen.queryByText('Bạn chưa check-in địa điểm nào.')).toBeNull();
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
 
-    answerPlaces(jsonResponse({ wantToGo: [], visited: [] }, 200));
+    resolvers[0]?.(jsonResponse({ wantToGo: [], visited: [] }, 200));
 
     expect(await screen.findByText('Bạn chưa check-in địa điểm nào.')).toBeInTheDocument();
     expect(screen.queryByText('Đang tải danh sách địa điểm...')).toBeNull();
