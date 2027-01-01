@@ -22,48 +22,23 @@ import {
 import { formatVnd } from '../api/places.js';
 import { useAuth } from '../auth/useAuth.js';
 import { ProblemBanner } from '../components/ProblemBanner.js';
+import { pickSelected, rememberSelected } from '../selection.js';
 
-const SELECTED_GROUP_STORAGE_KEY = 'atp:selected-group-id';
-
-function readPersistedGroupId(): string | null {
-  if (typeof window === 'undefined') return null;
-  const fromQuery = new URLSearchParams(window.location.search).get('group');
-  if (fromQuery !== null && fromQuery.trim() !== '') return fromQuery;
-  try {
-    const fromStorage = window.sessionStorage.getItem(SELECTED_GROUP_STORAGE_KEY);
-    return fromStorage !== null && fromStorage.trim() !== '' ? fromStorage : null;
-  } catch {
-    return null;
-  }
+/** The group that the address names, for example `/groups?group=<id>`. */
+function groupIdInUrl(): string | null {
+  return new URLSearchParams(window.location.search).get('group');
 }
 
-function persistGroupId(groupId: string | null): void {
-  if (typeof window === 'undefined') return;
-  try {
-    if (groupId === null) {
-      window.sessionStorage.removeItem(SELECTED_GROUP_STORAGE_KEY);
-    } else {
-      window.sessionStorage.setItem(SELECTED_GROUP_STORAGE_KEY, groupId);
-    }
-  } catch {
-    // Ignore storage errors in restricted environments.
-  }
-  if (window.location.pathname === '/groups') {
-    const params = new URLSearchParams(window.location.search);
-    if (groupId === null) {
-      params.delete('group');
-    } else {
-      params.set('group', groupId);
-    }
-    const query = params.toString();
-    const nextUrl =
-      query === '' ? window.location.pathname : `${window.location.pathname}?${query}`;
-    window.history.replaceState(null, '', nextUrl);
-  }
+function showGroupInUrl(groupId: string | null): void {
+  if (window.location.pathname !== '/groups') return;
+  const params = new URLSearchParams(window.location.search);
+  if (groupId === null) params.delete('group');
+  else params.set('group', groupId);
+  const query = params.toString();
+  window.history.replaceState(null, '', query === '' ? '/groups' : `/groups?${query}`);
 }
 
 export interface GroupsPageProps {
-  initialGroupId?: string | null;
   onGoToAuth: () => void;
   onPlanGroup?: (groupId: string) => void;
 }
@@ -76,7 +51,7 @@ function parseOptionalVnd(raw: string): number | null {
   return Math.trunc(parsed);
 }
 
-export function GroupsPage({ initialGroupId = null, onGoToAuth, onPlanGroup }: GroupsPageProps) {
+export function GroupsPage({ onGoToAuth, onPlanGroup }: GroupsPageProps) {
   const { status, session } = useAuth();
   const [groups, setGroups] = useState<Group[]>([]);
   const [selectedGroup, setSelectedGroup] = useState<Group | null>(null);
@@ -103,11 +78,12 @@ export function GroupsPage({ initialGroupId = null, onGoToAuth, onPlanGroup }: G
   const syncSelectedGroup = useCallback(
     (group: Group | null) => {
       setSelectedGroup(group);
-      persistGroupId(group?.id ?? null);
+      showGroupInUrl(group?.id ?? null);
       setInvite(null);
       setCopiedInvite(false);
       setCapSaved(false);
       if (group !== null) {
+        rememberSelected('group', group.id);
         setEditName(group.name);
         setEditBudget(group.budgetVnd === null ? '' : String(group.budgetVnd));
         const mine = group.members.find((member) => member.userId === session?.id);
@@ -128,12 +104,10 @@ export function GroupsPage({ initialGroupId = null, onGoToAuth, onPlanGroup }: G
       .then((items) => {
         if (controller.signal.aborted) return;
         setGroups(items);
-        const preferredId = initialGroupId ?? readPersistedGroupId();
-        const found =
-          preferredId === null
-            ? (items[0] ?? null)
-            : (items.find((g) => g.id === preferredId) ?? items[0] ?? null);
-        syncSelectedGroup(found);
+        const linkedId = groupIdInUrl();
+        syncSelectedGroup(
+          items.find((group) => group.id === linkedId) ?? pickSelected('group', items),
+        );
         setLoading(false);
       })
       .catch((err: unknown) => {
@@ -144,7 +118,7 @@ export function GroupsPage({ initialGroupId = null, onGoToAuth, onPlanGroup }: G
     return () => {
       controller.abort();
     };
-  }, [status, initialGroupId, syncSelectedGroup]);
+  }, [status, syncSelectedGroup]);
 
   async function handleCreateGroup(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
