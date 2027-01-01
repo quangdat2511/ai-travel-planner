@@ -395,7 +395,7 @@ export function PlaceDetailPage({ placeId, onBack, onGoToAuth }: PlaceDetailPage
             </p>
           </section>
 
-          <section className="card" aria-labelledby="reviews-heading">
+          <section className="card detail-reviews" aria-labelledby="reviews-heading">
             <div className="section-heading-row">
               <div>
                 <h2 id="reviews-heading">Đánh giá từ người đã check-in</h2>
@@ -407,92 +407,100 @@ export function PlaceDetailPage({ placeId, onBack, onGoToAuth }: PlaceDetailPage
               </div>
             </div>
 
-            {authStatus === 'authenticated' && (
-              <form
-                className="review-form"
-                onSubmit={(event) => {
-                  void handleSubmitReview(event);
-                }}
-              >
-                {!place.me?.visited && (
-                  <p className="muted-text">
-                    Lưu ý: Bạn cần check-in tại địa điểm này trước khi gửi đánh giá.
-                  </p>
-                )}
-                <div className="field">
-                  <span id="review-rating-label">Số sao (1–5)</span>
-                  <div
-                    className="star-selector"
-                    role="radiogroup"
-                    aria-labelledby="review-rating-label"
-                  >
-                    {[1, 2, 3, 4, 5].map((star) => (
-                      <button
-                        key={star}
-                        type="button"
-                        role="radio"
-                        aria-checked={rating === star}
-                        className={rating >= star ? 'star-btn is-active' : 'star-btn'}
-                        aria-label={`${String(star)} sao`}
-                        onClick={() => {
-                          setRating(star);
-                        }}
-                      >
-                        <StarIcon
-                          size={18}
-                          weight={rating >= star ? 'fill' : 'regular'}
-                          aria-hidden="true"
-                        />
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="field">
-                  <label htmlFor="review-comment">Nhận xét (không bắt buộc)</label>
-                  <textarea
-                    id="review-comment"
-                    rows={3}
-                    maxLength={1000}
-                    placeholder="Chia sẻ trải nghiệm của bạn sau khi ghé thăm..."
-                    value={comment}
-                    onChange={(event) => {
-                      setComment(event.target.value);
-                    }}
-                  />
-                </div>
-                <ProblemBanner error={reviewError} />
-                {reviewNotice !== null && (
-                  <p className="muted-text" role="status">
-                    {reviewNotice}
-                  </p>
-                )}
-                <div className="form-actions">
-                  <button type="submit" className="btn-primary" disabled={reviewBusy}>
-                    {reviewBusy ? 'Đang gửi...' : 'Gửi đánh giá'}
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {reviewsState.items.length > 0 && (
-              <ul className="review-list">
-                {reviewsState.items.map((rev) => (
-                  <li key={rev.id} className="review-item">
-                    <div className="review-item-header">
-                      <strong>{rev.authorDisplayName}</strong>
-                      <span
-                        className="review-stars"
-                        aria-label={`${String(rev.rating)} trên 5 sao`}
-                      >
-                        <RatingStars rating={rev.rating} />
-                      </span>
-                      <span className="muted-text">{formatReviewDate(rev.updatedAt)}</span>
+            <div
+              className={
+                authStatus === 'authenticated' && reviewsState.items.length > 0
+                  ? 'reviews-layout has-two-cols'
+                  : 'reviews-layout'
+              }
+            >
+              {authStatus === 'authenticated' && (
+                <form
+                  className="review-form"
+                  onSubmit={(event) => {
+                    void handleSubmitReview(event);
+                  }}
+                >
+                  {!place.me?.visited && (
+                    <p className="muted-text">
+                      Lưu ý: Bạn cần check-in tại địa điểm này trước khi gửi đánh giá.
+                    </p>
+                  )}
+                  <div className="field">
+                    <span id="review-rating-label">Số sao (1–5)</span>
+                    <div
+                      className="star-selector"
+                      role="radiogroup"
+                      aria-labelledby="review-rating-label"
+                    >
+                      {[1, 2, 3, 4, 5].map((star) => (
+                        <button
+                          key={star}
+                          type="button"
+                          role="radio"
+                          aria-checked={rating === star}
+                          className={rating >= star ? 'star-btn is-active' : 'star-btn'}
+                          aria-label={`${String(star)} sao`}
+                          onClick={() => {
+                            setRating(star);
+                          }}
+                        >
+                          <StarIcon
+                            size={18}
+                            weight={rating >= star ? 'fill' : 'regular'}
+                            aria-hidden="true"
+                          />
+                        </button>
+                      ))}
                     </div>
-                    {rev.comment !== null && <p>{rev.comment}</p>}
-                  </li>
-                ))}
-              </ul>
-            )}
+                  </div>
+                  <div className="field">
+                    <label htmlFor="review-comment">Nhận xét (không bắt buộc)</label>
+                    <textarea
+                      id="review-comment"
+                      rows={3}
+                      maxLength={1000}
+                      placeholder="Chia sẻ trải nghiệm của bạn sau khi ghé thăm..."
+                      value={comment}
+                      onChange={(event) => {
+                        setComment(event.target.value);
+                      }}
+                    />
+                  </div>
+                  <ProblemBanner error={reviewError} />
+                  {reviewNotice !== null && (
+                    <p className="muted-text" role="status">
+                      {reviewNotice}
+                    </p>
+                  )}
+                  <div className="form-actions">
+                    <button type="submit" className="btn-primary" disabled={reviewBusy}>
+                      {reviewBusy ? 'Đang gửi...' : 'Gửi đánh giá'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {reviewsState.items.length > 0 && (
+                <ul className="review-list">
+                  {reviewsState.items.map((rev) => (
+                    <li key={rev.id} className="review-item">
+                      <div className="review-item-header">
+                        <strong>{rev.authorDisplayName}</strong>
+                        <span
+                          className="review-stars"
+                          aria-label={`${String(rev.rating)} trên 5 sao`}
+                        >
+                          <RatingStars rating={rev.rating} />
+                        </span>
+                        <span className="muted-text">{formatReviewDate(rev.updatedAt)}</span>
+                      </div>
+                      {rev.comment !== null && <p>{rev.comment}</p>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           </section>
 
           <section className="card detail-sources" aria-labelledby="sources-heading">
