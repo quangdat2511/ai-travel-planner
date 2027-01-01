@@ -1,3 +1,4 @@
+import { WarningCircleIcon } from '@phosphor-icons/react';
 import { useEffect, useRef, useState } from 'react';
 import type { Group } from '../api/groups.js';
 import {
@@ -238,15 +239,82 @@ function readDragSource(
   return fallback;
 }
 
+const VALIDATOR_RULE_LABELS: Readonly<Record<string, string>> = {
+  V1: 'Địa điểm & thực đơn',
+  V2: 'Giờ mở cửa',
+  V3: 'Thời gian di chuyển',
+  V4: 'Ngân sách & mức trần',
+  V5: 'Thời tiết',
+};
+
+function formatIsoDateVi(isoDate: string): string {
+  const parts = isoDate.split('-');
+  if (parts.length !== 3) return isoDate;
+  return `${parts[2] ?? ''}/${parts[1] ?? ''}/${parts[0] ?? ''}`;
+}
+
+function humanizeValidatorMessage(raw: string): string {
+  const cleaned = raw
+    .replace(/\s+at\s+days\[\d+\]\.stops\[\d+\](?:\.[a-zA-Z0-9_]+)?\.?$/, '')
+    .replace(/\s*\(days\[\d+\]\.stops\[\d+\](?:\.[a-zA-Z0-9_]+)?\)\.?$/, '')
+    .trim();
+
+  const closedMatch =
+    /^(.+?)\s+is not open from\s+(\d{2}:\d{2})\s+to\s+(\d{2}:\d{2})\s+on\s+(\d{4}-\d{2}-\d{2})$/i.exec(
+      cleaned,
+    );
+  if (
+    closedMatch?.[2] !== undefined &&
+    closedMatch[3] !== undefined &&
+    closedMatch[4] !== undefined
+  ) {
+    return `Địa điểm không mở cửa trong khung giờ ${closedMatch[2]}–${closedMatch[3]} ngày ${formatIsoDateVi(closedMatch[4])}. Hãy điều chỉnh lại giờ ghé.`;
+  }
+
+  const travelMatch =
+    /^The trip from\s+(.+?)\s+to\s+(.+?)\s+needs\s+(\d+)\s+minutes?\s+by\s+(\w+),\s+but the gap is\s+(-?\d+)\s+minutes?$/i.exec(
+      cleaned,
+    );
+  if (
+    travelMatch?.[1] !== undefined &&
+    travelMatch[2] !== undefined &&
+    travelMatch[3] !== undefined &&
+    travelMatch[5] !== undefined
+  ) {
+    const needed = Number(travelMatch[3]);
+    const gap = Number(travelMatch[5]);
+    if (gap < 0) {
+      return `Giờ đến đang bị chồng lấn ${String(Math.abs(gap))} phút so với điểm dừng trước (${travelMatch[1]}). Cần ít nhất ${String(needed)} phút để di chuyển.`;
+    }
+    return `Khoảng trống giữa ${travelMatch[1]} và ${travelMatch[2]} chỉ có ${String(gap)} phút, chưa đủ ${String(needed)} phút di chuyển.`;
+  }
+
+  const capMatch =
+    /^(.+?)\s+spends\s+(\d+)\s+VND,\s+above\s+(?:the\s+)?(?:spending\s+)?cap\s+(\d+)\s+VND$/i.exec(
+      cleaned,
+    );
+  if (capMatch?.[1] !== undefined && capMatch[2] !== undefined && capMatch[3] !== undefined) {
+    return `Chi phí dự kiến (${formatVnd(Number(capMatch[2]))}) vượt mức trần ${formatVnd(Number(capMatch[3]))}.`;
+  }
+
+  const rainMatch = /^(.+?)\s+is outdoor during rain\s*\((\d+)%\s*chance\)/i.exec(cleaned);
+  if (rainMatch?.[2] !== undefined) {
+    return `Điểm dừng ngoài trời rơi vào khung giờ dự báo mưa (${rainMatch[2]}%). Hãy đổi sang địa điểm trong nhà hoặc khung giờ khác.`;
+  }
+
+  return cleaned;
+}
+
 function parseRuleAndStopLabel(
   parameter: string,
   detail: string,
   schedule: PlanSchedule,
   placeMap: ReadonlyMap<string, PlaceDetail>,
-): { rule: string | null; stopLabel: string; message: string } {
+): { rule: string | null; ruleLabel: string | null; stopLabel: string; message: string } {
   const ruleMatch = /^(V[1-5]):\s*(.*)$/.exec(detail);
   const rule = ruleMatch?.[1] ?? null;
-  const message = ruleMatch?.[2] ?? detail;
+  const ruleLabel = rule !== null ? (VALIDATOR_RULE_LABELS[rule] ?? null) : null;
+  const message = humanizeValidatorMessage(ruleMatch?.[2] ?? detail);
 
   const pathMatch = /^days\[(\d+)\]\.stops\[(\d+)\]/.exec(parameter);
   if (pathMatch !== null) {
@@ -257,10 +325,16 @@ function parseRuleAndStopLabel(
     const stopLabel = placeName
       ? `Ngày ${dayIndex + 1}, Điểm dừng #${stopIndex + 1} (${placeName})`
       : `Ngày ${dayIndex + 1}, Điểm dừng #${stopIndex + 1}`;
-    return { rule, stopLabel, message };
+    return { rule, ruleLabel, stopLabel, message };
   }
 
-  return { rule, stopLabel: parameter, message };
+  const friendlyParam =
+    parameter === 'budget' || parameter === 'cost'
+      ? 'Chi tiêu toàn lịch trình'
+      : parameter === 'schedule'
+        ? 'Toàn bộ lịch trình'
+        : parameter;
+  return { rule, ruleLabel, stopLabel: friendlyParam, message };
 }
 
 export function PlanScheduleView({
@@ -564,7 +638,11 @@ export function PlanScheduleView({
       {isPlanInvalid && (
         <div ref={errorRef} tabIndex={-1} role="alert" className="validator-error-box">
           <p className="validator-error-title">
-            Lịch trình chưa hợp lệ theo bộ kiểm tra (Validator V1–V5)
+            <WarningCircleIcon size={18} weight="fill" aria-hidden="true" />
+            <span>Lịch trình chưa hợp lệ theo bộ kiểm tra (Validator V1–V5)</span>
+          </p>
+          <p className="validator-error-subtitle">
+            Cần chỉnh lại các điểm dưới đây trước khi lưu lịch trình cho nhóm:
           </p>
           <ul className="validator-error-list">
             {(validationError.problem.errors ?? []).map((entry, idx) => {
@@ -575,9 +653,17 @@ export function PlanScheduleView({
                 placeMap,
               );
               return (
-                <li key={`${entry.parameter}-${String(idx)}`}>
-                  {parsed.rule !== null && <span className="badge badge-rule">{parsed.rule}</span>}{' '}
-                  <strong>{parsed.stopLabel}</strong>: {parsed.message}
+                <li key={`${entry.parameter}-${String(idx)}`} className="validator-error-item">
+                  <div className="validator-error-item-head">
+                    {parsed.rule !== null && (
+                      <span className="badge badge-rule">{parsed.rule}</span>
+                    )}
+                    {parsed.ruleLabel !== null && (
+                      <span className="validator-rule-label">{parsed.ruleLabel}</span>
+                    )}
+                    <strong>{parsed.stopLabel}</strong>
+                  </div>
+                  <p className="validator-error-message">{parsed.message}</p>
                 </li>
               );
             })}
