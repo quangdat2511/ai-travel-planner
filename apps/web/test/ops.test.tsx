@@ -132,6 +132,23 @@ describe('OpsPage', () => {
     window.history.replaceState(null, '', '/');
   });
 
+  it('draws one bar for each day when the window is longer than two days', async () => {
+    // 720 bars do not fit in the card: each one gets a width of 0, and the chart looks empty.
+    const plansPerHour = Array.from({ length: 72 }, (_, index) => ({
+      hour: `2026-12-${String(20 + Math.floor(index / 24))}T${String(index % 24).padStart(2, '0')}:00+07:00`,
+      plans: index === 1 || index === 23 || index === 24 ? 1 : 0,
+    }));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ ...DASHBOARD, plansPerHour })));
+    renderAs('admin');
+
+    const chart = await screen.findByRole('list', { name: 'Số plan mỗi ngày' });
+    expect([...chart.children].map((bar) => bar.getAttribute('title'))).toEqual([
+      '2026-12-20: 2 plan',
+      '2026-12-21: 1 plan',
+      '2026-12-22: 0 plan',
+    ]);
+  });
+
   it('tells a traveler that only an admin reads it, and calls no ops endpoint', async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);

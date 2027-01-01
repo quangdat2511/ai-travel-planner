@@ -211,8 +211,24 @@ function DashboardTab() {
   );
 }
 
+/** The bars of the chart: one for each hour, or one for each day when the hours do not fit. */
+function planBars(hours: OpsDashboard['plansPerHour']) {
+  if (hours.length <= 49) {
+    const bars = hours.map(({ hour, plans }) => ({ key: hour, label: hour.slice(11, 13), plans }));
+    return { title: 'Số plan mỗi giờ', bars };
+  }
+  const days = new Map<string, number>();
+  for (const { hour, plans } of hours) {
+    const day = hour.slice(0, 10);
+    days.set(day, (days.get(day) ?? 0) + plans);
+  }
+  const bars = [...days].map(([day, plans]) => ({ key: day, label: day.slice(8), plans }));
+  return { title: 'Số plan mỗi ngày', bars };
+}
+
 function DashboardView({ board }: { board: OpsDashboard }) {
-  const maxPlans = Math.max(1, ...board.plansPerHour.map((hour) => hour.plans));
+  const chart = planBars(board.plansPerHour);
+  const maxPlans = Math.max(1, ...chart.bars.map((bar) => bar.plans));
   const errorCodes = Object.entries(board.modelErrors.byCode)
     .map(([code, count]) => `${code}: ${String(count)}`)
     .join(', ');
@@ -276,17 +292,17 @@ function DashboardView({ board }: { board: OpsDashboard }) {
         />
       </div>
       <div className="card">
-        <h2 className="ops-subheading">Số plan mỗi giờ</h2>
-        <ol className="ops-bars" aria-label="Số plan mỗi giờ">
-          {board.plansPerHour.map((hour) => (
-            <li key={hour.hour} title={`${hour.hour}: ${String(hour.plans)} plan`}>
+        <h2 className="ops-subheading">{chart.title}</h2>
+        <ol className="ops-bars" aria-label={chart.title}>
+          {chart.bars.map((bar) => (
+            <li key={bar.key} title={`${bar.key}: ${String(bar.plans)} plan`}>
               <span
                 className="ops-bar"
-                style={{ height: `${String(Math.round((hour.plans / maxPlans) * 100))}%` }}
+                style={{ height: `${String(Math.round((bar.plans / maxPlans) * 100))}%` }}
               />
-              <span className="ops-bar-label">{hour.hour.slice(11, 13)}</span>
+              <span className="ops-bar-label">{bar.label}</span>
               <span className="sr-only">
-                {hour.hour}: {hour.plans} plan
+                {bar.key}: {bar.plans} plan
               </span>
             </li>
           ))}
