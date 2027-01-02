@@ -1121,6 +1121,26 @@ describe('5.8 Editing a saved schedule together', () => {
     expect(expectPlan(await getPlan(app, an.token, saved.id))).toEqual(winner.body);
   });
 
+  it('answers a stale revision with the conflict, also when the schedule breaks a rule', async () => {
+    // The repository refuses an old revision too, but only after the validator. Without the check in
+    // the route, this member reads about a rule and not about the change of the other member.
+    const { app, an, binh, saved } = await savedPlan();
+    const first = expectPlan(
+      await editPlan(app, an.token, saved.id, {
+        schedule: scheduleWith(an.account.id, 'banh-mi-anh', 'banh-mi-anh-item'),
+        revision: saved.revision,
+      }),
+    );
+    const broken = scheduleWith(binh.account.id, 'no-such-place', 'no-such-item');
+    const edit = (revision: number) =>
+      editPlan(app, binh.token, saved.id, { schedule: broken, revision });
+
+    const conflict = await edit(saved.revision);
+    expectProblem(conflict, 'edit-conflict');
+    expect((conflict.body as { currentPlan: unknown }).currentPlan).toEqual(first);
+    expectProblem(await edit(first.revision), 'plan-invalid');
+  });
+
   it('runs V1-V5 on a group edit and refuses a stale, missing or wrong revision', async () => {
     const { app, an, binh, chi, saved } = await savedPlan();
     const overCap = {

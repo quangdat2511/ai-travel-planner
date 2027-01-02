@@ -405,6 +405,12 @@ cost of each model call of the plan. The price depends on the provider that Open
   that keyed the schedule editor by `updatedAt`. That time has no milliseconds. After two writes in one
   second, React kept the old editor, and the user saw the old version. He found it before
   the oral. The key is now the `revision`, which each write increases (`67e54e4`).
+- PR #96 again (2 Jan 2027). The entry of PA#5 says that each revision check, deleted alone, turns a
+  test red. That was not true for the check in the route. The member asked what the entry means, so
+  the assistant deleted each check in a copy. With the check of the route deleted, all 357 contract tests
+  and all 410 unit tests stayed green, because the repository refuses the old revision later. A new
+  contract test sends an old revision with a schedule that breaks a rule. It expects the conflict and
+  not the broken rule, and it goes red when the check of the route is deleted.
 
 ## Rejected
 
